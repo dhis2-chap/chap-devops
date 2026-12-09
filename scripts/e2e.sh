@@ -207,7 +207,8 @@ dhis2_seed() {
 }
 
 # model_state DIR SERVICE STATE [VERSION]: the model row of `chap-devops status`
-# has STATE, and chap-core has it registered at VERSION when one is given.
+# has STATE, and chap-core has it registered at VERSION when one is given;
+# `!VERSION` means at any version but that one, for a channel that moves.
 model_state() {
   "$CHAP_DEVOPS" -C "$1" --json status | python3 -I -c '
 import json, sys
@@ -218,7 +219,11 @@ if state == "absent":
     sys.exit(0 if not row else 1)
 if not row or row[0]["state"] != state:
     sys.exit("state of %s: %s" % (service, row[0]["state"] if row else "no row"))
-if version and not any(r["id"] == service and r["version"] == version for r in report["registered"]):
+versions = [r["version"] for r in report["registered"] if r["id"] == service]
+if version.startswith("!"):
+    if not versions or version[1:] in versions:
+        sys.exit("%s is registered at %s, not at a version other than %s" % (service, versions, version[1:]))
+elif version and version not in versions:
     sys.exit("%s is not registered at %s" % (service, version))
 ' "$2" "$3" "${4:-}"
 }
@@ -274,7 +279,7 @@ admin_steps() {
     '"$1" -C "$2" models enable "$3" --channel stable && "$1" -C "$2" up --wait' \
     - "$CHAP_DEVOPS" "$dir" "$model"
   run "$label" "update check" "$logs/update-check.log" \
-    model_state "$dir" "$service" registered 0.1.4
+    model_state "$dir" "$service" registered '!0.1.3'
   if run "$label" "custom build" "$logs/custom-build.log" custom_model "$logs"; then
     run "$label" "custom image" "$logs/custom.log" sh -c \
       '"$1" -C "$2" models add e2e-model:dev && "$1" -C "$2" up --wait' \
