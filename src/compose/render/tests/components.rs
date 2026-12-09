@@ -1,11 +1,11 @@
-//! The component compose files: OCS, the object store and DHIS2, with their config scaffolds.
+//! The component compose files: OGS, the object store and DHIS2, with their config scaffolds.
 
 use super::*;
 
-fn ocs_spec() -> OcsSpec {
-    OcsSpec {
-        host_port: Some(crate::components::OCS_DEFAULT_PORT),
-        image_tag: crate::components::OCS_DEFAULT_TAG.to_string(),
+fn ogs_spec() -> OgsSpec {
+    OgsSpec {
+        host_port: Some(crate::components::OGS_DEFAULT_PORT),
+        image_tag: crate::components::OGS_DEFAULT_TAG.to_string(),
         base_url: None,
         s3: false,
         plugins: false,
@@ -22,20 +22,20 @@ fn s3_spec() -> S3Spec {
 }
 
 #[test]
-fn ocs_publishes_its_port_and_mounts_the_scaffolded_config() {
-    let text = render_ocs(&ocs_spec());
+fn ogs_publishes_its_port_and_mounts_the_scaffolded_config() {
+    let text = render_ogs(&ogs_spec());
     assert_no_tokens(&text);
     assert_eq!(text.lines().next(), Some(GENERATED_HEADER));
     assert_eq!(
         text.lines().nth(1),
-        Some("# ocs: Open Climate Service (https://github.com/dhis2/open-climate-service)")
+        Some("# ogs: Open Geo Service (https://github.com/dhis2/open-geo-service)")
     );
 
     let doc = parse(&text);
-    let svc = service(&doc, "ocs");
+    let svc = service(&doc, "ogs");
     assert_eq!(
         svc["image"].as_str(),
-        Some("ghcr.io/dhis2/open-climate-service:${OCS_IMAGE_TAG:-main}")
+        Some("ghcr.io/dhis2/open-geo-service:${OGS_IMAGE_TAG:-main}")
     );
     // Multi-arch upstream, so no platform pin and no `depends_on` on chap.
     assert!(svc.get("platform").is_none());
@@ -58,34 +58,34 @@ fn ocs_publishes_its_port_and_mounts_the_scaffolded_config() {
     // wants of an environment value.
     assert_eq!(svc["environment"]["PORT"].as_str(), Some("9000"));
     assert_eq!(
-        svc["environment"]["CLIMATE_SERVICE_CONFIG"].as_str(),
-        Some("/app/climate-service.yaml")
+        svc["environment"]["GEOSERVICE_CONFIG"].as_str(),
+        Some("/app/geoservice.yaml")
     );
     assert!(svc["environment"].get("ROOT_PATH").is_none());
     assert_eq!(
         svc["volumes"][0].as_str(),
-        Some("./ocs/climate-service.yaml:/app/climate-service.yaml:ro")
+        Some("./ogs/geoservice.yaml:/app/geoservice.yaml:ro")
     );
-    assert_eq!(svc["volumes"][1]["source"].as_str(), Some(OCS_VOLUME));
+    assert_eq!(svc["volumes"][1]["source"].as_str(), Some(OGS_VOLUME));
     assert_eq!(svc["volumes"][1]["target"].as_str(), Some("/app/data"));
     assert_eq!(
         svc["volumes"].as_sequence().unwrap().len(),
         2,
-        "no plugin mount without an ocs/plugins/ to mount"
+        "no plugin mount without an ogs/plugins/ to mount"
     );
-    assert!(doc["volumes"].get(OCS_VOLUME).is_some());
-    // One service: OCS needs no init container of its own.
+    assert!(doc["volumes"].get(OGS_VOLUME).is_some());
+    // One service: OGS needs no init container of its own.
     assert_eq!(doc["services"].as_mapping().unwrap().len(), 1);
 }
 
 /// The five dataset credentials are passed whatever the deployment has:
-/// OCS reads each as `os.getenv(...) or <the file>`, so empty is absent.
+/// OGS reads each as `os.getenv(...) or <the file>`, so empty is absent.
 #[test]
-fn ocs_always_gets_the_dataset_credential_variables_as_empty_defaults() {
-    let text = render_ocs(&ocs_spec());
+fn ogs_always_gets_the_dataset_credential_variables_as_empty_defaults() {
+    let text = render_ogs(&ogs_spec());
     assert_no_tokens(&text);
-    let env = &parse(&text)["services"]["ocs"]["environment"];
-    for var in crate::components::OCS_DATA_SOURCE_ENV_VARS {
+    let env = &parse(&text)["services"]["ogs"]["environment"];
+    for var in crate::components::OGS_DATA_SOURCE_ENV_VARS {
         assert_eq!(
             env[*var].as_str(),
             Some(format!("${{{var}:-}}").as_str()),
@@ -95,40 +95,51 @@ fn ocs_always_gets_the_dataset_credential_variables_as_empty_defaults() {
     assert!(text.contains("# Dataset credentials, empty unless .env sets them"));
 }
 
+/// A variable with no value: compose passes it only when `.env` sets it, so
+/// OGS keeps its own default, and the lease take-over stays off.
+#[test]
+fn the_optional_ogs_settings_have_no_value_of_their_own() {
+    let text = render_ogs(&ogs_spec());
+    for var in crate::components::OGS_OPTIONAL_ENV_VARS {
+        assert!(text.contains(&format!("\n      {var}:\n")), "{var}");
+    }
+    assert!(text.contains("\n      GEOSERVICE_TAKE_OVER_WRITER_LEASE:\n"));
+}
+
 /// The base URL is a `${VAR:-default}` like the image tag: the recorded
 /// value is the default, and `.env` can still move it without a sync.
 #[test]
 fn the_base_url_renders_as_a_default_that_env_can_override() {
-    let without = render_ocs(&ocs_spec());
+    let without = render_ogs(&ogs_spec());
     assert_eq!(
-        parse(&without)["services"]["ocs"]["environment"]["CLIMATE_SERVICE_BASE_URL"].as_str(),
-        Some("${CLIMATE_SERVICE_BASE_URL:-}"),
-        "unset, which OCS reads as `compose the links from the request`"
+        parse(&without)["services"]["ogs"]["environment"]["GEOSERVICE_BASE_URL"].as_str(),
+        Some("${GEOSERVICE_BASE_URL:-}"),
+        "unset, which OGS reads as `compose the links from the request`"
     );
 
-    let with = render_ocs(&OcsSpec {
-        base_url: Some("https://ocs.example.org".to_string()),
-        ..ocs_spec()
+    let with = render_ogs(&OgsSpec {
+        base_url: Some("https://ogs.example.org".to_string()),
+        ..ogs_spec()
     });
     assert_no_tokens(&with);
     assert_eq!(
-        parse(&with)["services"]["ocs"]["environment"]["CLIMATE_SERVICE_BASE_URL"].as_str(),
-        Some("${CLIMATE_SERVICE_BASE_URL:-https://ocs.example.org}")
+        parse(&with)["services"]["ogs"]["environment"]["GEOSERVICE_BASE_URL"].as_str(),
+        Some("${GEOSERVICE_BASE_URL:-https://ogs.example.org}")
     );
 }
 
 /// The reverse-proxy shape: `expose` and no `ports`, so nothing on the
 /// host is bound and the proxy is the only way in.
 #[test]
-fn ocs_publishes_nothing_when_it_has_no_host_port() {
-    let text = render_ocs(&OcsSpec {
+fn ogs_publishes_nothing_when_it_has_no_host_port() {
+    let text = render_ogs(&OgsSpec {
         host_port: None,
-        base_url: Some("https://ocs.example.org".to_string()),
-        ..ocs_spec()
+        base_url: Some("https://ogs.example.org".to_string()),
+        ..ogs_spec()
     });
     assert_no_tokens(&text);
     let doc = parse(&text);
-    let svc = service(&doc, "ocs");
+    let svc = service(&doc, "ogs");
     assert_eq!(
         svc["expose"],
         Value::Sequence(vec![Value::String("9000".into())])
@@ -143,58 +154,61 @@ fn ocs_publishes_nothing_when_it_has_no_host_port() {
 /// start a service whose bind source does not exist.
 #[test]
 fn the_plugin_directory_is_mounted_only_when_the_project_has_one() {
-    let text = render_ocs(&OcsSpec {
+    let text = render_ogs(&OgsSpec {
         plugins: true,
-        ..ocs_spec()
+        ..ogs_spec()
     });
     assert_no_tokens(&text);
     let doc = parse(&text);
-    let volumes = doc["services"]["ocs"]["volumes"].as_sequence().unwrap();
+    let volumes = doc["services"]["ogs"]["volumes"].as_sequence().unwrap();
     assert_eq!(
         volumes[1].as_str(),
-        Some("./ocs/plugins:/app/plugins:ro"),
+        Some("./ogs/plugins:/app/plugins:ro"),
         "{text}"
     );
     assert_eq!(volumes.len(), 3, "the config, the plugins, the data volume");
-    assert_eq!(volumes[2]["source"].as_str(), Some(OCS_VOLUME));
+    assert_eq!(volumes[2]["source"].as_str(), Some(OGS_VOLUME));
 }
 
 #[test]
-fn ocs_gets_the_s3_variables_only_when_the_store_is_enabled() {
-    let without = render_ocs(&ocs_spec());
-    assert!(!without.contains("S3_ENDPOINT"));
+fn ogs_gets_the_s3_variables_only_when_the_store_is_enabled() {
+    let without = render_ogs(&ogs_spec());
+    assert!(!without.contains("\n      S3_ACCESS_KEY:"));
+    assert!(!without.contains("depends_on"));
     // Dropping the block must not leave a blank line behind.
     assert!(!without.contains("\n\n    volumes:"));
 
-    let with = render_ocs(&OcsSpec {
+    let with = render_ogs(&OgsSpec {
         s3: true,
-        ..ocs_spec()
+        ..ogs_spec()
     });
     assert_no_tokens(&with);
-    assert!(
-        with.contains("# Forward-looking: OCS does not read these yet."),
-        "{with}"
-    );
-    let env = &parse(&with)["services"]["ocs"]["environment"];
-    assert_eq!(env["S3_ENDPOINT"].as_str(), Some("http://s3:9000"));
+    let ogs = &parse(&with)["services"]["ogs"];
+    // The `storage` line in geoservice.yaml reads these two, and nothing else.
+    let env = &ogs["environment"];
     assert_eq!(env["S3_ACCESS_KEY"].as_str(), Some("${S3_ACCESS_KEY:-}"));
     assert_eq!(env["S3_SECRET_KEY"].as_str(), Some("${S3_SECRET_KEY:-}"));
-    assert_eq!(env["S3_BUCKET"].as_str(), Some("ocs"));
+    assert!(env.get("S3_ENDPOINT").is_none() && env.get("S3_BUCKET").is_none());
+    // OGS writes to the bucket from its first start, so it waits for it.
+    assert_eq!(
+        ogs["depends_on"]["s3-init"]["condition"].as_str(),
+        Some("service_completed_successfully")
+    );
 }
 
 #[test]
-fn a_custom_ocs_port_moves_only_the_host_side() {
-    let text = render_ocs(&OcsSpec {
+fn a_custom_ogs_port_moves_only_the_host_side() {
+    let text = render_ogs(&OgsSpec {
         host_port: Some(9010),
-        ..ocs_spec()
+        ..ogs_spec()
     });
     assert_eq!(
-        parse(&text)["services"]["ocs"]["ports"],
+        parse(&text)["services"]["ogs"]["ports"],
         Value::Sequence(vec![Value::String("9010:9000".into())])
     );
     // The container port is what chap-core reaches, and it never moves.
     assert_eq!(
-        parse(&text)["services"]["ocs"]["environment"]["PORT"].as_str(),
+        parse(&text)["services"]["ogs"]["environment"]["PORT"].as_str(),
         Some("9000")
     );
 }
@@ -277,7 +291,7 @@ fn the_store_carries_its_credentials_its_health_check_and_a_bucket_init() {
         "{command}"
     );
     assert!(
-        command.contains("-X PUT \"http://s3:9000/ocs\""),
+        command.contains("-X PUT \"http://s3:9000/ogs\""),
         "{command}"
     );
     assert!(
@@ -288,25 +302,25 @@ fn the_store_carries_its_credentials_its_health_check_and_a_bucket_init() {
 }
 
 #[test]
-fn the_ocs_config_scaffold_says_when_it_is_the_example() {
-    let example = render_ocs_config(&OcsConfigSpec::default());
+fn the_ogs_config_scaffold_says_when_it_is_the_example() {
+    let example = render_ogs_config(&OgsConfigSpec::default());
     assert_no_tokens(&example);
-    assert!(example.contains(OCS_EXAMPLE_MARKER), "{example}");
+    assert!(example.contains(OGS_EXAMPLE_MARKER), "{example}");
     let doc = parse(&example);
-    assert_eq!(doc["id"].as_str(), Some("laos-climate-service"));
-    assert_eq!(doc["name"].as_str(), Some("Laos Climate Service"));
+    assert_eq!(doc["id"].as_str(), Some("laos-geoservice"));
+    assert_eq!(doc["name"].as_str(), Some("Laos Geo Service"));
     assert_eq!(doc["extent"]["name"].as_str(), Some("Laos"));
     assert_eq!(doc["extent"]["country_code"].as_str(), Some("LAO"));
     assert_eq!(doc["extent"]["bbox"][0].as_f64(), Some(100.0));
     assert_eq!(doc["extent"]["bbox"][3].as_f64(), Some(22.5));
     assert_eq!(doc["data_dir"].as_str(), Some("/app/data"));
-    // `components enable ocs --read-only` and the plugin mount edit the
-    // file later, so the header names the two keys chap-devops changes.
+    // `components enable ogs --read-only`, the `s3` component and the plugin
+    // mount edit the file later, so the header names the keys chap-devops changes.
     assert_eq!(
         example.lines().next(),
         Some(
-            "# Written once by chap-devops when the ocs component was enabled; chap-devops changes only \
-             the read_only and plugins_dir keys."
+            "# Written once by chap-devops when the ogs component was enabled; chap-devops changes only \
+             the authentication, storage and plugins_dir keys."
         )
     );
 }
@@ -314,38 +328,35 @@ fn the_ocs_config_scaffold_says_when_it_is_the_example() {
 /// A name with a `:` or a `#` is quoted, so the file stays valid YAML and
 /// keeps the whole name.
 #[test]
-fn an_ocs_name_with_yaml_characters_is_quoted() {
-    let spec = crate::compose::spec::OcsConfigRequest {
+fn an_ogs_name_with_yaml_characters_is_quoted() {
+    let spec = crate::compose::spec::OgsConfigRequest {
         name: Some("Lao PDR: north #2".into()),
         country_code: None,
         bbox: None,
     }
     .into_spec();
-    let doc = parse(&render_ocs_config(&spec));
-    assert_eq!(
-        doc["name"].as_str(),
-        Some("Lao PDR: north #2 Climate Service")
-    );
+    let doc = parse(&render_ogs_config(&spec));
+    assert_eq!(doc["name"].as_str(), Some("Lao PDR: north #2 Geo Service"));
     assert_eq!(doc["extent"]["name"].as_str(), Some("Lao PDR: north #2"));
 }
 
 #[test]
-fn the_ocs_config_scaffold_fills_the_values_it_is_given() {
-    let spec = crate::compose::spec::OcsConfigRequest {
+fn the_ogs_config_scaffold_fills_the_values_it_is_given() {
+    let spec = crate::compose::spec::OgsConfigRequest {
         name: Some("Malawi".into()),
         country_code: Some("mwi".into()),
         bbox: Some("32.6,-17.2,35.9,-9.3".into()),
     }
     .into_spec();
-    let text = render_ocs_config(&spec);
+    let text = render_ogs_config(&spec);
     assert_no_tokens(&text);
     assert!(
-        !text.contains(OCS_EXAMPLE_MARKER),
+        !text.contains(OGS_EXAMPLE_MARKER),
         "these are the operator's values"
     );
     let doc = parse(&text);
-    assert_eq!(doc["id"].as_str(), Some("malawi-climate-service"));
-    assert_eq!(doc["name"].as_str(), Some("Malawi Climate Service"));
+    assert_eq!(doc["id"].as_str(), Some("malawi-geoservice"));
+    assert_eq!(doc["name"].as_str(), Some("Malawi Geo Service"));
     assert_eq!(doc["extent"]["name"].as_str(), Some("Malawi"));
     assert_eq!(doc["extent"]["country_code"].as_str(), Some("MWI"));
     assert_eq!(doc["extent"]["bbox"][1].as_f64(), Some(-17.2));

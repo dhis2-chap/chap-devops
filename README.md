@@ -23,7 +23,7 @@ together with [DHIS2](https://dhis2.org), through the Modeling App.
 deployments: [chap-core](https://github.com/dhis2-chap/chap-core), the forecasting model
 services published in the
 [Chap Marketplace](https://github.com/dhis2-chap/chap-marketplace),
-[Open Climate Service](https://github.com/dhis2/open-climate-service) with an
+[Open Geo Service](https://github.com/dhis2/open-geo-service) with an
 S3 store, and [DHIS2](https://dhis2.org). They deploy together or any of them
 on its own. One command writes a self-contained deployment directory, and after
 that `chap-devops` is a thin wrapper around `docker compose` that always passes the
@@ -45,10 +45,10 @@ and then
 an evaluation and a three-month dengue forecast on demo data from Laos.
 
 - [Chap with forecasting models](https://dhis2-chap.github.io/chap-devops/use-cases/chap-with-models.html): chap-core and the forecasting models it runs. The default.
-- [Chap with climate data from OCS](https://dhis2-chap.github.io/chap-devops/use-cases/chap-with-ocs.html): chap-core with Open Climate Service beside it for climate data.
+- [Chap with climate data from OGS](https://dhis2-chap.github.io/chap-devops/use-cases/chap-with-ogs.html): chap-core with Open Geo Service beside it for climate data.
 - [Chap with a local DHIS2 and the Modeling App](https://dhis2-chap.github.io/chap-devops/use-cases/chap-with-local-dhis2.html): chap-core, models and a demo DHIS2, connected for the Modeling App.
 - [Chap for a DHIS2 that runs elsewhere](https://dhis2-chap.github.io/chap-devops/use-cases/chap-for-external-dhis2.html): chap-core on a server, used by a DHIS2 that runs elsewhere.
-- [An OCS server on its own](https://dhis2-chap.github.io/chap-devops/use-cases/ocs-alone.html): Open Climate Service and its object store, no Chap.
+- [An OGS server on its own](https://dhis2-chap.github.io/chap-devops/use-cases/ogs-alone.html): Open Geo Service and its object store, no Chap.
 - [A DHIS2 on its own](https://dhis2-chap.github.io/chap-devops/use-cases/dhis2-alone.html): A DHIS2 and its database, nothing else; 2.41, 2.42, 2.43 or the next one.
 - [A chapkit model service on its own](https://dhis2-chap.github.io/chap-devops/use-cases/model-alone.html): One chapkit model service answering on its own port, no chap-core.
 - [Several model services side by side](https://dhis2-chap.github.io/chap-devops/use-cases/models-alone.html): Several model services, each on its own port, no chap-core.
@@ -62,7 +62,7 @@ an evaluation and a three-month dengue forecast on demo data from Laos.
 - [An MLproject model as a chapkit service](https://dhis2-chap.github.io/chap-devops/chapkit-cli.html#migrate-an-mlproject-model): `chap-devops chapkit mlproject migrate` changes the model, and Docker builds it, with no Python or uv.
 - [A model image you built yourself](https://dhis2-chap.github.io/chap-devops/use-cases/local-model-image.html): `docker build` a model and run it in Chap without publishing it.
 - [Evaluating a model on your own data](https://dhis2-chap.github.io/chap-devops/use-cases/evaluate-with-chap-cli.html): `chap eval` on your CSV through `chap-devops chap`, with no Python or uv.
-- [Combinations](https://dhis2-chap.github.io/chap-devops/use-cases/combinations.html): OCS and DHIS2 without Chap, a model beside OCS, everything at once.
+- [Combinations](https://dhis2-chap.github.io/chap-devops/use-cases/combinations.html): OGS and DHIS2 without Chap, a model beside OGS, everything at once.
 - [Several deployments on one machine](https://dhis2-chap.github.io/chap-devops/use-cases/several-deployments.html): taking turns on the default ports, or giving each its own.
 - [Growing a deployment](https://dhis2-chap.github.io/chap-devops/use-cases/growing.html): Moving a deployment from one shape to another.
 
@@ -149,7 +149,7 @@ command takes `--json`, and every command ends with a line saying what it did.
 
 - **`chap-devops up`** starts what is on disk. It never moves a pin. Only
   `chap-devops up --pull` downloads a newer build, and only for an image on a moving
-  tag such as the `main` tag of OCS.
+  tag such as the `main` tag of OGS.
 - **`chap-devops update`** fetches newer versions: it asks the marketplace and the
   chap-core release feed what they publish today, moves the pins and pulls the
   images. It never touches a container; it says which ones are now out of date.
@@ -179,7 +179,7 @@ builds into a seventh universal archive, and attaches all seven to a GitHub
 release together with one `SHA256SUMS`, each archive carrying the shell
 completion scripts. `make vendor` refreshes the embedded marketplace snapshot;
 no workflow does it on a schedule. A weekly workflow runs `scripts/e2e.sh`,
-which starts OCS, chap-core, DHIS2 and the models for real.
+which starts OGS, chap-core, DHIS2 and the models for real.
 
 The documentation lives in `docs/` and is built with
 [mdbook](https://rust-lang.github.io/mdBook/); `docs/reference.md` is generated

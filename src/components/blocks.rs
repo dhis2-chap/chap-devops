@@ -7,12 +7,12 @@ fn enabled_by_default() -> bool {
     true
 }
 
-fn default_ocs_port() -> Option<u16> {
-    Some(OCS_DEFAULT_PORT)
+fn default_ogs_port() -> Option<u16> {
+    Some(OGS_DEFAULT_PORT)
 }
 
-fn default_ocs_tag() -> String {
-    OCS_DEFAULT_TAG.to_string()
+fn default_ogs_tag() -> String {
+    OGS_DEFAULT_TAG.to_string()
 }
 
 /// chap-core's own block. It has no settings of its own: the API port, the
@@ -29,42 +29,42 @@ impl Default for ChapCoreComponent {
     }
 }
 
-/// The `ocs` block.
+/// The `ogs` block.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct OcsComponent {
+pub struct OgsComponent {
     #[serde(default)]
     pub enabled: bool,
-    /// Host port OCS is published on. OCS has a web interface, so it is
+    /// Host port OGS is published on. OGS has a web interface, so it is
     /// published by default rather than hidden on the compose network; `None`
     /// keeps it on the compose network alone, for a deployment whose way in is
     /// a reverse proxy.
-    #[serde(default = "default_ocs_port")]
+    #[serde(default = "default_ogs_port")]
     pub port: Option<u16>,
-    /// The public origin OCS builds absolute links from, for an instance
-    /// reached through a proxy rather than on its own port. `None` leaves OCS
+    /// The public origin OGS builds absolute links from, for an instance
+    /// reached through a proxy rather than on its own port. `None` leaves OGS
     /// to compose them from the request, which behind a proxy names the
     /// internal address.
     #[serde(default)]
     pub base_url: Option<String>,
     /// Whether the instance config turns ingestion over HTTP off.
     ///
-    /// A record of what `ocs/climate-service.yaml` says, not the setting
-    /// itself: that file is the operator's, and OCS reads it and not this.
+    /// A record of what `ogs/geoservice.yaml` says, not the setting
+    /// itself: that file is the operator's, and OGS reads it and not this.
     #[serde(default)]
     pub read_only: bool,
     /// The tag the compose file defaults to, and the one `.env` pins.
-    #[serde(default = "default_ocs_tag")]
+    #[serde(default = "default_ogs_tag")]
     pub image_tag: String,
 }
 
-impl Default for OcsComponent {
-    fn default() -> OcsComponent {
-        OcsComponent {
+impl Default for OgsComponent {
+    fn default() -> OgsComponent {
+        OgsComponent {
             enabled: false,
-            port: Some(OCS_DEFAULT_PORT),
+            port: Some(OGS_DEFAULT_PORT),
             base_url: None,
             read_only: false,
-            image_tag: OCS_DEFAULT_TAG.to_string(),
+            image_tag: OGS_DEFAULT_TAG.to_string(),
         }
     }
 }
@@ -75,7 +75,7 @@ pub struct S3Component {
     #[serde(default)]
     pub enabled: bool,
     /// Host port the object store is published on. `None` — the default —
-    /// keeps it inside the compose network, which is where OCS reaches it.
+    /// keeps it inside the compose network, which is where OGS reaches it.
     #[serde(default)]
     pub port: Option<u16>,
 }

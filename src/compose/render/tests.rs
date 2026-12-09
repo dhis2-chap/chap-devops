@@ -1,9 +1,9 @@
 use super::dhis2::DHIS2_TEMPLATE;
-use super::ocs::{OCS_TEMPLATE, S3_TEMPLATE};
+use super::ogs::{OGS_TEMPLATE, S3_TEMPLATE};
 use super::overlay::OVERLAY_TEMPLATE;
 use super::*;
 use crate::compose::spec::{
-    ChapDevopsOverlaySpec, Dhis2ConfigSpec, Dhis2SeedSource, Dhis2Spec, OcsConfigSpec, OcsSpec,
+    ChapDevopsOverlaySpec, Dhis2ConfigSpec, Dhis2SeedSource, Dhis2Spec, OgsConfigSpec, OgsSpec,
     OverlaySpec, S3Spec, UpstreamCompose,
 };
 use crate::compose::{tag_env_var, volume_name};
@@ -750,7 +750,7 @@ fn every_generated_compose_file_opens_with_the_same_line() {
     for template in [
         &*BASE_TEMPLATE,
         &*OVERLAY_TEMPLATE,
-        &*OCS_TEMPLATE,
+        &*OGS_TEMPLATE,
         &*S3_TEMPLATE,
         &*DHIS2_TEMPLATE,
     ] {

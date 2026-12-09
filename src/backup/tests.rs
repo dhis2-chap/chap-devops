@@ -106,11 +106,11 @@ fn manifest() -> Manifest {
             quiesce: Some("paused for 1.4 s".into()),
         }],
         components: vec![ManifestComponent {
-            name: "ocs".into(),
-            service: "ocs".into(),
-            volume: "ocs_data".into(),
+            name: "ogs".into(),
+            service: "ogs".into(),
+            volume: "ogs_data".into(),
             data_dir: "/app/data".into(),
-            path: Some(component_member("ocs")),
+            path: Some(component_member("ogs")),
             size_bytes: 4096,
             skipped: None,
             failed: false,
@@ -126,7 +126,7 @@ fn a_manifest_round_trips_through_yaml() {
     assert!(body.contains("schema_version: 1"));
     assert!(body.contains("service_id: chapkit-ewars-model"));
     assert!(body.contains("quiesce: paused for 1.4 s"));
-    assert!(body.contains("path: components/ocs.tar"));
+    assert!(body.contains("path: components/ogs.tar"));
     let back = parse_manifest(&body, Path::new("/tmp/a.tar.gz")).unwrap();
     assert_eq!(back, manifest());
     assert_eq!(back.captured_models().count(), 1);
@@ -318,8 +318,8 @@ fn the_file_list_takes_env_chap_devops_and_the_root_compose_files() {
     write(".chap-devops/lock", "");
     write(".chap-devops/up-chapkit-ewars-model.lock", "");
     write(".chap-devops/tmp/backup-1/manifest.yaml", "staged");
-    write("ocs/climate-service.yaml", "sources: []\n");
-    write("ocs/extra/regions.csv", "id,name\n");
+    write("ogs/geoservice.yaml", "sources: []\n");
+    write("ogs/extra/regions.csv", "id,name\n");
     write("dhis2/dhis.conf", "connection.dialect = ...\n");
     write("compose.yml", "services: {}\n");
     write("compose.marketplace.yml", "include: []\n");
@@ -338,9 +338,9 @@ fn the_file_list_takes_env_chap_devops_and_the_root_compose_files() {
             ".chap-devops/project.yaml",
             // The component directories are the operator's own files, so
             // they are in the archive like .chap-devops/ is, in Component::ALL
-            // order: ocs/ before dhis2/.
-            "ocs/climate-service.yaml",
-            "ocs/extra/regions.csv",
+            // order: ogs/ before dhis2/.
+            "ogs/extra/regions.csv",
+            "ogs/geoservice.yaml",
             "dhis2/dhis.conf",
             "compose.chapkit-ewars-model.yml",
             "compose.marketplace.yml",
@@ -354,7 +354,7 @@ fn the_file_list_takes_env_chap_devops_and_the_root_compose_files() {
 /// [`crate::components::Component::dir`] rather than of a list written out
 /// here.
 ///
-/// This is the test the bug got past: `ocs/` was collected by name, so
+/// This is the test the bug got past: `ogs/` was collected by name, so
 /// `dhis2/dhis.conf` - the one file DHIS2 will not start without, written
 /// once and never rewritten - was in no archive ever taken, and nothing
 /// said so. Written this way a fifth component with a directory fails here
@@ -379,7 +379,7 @@ fn the_file_list_takes_the_directory_of_every_component_that_owns_one() {
     assert!(!owned.is_empty(), "some component keeps files of its own");
     for owned_dir in &owned {
         write(&format!("{owned_dir}/config.marker"));
-        // Nested, like ocs/plugins/: a directory is collected recursively,
+        // Nested, like ogs/plugins/: a directory is collected recursively,
         // so whatever an operator puts beside the config file comes too.
         write(&format!("{owned_dir}/plugins/nested.marker"));
     }
@@ -569,10 +569,10 @@ fn plan(start: bool, stop: Vec<&str>) -> RestorePlan {
             volume: "ck_chapkit_ewars_model_data".into(),
         }],
         components: vec![PlannedComponent {
-            name: "ocs".into(),
-            service: "ocs".into(),
+            name: "ogs".into(),
+            service: "ogs".into(),
             data_dir: "/app/data".into(),
-            volume: "ocs_data".into(),
+            volume: "ogs_data".into(),
             dump: false,
         }],
         stop: stop.into_iter().map(str::to_string).collect(),
@@ -596,7 +596,7 @@ fn the_plan_says_what_it_overwrites_and_what_it_stops() {
     ));
     assert!(text.contains("database    chap_core on postgres, dropped and reloaded"));
     assert!(text.contains("chapkit-ewars-model /app/data emptied and refilled"));
-    assert!(text.contains("components  ocs /app/data emptied and refilled (volume ocs_data)"));
+    assert!(text.contains("components  ogs /app/data emptied and refilled (volume ogs_data)"));
     assert!(text.contains("stops first  chap, worker"));
     assert!(
         text.contains("then runs    the port check of `chap-devops up`, then docker compose up -d")
@@ -801,16 +801,16 @@ fn archives_are_written_listed_and_read_back() {
 
 #[test]
 fn only_the_enabled_components_with_state_are_captured() {
-    use crate::components::{Components, OcsComponent, S3Component};
+    use crate::components::{Components, OgsComponent, S3Component};
 
     // chap-core alone: the database and the model volumes are its state,
     // and both are captured in their own right.
     assert!(component_volumes(&Components::default()).is_empty());
 
     let mut components = Components {
-        ocs: OcsComponent {
+        ogs: OgsComponent {
             enabled: true,
-            ..OcsComponent::default()
+            ..OgsComponent::default()
         },
         ..Components::default()
     };
@@ -819,7 +819,7 @@ fn only_the_enabled_components_with_state_are_captured() {
             .iter()
             .map(|p| p.volume)
             .collect::<Vec<_>>(),
-        vec!["ocs_data"]
+        vec!["ogs_data"]
     );
 
     components.s3 = S3Component {
@@ -831,11 +831,11 @@ fn only_the_enabled_components_with_state_are_captured() {
             .iter()
             .map(|p| p.name)
             .collect::<Vec<_>>(),
-        vec!["ocs", "s3"]
+        vec!["ogs", "s3"]
     );
 
     let parts = component_volumes(&components);
-    assert_eq!(parts[0].service, "ocs");
+    assert_eq!(parts[0].service, "ogs");
     assert_eq!(parts[0].data_dir, "/app/data");
     assert_eq!(parts[1].data_dir, "/data");
 
@@ -846,7 +846,7 @@ fn only_the_enabled_components_with_state_are_captured() {
     let parts = component_volumes(&components);
     assert_eq!(
         parts.iter().map(|p| p.name).collect::<Vec<_>>(),
-        vec!["ocs", "s3", "dhis2", "dhis2"]
+        vec!["ogs", "s3", "dhis2", "dhis2"]
     );
     assert_eq!(
         parts[2..]
@@ -974,21 +974,21 @@ fn every_component_volume_has_an_archive_member_of_its_own() {
         }
     }
 
-    assert_eq!(component_member("ocs"), "components/ocs.tar");
+    assert_eq!(component_member("ogs"), "components/ogs.tar");
     assert_eq!(component_member("s3"), "components/s3.tar");
 }
 
 #[test]
 fn a_component_volume_is_read_and_written_through_one_busybox_mount() {
     assert_eq!(
-        volume_read_args("chapx-ab12cd_ocs_data", "chap-devops-volume-1-0"),
+        volume_read_args("chapx-ab12cd_ogs_data", "chap-devops-volume-1-0"),
         vec![
             "run",
             "--rm",
             "--name",
             "chap-devops-volume-1-0",
             "-v",
-            "chapx-ab12cd_ocs_data:/v",
+            "chapx-ab12cd_ogs_data:/v",
             BUSYBOX_IMAGE,
             "tar",
             "-C",
@@ -1080,7 +1080,7 @@ fn a_manifest_path_outside_the_project_is_refused() {
             Some("the data directory"),
         ),
         (
-            "components:\n- name: ocs\n  service: ocs\n  volume: v\n  data_dir: /v\n  \
+            "components:\n- name: ogs\n  service: ogs\n  volume: v\n  data_dir: /v\n  \
              path: ../escape.tar\n  size_bytes: 0\n"
                 .to_string(),
             Some("the member `../escape.tar`"),
@@ -1100,7 +1100,7 @@ fn a_manifest_path_outside_the_project_is_refused() {
     let tmp = tempfile::tempdir().unwrap();
     let stage = Stage::new(&tmp.path().join(".chap-devops"), "t").unwrap();
     assert!(stage.path("../out").is_err());
-    assert!(stage.path("components/ocs.tar").is_ok());
+    assert!(stage.path("components/ogs.tar").is_ok());
 
     let dir = tempfile::tempdir().unwrap();
     let to = dir.path().join("to");
@@ -1160,7 +1160,7 @@ fn a_volume_the_restore_makes_has_the_compose_labels() {
         ]
     );
     assert!(
-        !volume_create_args("p", "ocs_data", None)
+        !volume_create_args("p", "ogs_data", None)
             .iter()
             .any(|arg| arg.contains("version"))
     );

@@ -76,7 +76,7 @@ fn the_output_is_one_line_and_the_parts_are_hints() {
     let text = rendered(&report_with(
         true,
         vec![model("chapkit-ewars-model", None)],
-        vec![component("ocs", None)],
+        vec![component("ogs", None)],
     ));
     assert!(text.starts_with(
         "wrote /backups/chap-devops-backup-e2e-20260923-071000.tar.gz \
@@ -88,7 +88,7 @@ fn the_output_is_one_line_and_the_parts_are_hints() {
     assert!(
         text.contains("hint: model chapkit-ewars-model: /app/data (40.0 KB, paused for 1.4 s)\n")
     );
-    assert!(text.contains("hint: component ocs: /app/data (4.0 KB)\n"));
+    assert!(text.contains("hint: component ogs: /app/data (4.0 KB)\n"));
     assert!(!text.contains("warning:"));
     // And it ends on the command that reads the archive back.
     assert!(text.ends_with(
@@ -236,8 +236,8 @@ fn only_a_failed_read_fails_the_backup() {
         Some("reading /work/data failed (exit 1): x"),
     );
     broken.failed = true;
-    let mut ocs = component("ocs", Some("reading ocs_data failed (exit 1): x"));
-    ocs.failed = true;
+    let mut ogs = component("ogs", Some("reading ogs_data failed (exit 1): x"));
+    ogs.failed = true;
     let report = report_with(
         true,
         vec![
@@ -245,11 +245,11 @@ fn only_a_failed_read_fails_the_backup() {
             model("never-started", Some("no volume yet")),
             broken,
         ],
-        vec![ocs],
+        vec![ogs],
     );
     assert_eq!(
         failed_reads(&report.manifest),
-        vec!["auto-arima-chapkit", "ocs_data"]
+        vec!["auto-arima-chapkit", "ogs_data"]
     );
     let fine = report_with(
         true,
@@ -318,8 +318,8 @@ fn a_stopped_backup_names_what_it_paused() {
         "stopped by Ctrl-C; no archive was written; dhis2 was paused for the backup and runs again"
     );
     assert_eq!(
-        interrupted(&owned(&["ocs"]), &owned(&["dhis2"])).to_string(),
-        "stopped by Ctrl-C; no archive was written; ocs was paused for the backup and runs \
+        interrupted(&owned(&["ogs"]), &owned(&["dhis2"])).to_string(),
+        "stopped by Ctrl-C; no archive was written; ogs was paused for the backup and runs \
          again; dhis2 could not be started again; run `chap-devops up` to resume it"
     );
 }

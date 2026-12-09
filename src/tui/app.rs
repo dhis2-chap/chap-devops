@@ -504,11 +504,11 @@ impl<'a> App<'a> {
     /// The same three answers `chap-devops components list` gives: its own host port,
     /// the compose network, or a dash for a component this deployment does not
     /// have. chap-core's port is the API port, which lives in `project.yaml`
-    /// rather than in the component block, and OCS and DHIS2 answer through
-    /// [`Components::ocs_reach`] and [`Components::dhis2_reach`], so the browser
+    /// rather than in the component block, and OGS and DHIS2 answer through
+    /// [`Components::ogs_reach`] and [`Components::dhis2_reach`], so the browser
     /// and `components list` cannot word the same state differently.
     ///
-    /// [`Components::ocs_reach`]: crate::components::Components::ocs_reach
+    /// [`Components::ogs_reach`]: crate::components::Components::ogs_reach
     /// [`Components::dhis2_reach`]: crate::components::Components::dhis2_reach
     pub fn component_reach(&self, component: Component) -> String {
         if !self.components.is_enabled(component) {
@@ -516,7 +516,7 @@ impl<'a> App<'a> {
         }
         match component {
             Component::ChapCore => format!("http://localhost:{}", self.api_port),
-            Component::Ocs => self.components.ocs_reach(),
+            Component::Ogs => self.components.ogs_reach(),
             Component::S3 => match self.components.s3.port {
                 Some(port) => format!("http://localhost:{port}"),
                 None => "internal".to_string(),

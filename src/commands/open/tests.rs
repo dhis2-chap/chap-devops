@@ -1,5 +1,5 @@
 use super::*;
-use crate::components::{Components, Dhis2Component, OcsComponent};
+use crate::components::{Components, Dhis2Component, OgsComponent};
 
 /// A model's `/docs` is on its own port when it publishes one, and through
 /// chap-core's proxy when it does not.
@@ -54,7 +54,7 @@ fn the_container_note_says_which_of_the_three_it_is() {
     let no = running_note(Running::No, Component::Dhis2).expect("a note");
     assert!(no.contains("no dhis2 container is running"), "{no}");
     assert!(no.contains("run `chap-devops up`"), "{no}");
-    let unknown = running_note(Running::Unknown, Component::Ocs).expect("a note");
+    let unknown = running_note(Running::Unknown, Component::Ogs).expect("a note");
     assert!(unknown.contains("docker could not be asked"), "{unknown}");
     assert!(unknown.contains("run `chap-devops doctor`"), "{unknown}");
     assert!(
@@ -75,10 +75,10 @@ fn the_container_note_names_the_service_not_the_component() {
 /// and it names the way to publish one.
 #[test]
 fn the_proxy_note_is_only_for_an_unpublished_instance() {
-    assert_eq!(proxy_note(false, Component::Ocs), None);
-    let note = proxy_note(true, Component::Ocs).expect("a note");
+    assert_eq!(proxy_note(false, Component::Ogs), None);
+    let note = proxy_note(true, Component::Ogs).expect("a note");
     assert!(
-        note.contains("`chap-devops components enable ocs --port N`"),
+        note.contains("`chap-devops components enable ogs --port N`"),
         "{note}"
     );
 }
@@ -93,10 +93,10 @@ fn the_listing_covers_every_component_with_its_reason() {
             port: Some(18080),
             ..Dhis2Component::default()
         },
-        ocs: OcsComponent {
+        ogs: OgsComponent {
             enabled: true,
             port: None,
-            ..OcsComponent::default()
+            ..OgsComponent::default()
         },
         ..Components::default()
     };
@@ -117,13 +117,13 @@ fn the_listing_covers_every_component_with_its_reason() {
         })
         .collect();
     let names: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
-    assert_eq!(names, ["chap-core", "ocs", "s3", "dhis2"]);
+    assert_eq!(names, ["chap-core", "ogs", "s3", "dhis2"]);
     assert_eq!(
         rows[0].url.as_deref(),
         Some("http://localhost:18000/docs"),
         "chap-core opens its API documentation"
     );
-    assert_eq!(rows[1].url, None, "an unpublished OCS opens nothing");
+    assert_eq!(rows[1].url, None, "an unpublished OGS opens nothing");
     assert_eq!(rows[2].url, None, "the object store never opens");
     assert_eq!(rows[3].url.as_deref(), Some("http://localhost:18080"));
 }
@@ -143,7 +143,7 @@ fn the_listing_closes_on_what_can_be_opened() {
         lines.text()
     };
     let none = OpenListReport {
-        components: vec![row("ocs", None), row("s3", None)],
+        components: vec![row("ogs", None), row("s3", None)],
         models: Vec::new(),
         unpublished: Vec::new(),
         proxy: false,
@@ -250,9 +250,9 @@ fn a_successful_open_reports_the_page_then_the_container() {
 #[test]
 fn no_browser_names_the_page_and_no_opener() {
     let report = OpenReport {
-        name: "ocs".to_string(),
+        name: "ogs".to_string(),
         url: "http://localhost:8790".to_string(),
-        page: crate::open::OCS_PAGE,
+        page: crate::open::OGS_PAGE,
         opened: false,
         no_browser: true,
         running: Running::Yes,
@@ -261,7 +261,7 @@ fn no_browser_names_the_page_and_no_opener() {
     };
     let text = said(&report);
     assert!(
-        text.starts_with("the OCS web interface is at http://localhost:8790\n"),
+        text.starts_with("the OGS web interface is at http://localhost:8790\n"),
         "{text}"
     );
     assert!(!text.contains("opening"), "{text}");
@@ -273,16 +273,16 @@ fn no_browser_names_the_page_and_no_opener() {
 #[test]
 fn an_unknown_container_says_so_and_claims_nothing() {
     let report = OpenReport {
-        name: "ocs".to_string(),
+        name: "ogs".to_string(),
         url: "http://localhost:9000".to_string(),
-        page: crate::open::OCS_PAGE,
+        page: crate::open::OGS_PAGE,
         opened: true,
         no_browser: false,
         running: Running::Unknown,
         answering: None,
         notes: vec![Note::new(
             Weight::Warning,
-            running_note(Running::Unknown, Component::Ocs).expect("a note"),
+            running_note(Running::Unknown, Component::Ogs).expect("a note"),
         )],
     };
     let text = said(&report);
@@ -317,7 +317,7 @@ fn the_listing_names_the_models_that_publish_a_host_port() {
         what: "the model's API documentation".to_string(),
     };
     let report = OpenListReport {
-        components: vec![row("chap-core", None), row("ocs", None)],
+        components: vec![row("chap-core", None), row("ogs", None)],
         models: vec![row(
             "chapkit_ewars_model",
             Some("http://localhost:5001/docs"),

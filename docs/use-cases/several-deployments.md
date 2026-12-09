@@ -3,7 +3,7 @@
 Each `chap-devops init` directory is a deployment of its own, with its own
 containers, data and ports. Any number of them can live on one machine. They
 share only the host ports, and by default every deployment asks for the same
-ones: chap-core on 8700, DHIS2 on 8780 and OCS on 8790 (models from 5001 up).
+ones: chap-core on 8700, DHIS2 on 8780 and OGS on 8790 (models from 5001 up).
 There are two ways to work with that.
 
 ## One deployment at a time
@@ -86,8 +86,8 @@ setting that moves this deployment to a different port.
 Give each deployment its own ports. At `init`:
 
 ```sh
-chap-devops init a --with ocs,dhis2
-chap-devops init b --with ocs,dhis2 --api-port 8701 --ocs-port 8791 --dhis2-port 8781 --port-base 5101
+chap-devops init a --with ogs,dhis2
+chap-devops init b --with ogs,dhis2 --api-port 8701 --ogs-port 8791 --dhis2-port 8781 --port-base 5101
 ```
 
 Both deployments also get chap-core, with no model. If d242 and d243 from the section above are in the
@@ -96,7 +96,7 @@ start `a`. `init b` prints the ports it uses:
 
 ```text
 chap-core: v2.4.0, API on http://localhost:8701
-OCS: http://localhost:8791
+OGS: http://localhost:8791
 DHIS2: http://localhost:8781
 ```
 
@@ -110,7 +110,7 @@ On a deployment that already exists:
 | What | How |
 | --- | --- |
 | chap-core's API | `CHAP_API_PORT=8701` in `.env`, then `chap-devops up` |
-| OCS | `chap-devops components enable ocs --port 8791`, then `chap-devops up` |
+| OGS | `chap-devops components enable ogs --port 8791`, then `chap-devops up` |
 | DHIS2 | `chap-devops components enable dhis2 --port 8781`, then `chap-devops up` |
 | a model | `chap-devops models expose ID --port 5101`, or `chap-devops models unexpose ID` |
 
@@ -118,11 +118,11 @@ If the deployment has the port already, the command changes nothing, says so,
 and gives no `chap-devops up` line:
 
 ```text
-ocs was already enabled on http://localhost:8791; nothing changed
+ogs was already enabled on http://localhost:8791; nothing changed
 chapkit-simple-multistep-model is already exposed on http://localhost:5101; nothing changed
 ```
 
-The two lines come from two commands. With `-v`, the `ocs` line has the hint
+The two lines come from two commands. With `-v`, the `ogs` line has the hint
 ``if it is not running, `chap-devops up` starts it``. A model keeps its own port: the
 port that its running container publishes does not count as a port in use.
 
@@ -131,7 +131,7 @@ You do not have to find a free port. When a port is in use, the warnings of
 to copy.
 
 Inside each deployment, the services keep their container ports
-(`http://chap:8000`, `http://ocs:9000`). Thus a change to a host port does not
+(`http://chap:8000`, `http://ogs:9000`). Thus a change to a host port does not
 change how the services reach each other. Memory is the other limit: each
 DHIS2 can use 4 to 5 GB.
 

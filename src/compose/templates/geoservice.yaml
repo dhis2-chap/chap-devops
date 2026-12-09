@@ -1,0 +1,16 @@
+# Written once by chap-devops when the ogs component was enabled; chap-devops changes only the authentication, storage and plugins_dir keys.
+
+@EXAMPLE_NOTE@id: @ID@
+name: @NAME@
+
+extent:
+  name: @EXTENT_NAME@
+  bbox: [@BBOX@]   # xmin, ymin, xmax, ymax
+  country_code: @COUNTRY_CODE@
+
+data_dir: /app/data   # the ogs_data volume
+
+# The scheduler runs the schedules made in the OGS web UI (the Schedule tab of
+# a dataset) or through POST /schedules/sync.
+# scheduler:
+#   enabled: true

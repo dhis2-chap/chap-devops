@@ -111,12 +111,12 @@ fn show_reports_one_secret_on_its_own() {
     assert!(!text.contains("nothing protects"), "{text}");
 }
 
-/// The OCS block is there whether or not the API is protected, because the
+/// The OGS block is there whether or not the API is protected, because the
 /// two have nothing to do with each other: an unprotected deployment can
 /// still have a Copernicus key, and a protected one can still be missing
 /// it.
 #[test]
-fn show_reports_whether_the_ocs_data_sources_are_set_and_never_their_values() {
+fn show_reports_whether_the_ogs_data_sources_are_set_and_never_their_values() {
     let key = "0123456789abcdef";
     let sources = vec![
         (
@@ -130,7 +130,7 @@ fn show_reports_whether_the_ocs_data_sources_are_set_and_never_their_values() {
     ];
     for reveal in [false, true] {
         let text = show_human(&Out::default(), &on(), on(), Some("t"), reveal, &sources);
-        assert!(text.contains("OCS data sources"), "{text}");
+        assert!(text.contains("OGS data sources"), "{text}");
         assert!(text.contains("ECMWF_DATASTORES_KEY  set\n"), "{text}");
         assert!(
             !text.contains(key),
@@ -160,11 +160,11 @@ fn show_reports_whether_the_ocs_data_sources_are_set_and_never_their_values() {
         false,
         &sources,
     );
-    assert!(off.contains("OCS data sources"), "{off}");
+    assert!(off.contains("OGS data sources"), "{off}");
 
     // A deployment without the component has no block at all.
     let none = show_human(&Out::default(), &on(), on(), Some("t"), false, &[]);
-    assert!(!none.contains("OCS data sources"), "{none}");
+    assert!(!none.contains("OGS data sources"), "{none}");
 }
 
 #[test]

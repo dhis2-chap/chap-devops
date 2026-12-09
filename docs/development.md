@@ -89,7 +89,7 @@ cargo test --test cli -- --ignored live_up_then_purge
 `scripts/e2e.sh` (or `make e2e`) runs everything for real against published
 images, once per chap-core tag (`latest` and `master` by default) and DHIS2
 version (2.41, 2.42, 2.43 and `dev` by default; `dev` is the unreleased next
-one, `dhis2/core-dev:master`). Each pair gets one deployment with OCS, the
+one, `dhis2/core-dev:master`). Each pair gets one deployment with OGS, the
 object store, DHIS2 and `chapkit_simple_multistep_model` running together, on
 ports of its own. `--models all` runs every marketplace model instead, which
 takes much longer and needs more disk.
@@ -100,7 +100,7 @@ but its `admin` may not create the route `dhis2 connect` writes. Then:
 1. `chap-devops up`, and a wait until `chap-devops status` exits 0: every service up and
    every model registered;
 2. `chap-devops doctor`;
-3. OCS answering `/health` and listing `/stac/collections`, then ingesting
+3. OGS answering `/health` and serving `/stac/catalog.json`, then ingesting
    three days of CHIRPS3 (public, no credentials) and publishing it;
 4. `chap-devops dhis2 connect`: the route, the apps, analytics;
 5. `chap-devops models test --all`: every model trains and predicts;

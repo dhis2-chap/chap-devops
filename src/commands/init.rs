@@ -14,7 +14,7 @@ use crate::cli::InitArgs;
 use crate::commands::Ctx;
 use crate::components::{COMPONENTS_FILE, Component};
 use crate::compose::spec::EnvSpec;
-use crate::compose::sync::{write_dhis2_config, write_ocs_config};
+use crate::compose::sync::{write_dhis2_config, write_ogs_config};
 use crate::compose::{API_SERVICE, apply, render_env};
 use crate::error::{ChapError, Result};
 use crate::project::{
@@ -452,25 +452,25 @@ pub(crate) fn create(ctx: &Ctx, args: &InitArgs, report_it: bool) -> Result<()> 
     // key - so it has to be settled before apply().
     project.state.auth = env_auth(env, &env_path);
 
-    // The OCS instance config goes in before the sync inside apply(), so the
-    // `--ocs-*` values land in it rather than the example ones sync falls
+    // The OGS instance config goes in before the sync inside apply(), so the
+    // `--ogs-*` values land in it rather than the example ones sync falls
     // back to. Like `.env`, an existing file is kept: it is the operator's.
-    if components.ocs.enabled {
-        if let Some(path) = write_ocs_config(
+    if components.ogs.enabled {
+        if let Some(path) = write_ogs_config(
             &dir,
-            &crate::commands::components::request(&args.ocs).into_spec(),
+            &crate::commands::components::request(&args.ogs).into_spec(),
         )? {
             written.push(path);
         }
-        // And `--ocs-read-only` after it, on the file this run just scaffolded
+        // And `--ogs-read-only` after it, on the file this run just scaffolded
         // or on the one that was already there: the scaffold does not carry the
         // key, and one function owns that edit. A file that already says so is
         // left untouched, so it is not reported as written either.
-        if components.ocs.read_only
+        if components.ogs.read_only
             && let Some(edit) = crate::compose::sync::set_read_only(&dir, true)?
             && edit != crate::compose::sync::KeyEdit::Unchanged
         {
-            written.push(project.ocs_config_path());
+            written.push(project.ogs_config_path());
         }
     }
 

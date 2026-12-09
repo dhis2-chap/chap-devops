@@ -603,8 +603,8 @@ fn the_compose_project_name_round_trips() {
         Some("mychap-1ab2c3_ck_chapkit_ewars_model_data")
     );
     assert_eq!(
-        loaded.prefixed_volume("ocs_data").as_deref(),
-        Some("mychap-1ab2c3_ocs_data")
+        loaded.prefixed_volume("ogs_data").as_deref(),
+        Some("mychap-1ab2c3_ogs_data")
     );
 }
 
@@ -696,8 +696,8 @@ fn a_missing_or_blank_models_file_means_no_models() {
 fn the_components_file_round_trips_and_shapes_the_f_list() {
     let dir = tempfile::tempdir().unwrap();
     let mut components = Components::default();
-    components.ocs.enabled = true;
-    components.ocs.port = Some(9010);
+    components.ogs.enabled = true;
+    components.ogs.port = Some(9010);
     components.s3.enabled = true;
     let project = Project {
         dir: dir.path().to_path_buf(),
@@ -721,7 +721,7 @@ fn the_components_file_round_trips_and_shapes_the_f_list() {
         vec![
             "compose.yml",
             "compose.chap-devops.yml",
-            "compose.ocs.yml",
+            "compose.ogs.yml",
             "compose.s3.yml",
             "compose.marketplace.yml"
         ]
@@ -729,8 +729,8 @@ fn the_components_file_round_trips_and_shapes_the_f_list() {
     // The component ports are claimed against the model allocator too.
     assert_eq!(loaded.used_ports(), BTreeSet::from([9010]));
     assert_eq!(
-        loaded.ocs_config_path(),
-        dir.path().join("ocs").join("climate-service.yaml")
+        loaded.ogs_config_path(),
+        dir.path().join("ogs").join("geoservice.yaml")
     );
 }
 
@@ -751,7 +751,7 @@ fn a_missing_or_blank_components_file_is_chap_core_alone() {
     let loaded = Project::load(dir.path()).unwrap();
     assert_eq!(loaded.state.components, Components::default());
     assert!(loaded.state.components.chap_core.enabled);
-    assert!(!loaded.state.components.ocs.enabled);
+    assert!(!loaded.state.components.ogs.enabled);
     assert_eq!(
         compose_files_for(&loaded.state.components),
         default_compose_files()
@@ -767,10 +767,10 @@ fn a_missing_or_blank_components_file_is_chap_core_alone() {
 fn a_deployment_without_chap_core_drops_the_base_files_from_the_list() {
     let mut components = Components::default();
     components.chap_core.enabled = false;
-    components.ocs.enabled = true;
+    components.ogs.enabled = true;
     assert_eq!(
         compose_files_for(&components),
-        vec!["compose.ocs.yml", "compose.marketplace.yml"]
+        vec!["compose.ogs.yml", "compose.marketplace.yml"]
     );
 }
 

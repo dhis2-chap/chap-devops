@@ -5,7 +5,7 @@ fn an_empty_document_is_chap_core_and_nothing_else() {
     let components: Components = yaml_serde::from_str("{}").unwrap();
     assert_eq!(components, Components::default());
     assert!(components.chap_core.enabled);
-    assert!(!components.ocs.enabled);
+    assert!(!components.ogs.enabled);
     assert!(!components.s3.enabled);
     assert_eq!(components.label(), "chap-core");
     assert!(components.compose_files().is_empty());
@@ -52,7 +52,7 @@ fn an_external_chap_core_is_reached_from_containers_over_the_gateway() {
 fn the_settings_round_trip_with_their_defaults() {
     let components = Components {
         chap_core: ChapCoreComponent { enabled: true },
-        ocs: OcsComponent {
+        ogs: OgsComponent {
             enabled: true,
             port: Some(9010),
             base_url: None,
@@ -95,42 +95,42 @@ fn the_settings_round_trip_with_their_defaults() {
         components
     );
 
-    assert_eq!(components.label(), "chap-core, ocs, s3, dhis2");
+    assert_eq!(components.label(), "chap-core, ogs, s3, dhis2");
     assert_eq!(
         components.compose_files(),
-        vec!["compose.ocs.yml", "compose.s3.yml", "compose.dhis2.yml"]
+        vec!["compose.ogs.yml", "compose.s3.yml", "compose.dhis2.yml"]
     );
     assert_eq!(components.port_of(Component::Dhis2), Some(18080));
     assert_eq!(components.dhis2_reach(), "http://localhost:18080");
-    assert_eq!(components.port_of(Component::Ocs), Some(9010));
+    assert_eq!(components.port_of(Component::Ogs), Some(9010));
     assert_eq!(components.port_of(Component::S3), None);
     assert_eq!(
-        components.ocs_url().as_deref(),
+        components.ogs_url().as_deref(),
         Some("http://localhost:9010")
     );
-    assert_eq!(components.ocs_reach(), "http://localhost:9010");
+    assert_eq!(components.ogs_reach(), "http://localhost:9010");
 }
 
 /// The reverse-proxy shape: no host port, and a base URL in its place.
 #[test]
 fn an_unpublished_instance_reads_as_internal_and_names_its_proxy() {
     let mut components = Components::default();
-    components.ocs.enabled = true;
-    components.ocs.port = None;
-    assert_eq!(components.ocs_url(), None);
-    assert_eq!(components.port_of(Component::Ocs), None);
-    assert_eq!(components.ocs_reach(), "internal");
+    components.ogs.enabled = true;
+    components.ogs.port = None;
+    assert_eq!(components.ogs_url(), None);
+    assert_eq!(components.port_of(Component::Ogs), None);
+    assert_eq!(components.ogs_reach(), "internal");
 
-    components.ocs.base_url = Some("https://ocs.example.org".to_string());
+    components.ogs.base_url = Some("https://ogs.example.org".to_string());
     assert_eq!(
-        components.ocs_reach(),
-        "internal (proxy: https://ocs.example.org)"
+        components.ogs_reach(),
+        "internal (proxy: https://ogs.example.org)"
     );
 
     // A published port is the address, whatever the base URL says: that is
     // where this machine reaches it.
-    components.ocs.port = Some(9000);
-    assert_eq!(components.ocs_reach(), "http://localhost:9000");
+    components.ogs.port = Some(9000);
+    assert_eq!(components.ogs_reach(), "http://localhost:9000");
 }
 
 /// `port: null` is how a deployment records "no host port", and it has to
@@ -139,16 +139,16 @@ fn an_unpublished_instance_reads_as_internal_and_names_its_proxy() {
 #[test]
 fn a_null_port_survives_the_round_trip_and_a_missing_one_is_the_default() {
     let explicit: Components =
-        yaml_serde::from_str("ocs:\n  enabled: true\n  port: null\n").unwrap();
-    assert_eq!(explicit.ocs.port, None);
+        yaml_serde::from_str("ogs:\n  enabled: true\n  port: null\n").unwrap();
+    assert_eq!(explicit.ogs.port, None);
     let text = yaml_serde::to_string(&explicit).unwrap();
     assert_eq!(
-        yaml_serde::from_str::<Components>(&text).unwrap().ocs.port,
+        yaml_serde::from_str::<Components>(&text).unwrap().ogs.port,
         None
     );
 
-    let omitted: Components = yaml_serde::from_str("ocs:\n  enabled: true\n").unwrap();
-    assert_eq!(omitted.ocs.port, Some(OCS_DEFAULT_PORT));
+    let omitted: Components = yaml_serde::from_str("ogs:\n  enabled: true\n").unwrap();
+    assert_eq!(omitted.ogs.port, Some(OGS_DEFAULT_PORT));
 }
 
 /// The same invariant on the DHIS2 block: the port defaults to 8080, so a
@@ -179,10 +179,10 @@ fn a_null_dhis2_port_survives_the_round_trip_and_a_missing_one_is_the_default() 
 #[test]
 fn a_components_file_without_dhis2_loads_with_the_block_off() {
     let without: Components =
-        yaml_serde::from_str("chap-core:\n  enabled: true\nocs:\n  enabled: true\n").unwrap();
+        yaml_serde::from_str("chap-core:\n  enabled: true\nogs:\n  enabled: true\n").unwrap();
     assert!(!without.dhis2.enabled);
     assert_eq!(without.dhis2, Dhis2Component::default());
-    assert_eq!(without.label(), "chap-core, ocs");
+    assert_eq!(without.label(), "chap-core, ogs");
     assert!(!without.compose_files().contains(&DHIS2_COMPOSE.to_string()));
 
     // And a block with nothing but `enabled` keeps every default under it,
@@ -310,28 +310,28 @@ fn the_resolved_seed_follows_the_setting_and_then_the_pin() {
 
 #[test]
 fn a_partial_block_keeps_the_defaults_of_the_fields_it_omits() {
-    let components: Components = yaml_serde::from_str("ocs:\n  enabled: true\n").unwrap();
-    assert!(components.ocs.enabled);
-    assert_eq!(components.ocs.port, Some(OCS_DEFAULT_PORT));
-    assert_eq!(components.ocs.image_tag, OCS_DEFAULT_TAG);
-    assert_eq!(components.ocs.base_url, None);
-    assert!(!components.ocs.read_only);
+    let components: Components = yaml_serde::from_str("ogs:\n  enabled: true\n").unwrap();
+    assert!(components.ogs.enabled);
+    assert_eq!(components.ogs.port, Some(OGS_DEFAULT_PORT));
+    assert_eq!(components.ogs.image_tag, OGS_DEFAULT_TAG);
+    assert_eq!(components.ogs.base_url, None);
+    assert!(!components.ogs.read_only);
     assert!(components.chap_core.enabled, "still on when unmentioned");
 }
 
 #[test]
 fn chap_core_can_be_turned_off_explicitly() {
     let components: Components =
-        yaml_serde::from_str("chap-core:\n  enabled: false\nocs:\n  enabled: true\n").unwrap();
+        yaml_serde::from_str("chap-core:\n  enabled: false\nogs:\n  enabled: true\n").unwrap();
     assert!(!components.chap_core.enabled);
-    assert_eq!(components.label(), "ocs");
-    assert_eq!(components.enabled(), vec![Component::Ocs]);
+    assert_eq!(components.label(), "ogs");
+    assert_eq!(components.enabled(), vec![Component::Ogs]);
 }
 
 #[test]
 fn names_parse_in_the_spellings_people_type() {
-    assert_eq!(Component::from_name("ocs").unwrap(), Component::Ocs);
-    assert_eq!(Component::from_name(" OCS ").unwrap(), Component::Ocs);
+    assert_eq!(Component::from_name("ogs").unwrap(), Component::Ogs);
+    assert_eq!(Component::from_name(" OGS ").unwrap(), Component::Ogs);
     assert_eq!(
         Component::from_name("chap_core").unwrap(),
         Component::ChapCore
@@ -353,7 +353,7 @@ fn names_parse_in_the_spellings_people_type() {
 #[test]
 fn a_disabled_component_publishes_nothing() {
     let components = Components::default();
-    assert_eq!(components.port_of(Component::Ocs), None);
+    assert_eq!(components.port_of(Component::Ogs), None);
     assert_eq!(components.port_of(Component::S3), None);
 }
 
@@ -362,16 +362,16 @@ fn a_disabled_component_publishes_nothing() {
 /// has to filter on `enabled`. An address for a component nothing is going
 /// to start is a lie a caller would print.
 #[test]
-fn a_disabled_ocs_has_no_address_although_its_port_is_remembered() {
+fn a_disabled_ogs_has_no_address_although_its_port_is_remembered() {
     let mut components = Components::default();
-    components.ocs.port = Some(9010);
-    assert!(!components.ocs.enabled);
-    assert_eq!(components.ocs_url(), None);
-    assert_eq!(components.ocs_reach(), "internal");
+    components.ogs.port = Some(9010);
+    assert!(!components.ogs.enabled);
+    assert_eq!(components.ogs_url(), None);
+    assert_eq!(components.ogs_reach(), "internal");
 
-    components.ocs.enabled = true;
+    components.ogs.enabled = true;
     assert_eq!(
-        components.ocs_url().as_deref(),
+        components.ogs_url().as_deref(),
         Some("http://localhost:9010")
     );
 }
@@ -381,17 +381,17 @@ fn a_disabled_ocs_has_no_address_although_its_port_is_remembered() {
 #[test]
 fn the_component_compose_files_are_the_enabled_ones_own_files() {
     assert_eq!(Component::ChapCore.compose_file(), None);
-    assert_eq!(Component::Ocs.compose_file(), Some(OCS_COMPOSE));
+    assert_eq!(Component::Ogs.compose_file(), Some(OGS_COMPOSE));
     assert_eq!(Component::S3.compose_file(), Some(S3_COMPOSE));
 
     let mut components = Components::default();
     assert!(components.compose_files().is_empty());
     components.set_enabled(Component::S3, true);
     assert_eq!(components.compose_files(), vec![S3_COMPOSE]);
-    components.set_enabled(Component::Ocs, true);
+    components.set_enabled(Component::Ogs, true);
     assert_eq!(
         components.compose_files(),
-        vec![OCS_COMPOSE, S3_COMPOSE],
+        vec![OGS_COMPOSE, S3_COMPOSE],
         "in the order they belong in the -f list"
     );
 }
@@ -402,7 +402,7 @@ fn the_component_compose_files_are_the_enabled_ones_own_files() {
 /// slice is how that is said.
 #[test]
 fn a_component_names_the_volumes_it_keeps_and_chap_cores_are_upstreams() {
-    assert_eq!(Component::Ocs.volumes(), ["ocs_data"].as_slice());
+    assert_eq!(Component::Ogs.volumes(), ["ogs_data"].as_slice());
     assert_eq!(Component::S3.volumes(), ["s3_data"].as_slice());
     assert!(Component::ChapCore.volumes().is_empty());
     // Every volume `compose.dhis2.yml` declares, the download cache
@@ -431,17 +431,17 @@ fn a_component_names_the_volumes_it_keeps_and_chap_cores_are_upstreams() {
 /// before the definitions go away.
 #[test]
 fn a_component_owns_its_own_service_and_the_siblings_beside_it() {
-    assert!(Component::Ocs.owns_service("ocs"));
-    assert!(Component::Ocs.owns_service("ocs-init"));
+    assert!(Component::Ogs.owns_service("ogs"));
+    assert!(Component::Ogs.owns_service("ogs-init"));
     assert!(Component::S3.owns_service("s3") && Component::S3.owns_service("s3-init"));
-    assert!(!Component::Ocs.owns_service("s3") && !Component::S3.owns_service("ocs"));
+    assert!(!Component::Ogs.owns_service("s3") && !Component::S3.owns_service("ogs"));
 
     // The hyphen is the whole of the sibling rule: a name that merely starts
     // with a component's is some other service, and a name the component's
     // own is a prefix of is not the component's either.
     assert!(!Component::S3.owns_service("s3x"));
-    assert!(!Component::Ocs.owns_service("ocsx"));
-    assert!(!Component::Ocs.owns_service("oc"));
+    assert!(!Component::Ogs.owns_service("ogsx"));
+    assert!(!Component::Ogs.owns_service("oc"));
 
     // chap-core's services share no prefix with the component - `chap-core`
     // is not a service at all - so they can only be the ones no other
@@ -453,14 +453,14 @@ fn a_component_owns_its_own_service_and_the_siblings_beside_it() {
     assert!(Component::ChapCore.owns_service("postgres"));
     assert!(Component::ChapCore.owns_service("chapkit-ewars-model"));
     assert!(Component::ChapCore.owns_service("chapkit-ewars-model-init"));
-    assert!(!Component::ChapCore.owns_service("ocs"));
-    assert!(!Component::ChapCore.owns_service("ocs-init"));
+    assert!(!Component::ChapCore.owns_service("ogs"));
+    assert!(!Component::ChapCore.owns_service("ogs-init"));
     assert!(!Component::ChapCore.owns_service("s3-init"));
 
     // And the invariant the whole rule exists for: exactly one component
     // owns any given service, whatever the component is called and however
     // many services it brings. A fourth component's `<name>-db` and
-    // `<name>-dump` are its own on the same terms `ocs-init` is, which a
+    // `<name>-dump` are its own on the same terms `ogs-init` is, which a
     // hand-kept list of the names that are not chap-core's would not give
     // them - chap-core would claim them and a `disable chap-core` would
     // stop them.
@@ -477,34 +477,29 @@ fn a_component_owns_its_own_service_and_the_siblings_beside_it() {
     }
 }
 
-/// Every note `ocs` and `s3` print names the command that acts on it,
-/// which is the project's message rule, and none of them overstates the S3
-/// contract OCS does not have yet.
+/// Every note `ogs` and `s3` print names the command that acts on it, which
+/// is the project's message rule, and each note that moves `catalog/` says
+/// that nothing is copied.
 #[test]
 fn the_component_notes_name_the_command_that_answers_them() {
-    assert!(S3_WITHOUT_OCS_NOTE.contains("`chap-devops components enable ocs`"));
-    assert!(S3_LEAVES_OCS_NOTE.contains("`chap-devops components enable s3`"));
+    assert!(S3_OPTION_NOTE.contains("`chap-devops components enable s3`"));
+    assert!(S3_WITHOUT_OGS_NOTE.contains("`chap-devops components enable ogs`"));
+    assert!(S3_LEAVES_OGS_NOTE.contains("`chap-devops components enable s3`"));
+    assert!(S3_LEAVES_OGS_NOTE.contains("the datasets in the bucket stay there"));
+    assert!(S3_TAKES_OGS_NOTE.contains("are not copied there"));
+    assert!(OGS_DATA_SOURCE_NOTE.contains("`chap-devops auth show`"));
+    // Each ERA5-Land family has its own account, and the note names both.
     assert!(
-        S3_LEAVES_OCS_NOTE.contains("does not read them yet"),
-        "the S3_* block is forward-looking, and the note says so"
-    );
-    assert!(OCS_DATA_SOURCE_NOTE.contains("`chap-devops auth show`"));
-    // The two ERA5-Land accounts are not alternatives, and the note must not
-    // read as though picking one were enough.
-    assert!(
-        OCS_DATA_SOURCE_NOTE
-            .contains("ERA5-Land needs one or both of ECMWF_DATASTORES_* and EDH_API_KEY"),
-        "{OCS_DATA_SOURCE_NOTE}"
-    );
-    assert!(
-        !OCS_DATA_SOURCE_NOTE.contains("needs one of"),
-        "{OCS_DATA_SOURCE_NOTE}"
+        OGS_DATA_SOURCE_NOTE.contains("ERA5-Land daily needs CDS_API_KEY")
+            && OGS_DATA_SOURCE_NOTE.contains("ERA5-Land monthly needs EDH_API_KEY"),
+        "{OGS_DATA_SOURCE_NOTE}"
     );
     for note in [
-        S3_SOON_NOTE,
-        S3_WITHOUT_OCS_NOTE,
-        S3_LEAVES_OCS_NOTE,
-        OCS_DATA_SOURCE_NOTE,
+        S3_OPTION_NOTE,
+        S3_WITHOUT_OGS_NOTE,
+        S3_LEAVES_OGS_NOTE,
+        S3_TAKES_OGS_NOTE,
+        OGS_DATA_SOURCE_NOTE,
     ] {
         assert!(!note.contains('\n'), "one line each: {note}");
     }

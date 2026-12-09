@@ -1,8 +1,8 @@
-//! The component rows: OCS, the object store and DHIS2, each judged by its
+//! The component rows: OGS, the object store and DHIS2, each judged by its
 //! container and then by its own health endpoint.
 
 use super::probe::{agent, get};
-use super::{DATASETS_PATH, DHIS2_PING_PATH, HEALTH_PATH, OCS_TIMEOUT};
+use super::{DATASETS_PATH, DHIS2_PING_PATH, HEALTH_PATH, OGS_TIMEOUT};
 use crate::project::Project;
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -75,10 +75,10 @@ pub struct ComponentStatus {
     /// thing whether the instance is running or not: a consumer keying off it
     /// must not watch it appear and disappear with the container.
     pub health_url: Option<String>,
-    /// Whether this OCS instance refuses ingestion over HTTP. Always false for
+    /// Whether this OGS instance refuses ingestion over HTTP. Always false for
     /// every other component, none of which has the setting.
     pub read_only: bool,
-    /// How many datasets this OCS instance holds, from its own JSON API.
+    /// How many datasets this OGS instance holds, from its own JSON API.
     /// `None` for every other component, and for an instance that was not
     /// asked or did not answer.
     pub datasets: Option<u32>,
@@ -94,7 +94,7 @@ const DHIS2_DB_SERVICE: &str = "dhis2-db";
 
 /// One row per enabled component other than chap-core.
 ///
-/// OCS and DHIS2 are asked over HTTP, because each publishes a host port and an
+/// OGS and DHIS2 are asked over HTTP, because each publishes a host port and an
 /// endpoint of its own that answers without credentials; the object store
 /// publishes nothing by default, so the only thing that can be said about it
 /// from out here is whether its container is up. A component with no container
@@ -111,20 +111,20 @@ pub(super) fn component_rows(
 ) -> Vec<ComponentStatus> {
     let components = &project.state.components;
     let mut rows = Vec::new();
-    if components.ocs.enabled {
+    if components.ogs.enabled {
         // An instance with no host port cannot be asked from out here at all:
         // the only way in is the compose network or whatever proxy sits in
         // front of it, and neither is something this probe can assume. So it
         // is judged by its container, exactly as the object store is.
-        let url = components.ocs_url();
-        let up = running.contains(crate::compose::OCS_SERVICE);
+        let url = components.ogs_url();
+        let up = running.contains(crate::compose::OGS_SERVICE);
         let state = match (&url, up) {
             // The same reasoning gates the request on the container: with
             // nothing running there is no answer to wait for, only a timeout to
             // spend on a port this deployment has nobody on - and whatever else
             // is holding it would answer in its place, which is how a stopped
-            // OCS came to be reported `up` on a machine running a second
-            // deployment's OCS on the default 9000.
+            // OGS came to be reported `up` on a machine running a second
+            // deployment's OGS on the default 9000.
             (_, false) => ComponentState::NotRunning,
             (Some(url), true) => component_state(get(agent, url, HEALTH_PATH, None).is_ok(), up),
             (None, true) => ComponentState::Up,
@@ -135,15 +135,15 @@ pub(super) fn component_rows(
         let datasets = url
             .as_deref()
             .filter(|_| state == ComponentState::Up)
-            .and_then(ocs_datasets);
+            .and_then(ogs_datasets);
         rows.push(ComponentStatus {
-            name: crate::compose::OCS_SERVICE.to_string(),
+            name: crate::compose::OGS_SERVICE.to_string(),
             state,
-            reach: components.ocs_reach(),
+            reach: components.ogs_reach(),
             // The address, not the answer: the field says where this instance
             // answers, and that is as true of one that is switched off.
             health_url: url.map(|url| format!("{url}{HEALTH_PATH}")),
-            read_only: components.ocs.read_only,
+            read_only: components.ogs.read_only,
             datasets,
             data_bytes: None,
         });
@@ -165,7 +165,7 @@ pub(super) fn component_rows(
     }
     if components.dhis2.enabled {
         // Judged by its container first and only then asked anything, exactly
-        // as OCS is - and then asked, for a reason OCS does not have.
+        // as OGS is - and then asked, for a reason OGS does not have.
         //
         // A DHIS2 container can report healthy while the instance is entirely
         // broken. A Spring context that failed to come up - an unreadable
@@ -193,7 +193,7 @@ pub(super) fn component_rows(
         let database_up = running.contains(DHIS2_DB_SERVICE);
         let state = match (&url, up) {
             (_, false) if database_up => ComponentState::Starting,
-            // The same reasoning that gates the OCS request on its container:
+            // The same reasoning that gates the OGS request on its container:
             // with nothing running there is no answer to wait for, only a
             // timeout to spend on a port this deployment has nobody on - and
             // whatever else holds it would answer in its place.
@@ -207,7 +207,7 @@ pub(super) fn component_rows(
             name: crate::compose::DHIS2_SERVICE.to_string(),
             state,
             reach: components.dhis2_reach(),
-            // The address, not the answer, as the OCS row reports it: the field
+            // The address, not the answer, as the OGS row reports it: the field
             // says where this instance answers, and that is as true of one that
             // is switched off.
             health_url: url.map(|url| format!("{url}{DHIS2_PING_PATH}")),
@@ -222,18 +222,18 @@ pub(super) fn component_rows(
     rows
 }
 
-/// How many datasets an OCS instance holds, from `GET /datasets?f=json`.
+/// How many datasets an OGS instance holds, from `GET /datasets?f=json`.
 ///
-/// Best-effort and bounded by [`OCS_TIMEOUT`]: an instance that does not
-/// answer, answers something else, or is an older OCS without the JSON list
+/// Best-effort and bounded by [`OGS_TIMEOUT`]: an instance that does not
+/// answer, answers something else, or is an older OGS without the JSON list
 /// yields `None`, and the line it would have decorated is printed unchanged.
-pub fn ocs_datasets(url: &str) -> Option<u32> {
-    let agent = agent(OCS_TIMEOUT);
+pub fn ogs_datasets(url: &str) -> Option<u32> {
+    let agent = agent(OGS_TIMEOUT);
     let answer = get(&agent, url.trim_end_matches('/'), DATASETS_PATH, None).ok()?;
     parse_dataset_count(&answer.body)
 }
 
-/// The number of entries in an OCS `DatasetList`.
+/// The number of entries in an OGS `DatasetList`.
 ///
 /// Strict about the envelope, for the same reason [`parse_services`] is: the
 /// count goes on a line that says the instance is up, so a JSON body from
@@ -248,7 +248,7 @@ pub fn parse_dataset_count(body: &str) -> Option<u32> {
     u32::try_from(value.get("items")?.as_array()?.len()).ok()
 }
 
-/// The `kind` OCS puts on its dataset list.
+/// The `kind` OGS puts on its dataset list.
 const DATASET_LIST_KIND: &str = "DatasetList";
 
 /// Mark the rows that do not answer and whose container docker reports

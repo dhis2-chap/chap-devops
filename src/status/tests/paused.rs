@@ -15,7 +15,7 @@ fn a_paused_row_says_paused_and_names_the_way_out() {
         ModelState::NotRunning,
         "internal",
     )];
-    let paused = BTreeSet::from(["ocs".to_string(), "chapkit-ewars-model".to_string()]);
+    let paused = BTreeSet::from(["ogs".to_string(), "chapkit-ewars-model".to_string()]);
     mark_paused(&mut report, &paused);
     assert_eq!(report.components[0].state, ComponentState::Paused);
     assert_eq!(report.components[0].state.label(), "paused");
@@ -37,7 +37,7 @@ fn a_paused_row_says_paused_and_names_the_way_out() {
     assert_eq!(
         paused_line(&paused).as_deref(),
         Some(
-            "chapkit-ewars-model, ocs are paused, so they do not answer; run `chap-devops up` to \
+            "chapkit-ewars-model, ogs are paused, so they do not answer; run `chap-devops up` to \
              resume them"
         )
     );

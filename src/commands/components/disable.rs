@@ -4,7 +4,7 @@
 use super::{ChangeReport, Note, NoteLevel, change_summary, notes_of};
 use crate::cli::ComponentsDisableArgs;
 use crate::commands::Ctx;
-use crate::components::{Component, Components, DHIS2_CONNECT_FORGOTTEN, S3_LEAVES_OCS_NOTE};
+use crate::components::{Component, Components, DHIS2_CONNECT_FORGOTTEN, S3_LEAVES_OGS_NOTE};
 use crate::compose::sync::sync;
 use crate::error::Result;
 use crate::project::Project;
@@ -46,7 +46,7 @@ pub fn disable(ctx: &Ctx, args: &ComponentsDisableArgs) -> Result<()> {
     let going = [component];
     let mut purged = Vec::new();
     let mut kept_volumes = Vec::new();
-    let mut stopped = stop_components(&project, &going);
+    let mut stopped = stop_components(&project, &going, after.ogs.enabled);
     if args.purge {
         let names = component_volumes(&project, component);
         // chap-core keeps its volumes either way, and `--purge` was refused
@@ -102,8 +102,8 @@ pub fn disable(ctx: &Ctx, args: &ComponentsDisableArgs) -> Result<()> {
     if component == Component::ChapCore && before.chap_core.enabled {
         notes.push(Note::hint(CORE_VOLUMES_KEPT));
     }
-    if component == Component::Ocs {
-        notes.push(Note::hint("the ocs/ directory is left alone; it is yours"));
+    if component == Component::Ogs {
+        notes.push(Note::hint("the ogs/ directory is left alone; it is yours"));
     }
     if component == Component::Dhis2 {
         notes.push(Note::hint(
@@ -116,12 +116,10 @@ pub fn disable(ctx: &Ctx, args: &ComponentsDisableArgs) -> Result<()> {
             notes.push(Note::hint(DHIS2_CONNECT_FORGOTTEN));
         }
     }
-    // The store going takes the `S3_*` block out of `compose.ocs.yml`, which is
-    // a change to a service this command was not asked about. Only on the run
-    // that took it: a store that was already off left OCS without those
-    // variables long ago.
-    if disabled_between(&before, &after).contains(&Component::S3) && after.ocs.enabled {
-        notes.push(Note::hint(S3_LEAVES_OCS_NOTE));
+    // The store going sends OGS back to its data folder, which hides the
+    // datasets in the bucket. Only on the run that took it.
+    if disabled_between(&before, &after).contains(&Component::S3) && after.ogs.enabled {
+        notes.push(Note::warning(S3_LEAVES_OGS_NOTE));
     }
     let report = ChangeReport {
         name: component.name().to_string(),
@@ -196,7 +194,7 @@ pub fn stop_disabled_components(
     after: &Components,
 ) -> Vec<String> {
     let going = disabled_between(before, after);
-    let mut notes = stop_components(project, &going);
+    let mut notes = stop_components(project, &going, after.ogs.enabled);
     let exists = crate::docker::volume_exists;
     notes.extend(
         going
@@ -212,17 +210,43 @@ pub fn stop_disabled_components(
 /// Nothing at all for an empty list, so a caller with nothing going asks docker
 /// nothing - which is what keeps `chap-devops init` over a fresh directory free of
 /// docker.
-fn stop_components(project: &Project, going: &[Component]) -> Vec<String> {
+///
+/// When the store goes and OGS stays, OGS goes with it, in the same `stop`:
+/// OGS holds its writer lease in the bucket, and only an OGS that stops while
+/// the store still answers releases it. Compose stops a service before the
+/// ones it depends on, so OGS stops first. `chap-devops up` starts it again,
+/// on its data folder.
+fn stop_components(project: &Project, going: &[Component], ogs_stays: bool) -> Vec<String> {
     if going.is_empty() {
         return Vec::new();
     }
+    let releases_lease = ogs_stays && going.contains(&Component::S3);
+    let going = stopping(going, ogs_stays);
     let owners: Vec<_> = going.iter().map(|component| owns(*component)).collect();
-    crate::commands::docker::stop_and_remove(project, &|service| {
+    let mut lines: Vec<String> = crate::commands::docker::stop_and_remove(project, &|service| {
         owners.iter().any(|owns| owns(service))
     })
     .into_iter()
-    .collect()
+    .collect();
+    if releases_lease && !lines.is_empty() {
+        lines.push(OGS_STOPPED_FOR_S3.to_string());
+    }
+    lines
 }
+
+/// The components whose containers stop: the ones going, and OGS as well when
+/// the store goes without it.
+pub(super) fn stopping(going: &[Component], ogs_stays: bool) -> Vec<Component> {
+    let mut stopping = going.to_vec();
+    if ogs_stays && going.contains(&Component::S3) && !going.contains(&Component::Ogs) {
+        stopping.push(Component::Ogs);
+    }
+    stopping
+}
+
+/// Why `components disable s3` also stopped OGS.
+const OGS_STOPPED_FOR_S3: &str = "ogs was stopped too, so it released its lease in the bucket; \
+     `chap-devops up` starts it again";
 
 /// The named data volumes `component` keeps in this deployment, as docker
 /// spells them.

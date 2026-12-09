@@ -1,7 +1,7 @@
 //! `.chap-devops/components.yaml` — which pieces a deployment is made of.
 //!
 //! A deployment is chap-core plus whatever else was asked for. chap-core is a
-//! component like the others, on by default; OCS (Open Climate Service), an
+//! component like the others, on by default; OGS (Open Geo Service), an
 //! S3-compatible object store and DHIS2 are opt-in. The file is intent, like
 //! `project.yaml` and `models.yaml`: `chap-devops sync` renders one compose file per
 //! enabled component from it.
@@ -10,10 +10,10 @@
 //! or a project without the file, loads as "chap-core on, nothing else".
 //!
 //! Two fields in here are records rather than intent, and each says so where it
-//! is declared: [`OcsComponent::read_only`] mirrors what
-//! `ocs/climate-service.yaml` says, and [`Dhis2Component::connected_at`] notes
+//! is declared: [`OgsComponent::read_only`] mirrors what
+//! `ogs/geoservice.yaml` says, and [`Dhis2Component::connected_at`] notes
 //! when `chap-devops dhis2 connect` last finished. Neither is ever read as evidence -
-//! OCS reads its own config file, and only `chap-devops dhis2 show` asks DHIS2.
+//! OGS reads its own config file, and only `chap-devops dhis2 show` asks DHIS2.
 
 use crate::error::{ChapError, Result};
 use serde::{Deserialize, Serialize};
@@ -39,89 +39,81 @@ pub use seed::*;
 /// The enabled component set, inside [`crate::project::CHAP_DEVOPS_DIR`].
 pub const COMPONENTS_FILE: &str = "components.yaml";
 
-/// Compose file rendered for the `ocs` component.
-pub const OCS_COMPOSE: &str = "compose.ocs.yml";
+/// Compose file rendered for the `ogs` component.
+pub const OGS_COMPOSE: &str = "compose.ogs.yml";
 /// Compose file rendered for the `s3` component.
 pub const S3_COMPOSE: &str = "compose.s3.yml";
 /// Compose file rendered for the `dhis2` component.
 pub const DHIS2_COMPOSE: &str = "compose.dhis2.yml";
 
-/// Directory, relative to the project, holding the OCS instance config.
-pub const OCS_DIR: &str = "ocs";
-/// The OCS instance config, inside [`OCS_DIR`]. Mounted read-only at
-/// `/app/climate-service.yaml`.
-pub const OCS_CONFIG_FILE: &str = "climate-service.yaml";
-/// Dataset plugins, inside [`OCS_DIR`]. Mounted read-only at
-/// [`OCS_PLUGINS_TARGET`] when the directory exists.
-pub const OCS_PLUGINS_DIR: &str = "plugins";
-/// Where [`OCS_PLUGINS_DIR`] is mounted, and what the `plugins_dir` key of the
+/// Directory, relative to the project, holding the OGS instance config.
+pub const OGS_DIR: &str = "ogs";
+/// The OGS instance config, inside [`OGS_DIR`]. Mounted read-only at
+/// `/app/geoservice.yaml`.
+pub const OGS_CONFIG_FILE: &str = "geoservice.yaml";
+/// Dataset plugins, inside [`OGS_DIR`]. Mounted read-only at
+/// [`OGS_PLUGINS_TARGET`] when the directory exists.
+pub const OGS_PLUGINS_DIR: &str = "plugins";
+/// Where [`OGS_PLUGINS_DIR`] is mounted, and what the `plugins_dir` key of the
 /// instance config then points at.
-pub const OCS_PLUGINS_TARGET: &str = "/app/plugins";
+pub const OGS_PLUGINS_TARGET: &str = "/app/plugins";
 /// The instance config key naming the plugin directory.
-pub const OCS_PLUGINS_KEY: &str = "plugins_dir";
-/// The instance config key that turns ingestion over HTTP off.
-pub const OCS_READ_ONLY_KEY: &str = "read_only";
+pub const OGS_PLUGINS_KEY: &str = "plugins_dir";
+/// The instance config key that makes OGS read-only: with
+/// `authentication: {enabled: true}` and no tokens, anyone can read and
+/// nobody can change anything. OGS refuses the old `read_only` key.
+pub const OGS_AUTH_KEY: &str = "authentication";
+/// The instance config key that says where OGS keeps `catalog/`: its data
+/// folder, or a bucket of the `s3` component.
+pub const OGS_STORAGE_KEY: &str = "storage";
 
-/// Image OCS is deployed from. No release tags are published yet, so the
+/// Image OGS is deployed from. No release tags are published yet, so the
 /// default pin is the moving `main` tag.
-pub const OCS_IMAGE: &str = "ghcr.io/dhis2/open-climate-service";
-/// Tag `ocs` follows unless `.env` pins another.
-pub const OCS_DEFAULT_TAG: &str = "main";
-/// Container port OCS listens on, and the port chap-core reaches it at.
-pub const OCS_CONTAINER_PORT: u16 = 9000;
-/// Host port `ocs` publishes unless `--port` says otherwise: chap-devops's 87xx block,
+pub const OGS_IMAGE: &str = "ghcr.io/dhis2/open-geo-service";
+/// Tag `ogs` follows unless `.env` pins another.
+pub const OGS_DEFAULT_TAG: &str = "main";
+/// Container port OGS listens on, and the port chap-core reaches it at.
+pub const OGS_CONTAINER_PORT: u16 = 9000;
+/// Host port `ogs` publishes unless `--port` says otherwise: chap-devops's 87xx block,
 /// away from the 9000 so much else defaults to (see
 /// [`crate::project::DEFAULT_API_PORT`]).
-pub const OCS_DEFAULT_PORT: u16 = 8790;
-/// The `.env` variable that moves the OCS image pin.
-pub const OCS_TAG_ENV_VAR: &str = "OCS_IMAGE_TAG";
-/// The variable naming the public origin OCS builds its STAC and openEO links
+pub const OGS_DEFAULT_PORT: u16 = 8790;
+/// The `.env` variable that moves the OGS image pin.
+pub const OGS_TAG_ENV_VAR: &str = "OGS_IMAGE_TAG";
+/// The variable naming the public origin OGS builds its STAC and openEO links
 /// from, which is what a deployment behind a reverse proxy needs.
-pub const OCS_BASE_URL_ENV_VAR: &str = "CLIMATE_SERVICE_BASE_URL";
+pub const OGS_BASE_URL_ENV_VAR: &str = "GEOSERVICE_BASE_URL";
 
-/// The dataset credential variables an OCS deployment is given, in the order
+/// The dataset credential variables an OGS deployment is given, in the order
 /// they are written and reported.
 ///
-/// `ECMWF_DATASTORES_*` is the Copernicus Climate Data Store and `EDH_API_KEY`
-/// is the Earth Data Hub. They are not alternatives: the ERA5-Land monthly
-/// datasets come from the store alone, the 1991-2020 day-of-year normals from
-/// the hub alone, and every daily dataset reads both, choosing per period, so a
-/// daily ingestion reaching into the present needs both accounts. `CDSE_S3_*` is
-/// the Copernicus Data Space Ecosystem, for the CLMS GPP dataset plugin - which
-/// is the operator's own, in `ocs/plugins/`, not part of OCS. WorldPop and
-/// CHIRPS3 are public and need none of them. `docs/components.md` maps each
-/// dataset family to the account it needs.
+/// `CDS_API_KEY` is the Copernicus Climate Data Store: the ERA5-Land daily
+/// datasets, ERA5-Heat and ESA CCI land cover. `EDH_API_KEY` is the DestinE
+/// Earth Data Hub: the ERA5-Land monthly datasets and daily normals, and the
+/// Copernicus DEM. `CDSE_S3_*` is the Copernicus Data Space Ecosystem, for
+/// CLMS NDVI. WorldPop and CHIRPS3 are public and need none of them.
+/// `docs/components.md` maps each dataset family to the account it needs.
 ///
-/// Each of the five is read as `os.getenv(...) or <a credentials file>`, so a
-/// variable that arrives empty is a variable nothing has: the compose file can
-/// pass all five unconditionally and a deployment that sets none behaves exactly
-/// as one whose compose file never mentioned them. Which code does the reading
-/// differs, and only one of them is OCS: the `ecmwf-datastores-client` library
-/// OCS calls reads `ECMWF_DATASTORES_*` and falls back to `~/.ecmwfdatastoresrc`,
-/// OCS itself reads `EDH_API_KEY` and falls back to `~/.netrc`, and the GPP
-/// plugin reads `CDSE_S3_*` and falls back to the `[cdse]` profile in
-/// `~/.aws/credentials`.
-pub const OCS_DATA_SOURCE_ENV_VARS: &[&str] = &[
-    "ECMWF_DATASTORES_URL",
-    "ECMWF_DATASTORES_KEY",
+/// OGS treats an empty variable as an unset one, so the compose file passes
+/// all four unconditionally, and a deployment that sets none behaves as one
+/// whose compose file never mentioned them.
+pub const OGS_DATA_SOURCE_ENV_VARS: &[&str] = &[
+    "CDS_API_KEY",
     "EDH_API_KEY",
     "CDSE_S3_ACCESS_KEY",
     "CDSE_S3_SECRET_KEY",
 ];
 
-/// The compute limits of OCS. Each is passed only when `.env` sets it: OCS
-/// computes its own default from the machine, and an empty value is not a
-/// number.
-pub const OCS_COMPUTE_ENV_VARS: &[&str] = &[
-    "CLIMATE_SERVICE_MAX_CONCURRENT_JOBS",
+/// The settings of OGS that are passed only when `.env` sets them: the compute
+/// limits, whose default OGS computes from the machine (an empty value is not
+/// a number), and the take-over of a writer lease that an OGS stopped without
+/// releasing (only `1` turns it on).
+pub const OGS_OPTIONAL_ENV_VARS: &[&str] = &[
+    "GEOSERVICE_MAX_CONCURRENT_JOBS",
     "DASK_NUM_WORKERS",
     "TOKIO_WORKER_THREADS",
+    "GEOSERVICE_TAKE_OVER_WRITER_LEASE",
 ];
-
-/// The Copernicus Climate Data Store endpoint, as the commented `.env`
-/// placeholder carries it: the one data source variable with a value worth
-/// pre-filling, since it is the same for everyone.
-pub const OCS_ECMWF_URL: &str = "https://cds.climate.copernicus.eu/api";
 
 /// Image the `s3` component runs: RustFS, an S3-compatible object store.
 pub const S3_IMAGE: &str = "rustfs/rustfs";
@@ -134,8 +126,11 @@ pub const S3_TAG_ENV_VAR: &str = "S3_IMAGE_TAG";
 /// The `.env` variables holding the object store's root credentials.
 pub const S3_ACCESS_KEY_ENV_VAR: &str = "S3_ACCESS_KEY";
 pub const S3_SECRET_KEY_ENV_VAR: &str = "S3_SECRET_KEY";
-/// Bucket the one-shot init service creates for OCS.
-pub const S3_BUCKET: &str = "ocs";
+/// Bucket the one-shot init service creates for OGS.
+pub const S3_BUCKET: &str = "ogs";
+/// Region the bucket is signed for. RustFS ignores it, but SigV4 has to name
+/// one, and OGS sends it too.
+pub const S3_REGION: &str = "us-east-1";
 
 /// Directory, relative to the project, holding the DHIS2 instance config.
 pub const DHIS2_DIR: &str = "dhis2";
@@ -203,7 +198,7 @@ pub struct Components {
     #[serde(rename = "chap-core", default)]
     pub chap_core: ChapCoreComponent,
     #[serde(default)]
-    pub ocs: OcsComponent,
+    pub ogs: OgsComponent,
     #[serde(default)]
     pub s3: S3Component,
     #[serde(default)]
@@ -231,7 +226,7 @@ impl Components {
     pub fn is_enabled(&self, component: Component) -> bool {
         match component {
             Component::ChapCore => self.chap_core.enabled,
-            Component::Ocs => self.ocs.enabled,
+            Component::Ogs => self.ogs.enabled,
             Component::S3 => self.s3.enabled,
             Component::Dhis2 => self.dhis2.enabled,
         }
@@ -255,7 +250,7 @@ impl Components {
                     self.chap_core_external = None;
                 }
             }
-            Component::Ocs => self.ocs.enabled = on,
+            Component::Ogs => self.ogs.enabled = on,
             Component::S3 => self.s3.enabled = on,
             Component::Dhis2 => {
                 self.dhis2.enabled = on;
@@ -306,7 +301,7 @@ impl Components {
     pub fn port_of(&self, component: Component) -> Option<u16> {
         match component {
             Component::ChapCore => None,
-            Component::Ocs => self.ocs.port.filter(|_| self.ocs.enabled),
+            Component::Ogs => self.ogs.port.filter(|_| self.ogs.enabled),
             Component::S3 => self.s3.port.filter(|_| self.s3.enabled),
             Component::Dhis2 => self.dhis2.port.filter(|_| self.dhis2.enabled),
         }
@@ -321,7 +316,7 @@ impl Components {
             .collect()
     }
 
-    /// `chap-core, ocs` — the enabled set as one cell. A chap-core elsewhere
+    /// `chap-core, ogs` — the enabled set as one cell. A chap-core elsewhere
     /// leads it as `chap-core (elsewhere)`: not a component this deployment
     /// runs, and still the one its models and its DHIS2 route talk to.
     pub fn label(&self) -> String {
@@ -346,25 +341,25 @@ impl Components {
             .collect()
     }
 
-    /// The URL a human reaches OCS at from this machine, or `None` for an
+    /// The URL a human reaches OGS at from this machine, or `None` for an
     /// instance that publishes no host port - or none at all.
     ///
     /// A disabled component reaches nothing, so this answers on the same terms
     /// as [`Components::port_of`]: a recorded port belongs to an instance that
     /// is switched off until something turns it on.
-    pub fn ocs_url(&self) -> Option<String> {
-        self.port_of(Component::Ocs)
+    pub fn ogs_url(&self) -> Option<String> {
+        self.port_of(Component::Ogs)
             .map(|port| format!("http://localhost:{port}"))
     }
 
-    /// The one cell that says how OCS is reached: its own host port, or the
+    /// The one cell that says how OGS is reached: its own host port, or the
     /// compose network plus whatever proxy the base URL names.
     ///
     /// An unpublished instance is not unreachable, it is reached somewhere
     /// else, so the base URL is printed where the address would be rather than
     /// being a setting nothing on the screen mentions.
-    pub fn ocs_reach(&self) -> String {
-        match (&self.ocs_url(), &self.ocs.base_url) {
+    pub fn ogs_reach(&self) -> String {
+        match (&self.ogs_url(), &self.ogs.base_url) {
             (Some(url), _) => url.clone(),
             (None, Some(base)) => format!("internal (proxy: {base})"),
             (None, None) => "internal".to_string(),
@@ -374,7 +369,7 @@ impl Components {
     /// The one cell that says how DHIS2 is reached: its own host port, or the
     /// compose network.
     ///
-    /// The same terms [`Components::ocs_reach`] answers on, minus the proxy: the
+    /// The same terms [`Components::ogs_reach`] answers on, minus the proxy: the
     /// origin DHIS2 builds absolute links from is `server.base.url` in
     /// `dhis2/dhis.conf`, which is the operator's file, so chap-devops records no
     /// second copy of it to print here.

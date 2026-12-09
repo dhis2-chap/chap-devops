@@ -159,7 +159,7 @@ impl App<'_> {
         }
 
         // Every component by name, from either page: this is where someone
-        // looking for OCS or an object store finds out the browser has them.
+        // looking for OGS or an object store finds out the browser has them.
         for component in Component::ALL {
             commands.push(entry(
                 CommandId::Component(*component),

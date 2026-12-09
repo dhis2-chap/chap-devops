@@ -10,9 +10,9 @@ use super::*;
 pub enum Component {
     /// chap-core, its worker, Valkey and PostgreSQL. On by default.
     ChapCore,
-    /// Open Climate Service, beside chap-core.
-    Ocs,
-    /// An S3-compatible object store, for OCS to keep its objects in.
+    /// Open Geo Service, beside chap-core.
+    Ogs,
+    /// An S3-compatible object store, for OGS to keep its objects in.
     S3,
     /// DHIS2 and its own database, beside Chap.
     Dhis2,
@@ -22,7 +22,7 @@ impl Component {
     /// Every component, in the order they are listed and rendered.
     pub const ALL: &'static [Component] = &[
         Component::ChapCore,
-        Component::Ocs,
+        Component::Ogs,
         Component::S3,
         Component::Dhis2,
     ];
@@ -31,7 +31,7 @@ impl Component {
     pub fn name(self) -> &'static str {
         match self {
             Component::ChapCore => "chap-core",
-            Component::Ocs => "ocs",
+            Component::Ogs => "ogs",
             Component::S3 => "s3",
             Component::Dhis2 => "dhis2",
         }
@@ -41,8 +41,8 @@ impl Component {
     pub fn summary(self) -> &'static str {
         match self {
             Component::ChapCore => "Chap itself: chap-core, its worker, Valkey and PostgreSQL",
-            Component::Ocs => "Open Climate Service: climate data, reachable at http://ocs:9000",
-            Component::S3 => "RustFS, an S3-compatible object store OCS will keep objects in",
+            Component::Ogs => "Open Geo Service: climate data, reachable at http://ogs:9000",
+            Component::S3 => "RustFS, an S3-compatible object store OGS will keep objects in",
             Component::Dhis2 => "DHIS2 and its own database, for a deployment that wants one",
         }
     }
@@ -72,7 +72,7 @@ impl Component {
     pub fn service(self) -> &'static str {
         match self {
             Component::ChapCore => crate::compose::API_SERVICE,
-            Component::Ocs => crate::compose::OCS_SERVICE,
+            Component::Ogs => crate::compose::OGS_SERVICE,
             Component::S3 => crate::compose::S3_SERVICE,
             Component::Dhis2 => crate::compose::DHIS2_SERVICE,
         }
@@ -80,7 +80,7 @@ impl Component {
 
     /// Whether this component takes a host port at all.
     pub fn takes_port(self) -> bool {
-        matches!(self, Component::Ocs | Component::S3 | Component::Dhis2)
+        matches!(self, Component::Ogs | Component::S3 | Component::Dhis2)
     }
 
     /// The compose file `chap-devops sync` renders for this component.
@@ -92,7 +92,7 @@ impl Component {
     pub fn compose_file(self) -> Option<&'static str> {
         match self {
             Component::ChapCore => None,
-            Component::Ocs => Some(OCS_COMPOSE),
+            Component::Ogs => Some(OGS_COMPOSE),
             Component::S3 => Some(S3_COMPOSE),
             Component::Dhis2 => Some(DHIS2_COMPOSE),
         }
@@ -105,10 +105,10 @@ impl Component {
     /// [`Component::compose_file`] in every way that matters: the compose file is
     /// rendered from `.chap-devops/` and `chap-devops sync` can always write it again, while
     /// what is in here is scaffolded once and never rewritten, so an edit made
-    /// to it exists nowhere else. `ocs/climate-service.yaml` and
+    /// to it exists nowhere else. `ogs/geoservice.yaml` and
     /// `dhis2/dhis.conf` are the two, and the whole directory is named rather
     /// than the file, because what an operator puts beside that file -
-    /// `ocs/plugins/` is the case in point - is theirs on the same grounds.
+    /// `ogs/plugins/` is the case in point - is theirs on the same grounds.
     ///
     /// The one place this is written down, because a name in one place is a name
     /// the next component is forgotten from: [`crate::backup::project_files`]
@@ -122,7 +122,7 @@ impl Component {
     pub fn dir(self) -> Option<&'static str> {
         match self {
             Component::ChapCore | Component::S3 => None,
-            Component::Ocs => Some(OCS_DIR),
+            Component::Ogs => Some(OGS_DIR),
             Component::Dhis2 => Some(DHIS2_DIR),
         }
     }
@@ -131,7 +131,7 @@ impl Component {
     /// `chap-devops sync` renders declares them, in the order they are reported.
     ///
     /// A slice rather than one name because a component is not limited to one
-    /// volume: `ocs` and `s3` have a single data volume each, and a component
+    /// volume: `ogs` and `s3` have a single data volume each, and a component
     /// that is several services can keep one volume per service. Empty for
     /// chap-core: its volumes are upstream's own, declared in a compose file
     /// this CLI does not write, and `chap-devops down --volumes` is what removes
@@ -147,7 +147,7 @@ impl Component {
     /// out, because an archive is the one place it costs something.
     pub fn volumes(self) -> &'static [&'static str] {
         match self {
-            Component::Ocs => &[crate::compose::render::OCS_VOLUME],
+            Component::Ogs => &[crate::compose::render::OGS_VOLUME],
             Component::S3 => &[crate::compose::render::S3_VOLUME],
             Component::Dhis2 => &[
                 crate::compose::render::DHIS2_HOME_VOLUME,

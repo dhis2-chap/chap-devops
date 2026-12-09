@@ -3,14 +3,14 @@ use predicates::prelude::PredicateBooleanExt;
 use serde_json::Value as Json;
 use yaml_serde::Value as Yaml;
 
-/// A server that answers a component's port the way a running OCS would, on a
+/// A server that answers a component's port the way a running OGS would, on a
 /// port of its own.
 ///
 /// Every 200 counts as an answer to `/health`, and the body is the dataset list
 /// `chap-devops status` counts - so a state or a count taken from this server is proof
 /// that it was asked something. Nothing here needs docker, so the verdict is the
 /// same on every machine.
-fn ocs_lookalike() -> u16 {
+fn ogs_lookalike() -> u16 {
     server(
         "application/json",
         r#"{"kind":"DatasetList","items":[{"dataset_id":"worldpop"}]}"#,
@@ -18,23 +18,23 @@ fn ocs_lookalike() -> u16 {
 }
 
 #[test]
-fn init_with_ocs_writes_the_component_and_its_scaffold() {
+fn init_with_ogs_writes_the_component_and_its_scaffold() {
     let sandbox = Sandbox::new();
     let dir = sandbox.project();
     sandbox
-        .init(&["-v", "--models", "none", "--with", "ocs"])
+        .init(&["-v", "--models", "none", "--with", "ogs"])
         .assert()
         .success()
-        .stdout(predicates::str::contains("components: chap-core, ocs"))
-        .stdout(predicates::str::contains("OCS: http://localhost:8790"))
-        // The heads-up about the object store OCS will need, once.
+        .stdout(predicates::str::contains("components: chap-core, ogs"))
+        .stdout(predicates::str::contains("OGS: http://localhost:8790"))
+        // The heads-up about the object store OGS will need, once.
         .stdout(predicates::str::contains(
             "chap-devops components enable s3",
         ));
 
     for name in [
-        "compose.ocs.yml",
-        "ocs/climate-service.yaml",
+        "compose.ogs.yml",
+        "ogs/geoservice.yaml",
         ".chap-devops/components.yaml",
     ] {
         assert!(dir.join(name).is_file(), "{name} was not written");
@@ -51,7 +51,7 @@ fn init_with_ocs_writes_the_component_and_its_scaffold() {
         serde_json::json!([
             "compose.yml",
             "compose.chap-devops.yml",
-            "compose.ocs.yml",
+            "compose.ogs.yml",
             "compose.marketplace.yml"
         ])
     );
@@ -59,37 +59,37 @@ fn init_with_ocs_writes_the_component_and_its_scaffold() {
         state["rendered_files"]
             .as_array()
             .unwrap()
-            .contains(&serde_json::json!("compose.ocs.yml"))
+            .contains(&serde_json::json!("compose.ogs.yml"))
     );
 
     let components = yaml(&dir.join(".chap-devops/components.yaml"));
     assert_eq!(components["chap-core"]["enabled"], Yaml::Bool(true));
-    assert_eq!(components["ocs"]["enabled"], Yaml::Bool(true));
-    assert_eq!(components["ocs"]["port"].as_u64(), Some(8790));
-    assert_eq!(components["ocs"]["image_tag"].as_str(), Some("main"));
+    assert_eq!(components["ogs"]["enabled"], Yaml::Bool(true));
+    assert_eq!(components["ogs"]["port"].as_u64(), Some(8790));
+    assert_eq!(components["ogs"]["image_tag"].as_str(), Some("main"));
     assert_eq!(components["s3"]["enabled"], Yaml::Bool(false));
 
     // The service itself: published, no S3 variables yet, no platform pin.
-    let ocs = yaml(&dir.join("compose.ocs.yml"));
-    let svc = &ocs["services"]["ocs"];
+    let ogs = yaml(&dir.join("compose.ogs.yml"));
+    let svc = &ogs["services"]["ogs"];
     assert_eq!(
         svc["image"].as_str(),
-        Some("ghcr.io/dhis2/open-climate-service:${OCS_IMAGE_TAG:-main}")
+        Some("ghcr.io/dhis2/open-geo-service:${OGS_IMAGE_TAG:-main}")
     );
     assert_eq!(svc["expose"][0].as_str(), Some("9000"));
     assert_eq!(svc["ports"][0].as_str(), Some("8790:9000"));
     assert!(svc.get("platform").is_none());
-    assert!(svc["environment"].get("S3_ENDPOINT").is_none());
-    // The five dataset credentials are always passed, empty until .env has
-    // them, and so is the base URL: OCS reads an empty value as absent.
+    assert!(svc["environment"].get("S3_ACCESS_KEY").is_none());
+    assert!(svc.get("depends_on").is_none());
+    // The four dataset credentials are always passed, empty until .env has
+    // them, and so is the base URL: OGS reads an empty value as absent.
     let env_block = &svc["environment"];
     for var in [
-        "ECMWF_DATASTORES_URL",
-        "ECMWF_DATASTORES_KEY",
+        "CDS_API_KEY",
         "EDH_API_KEY",
         "CDSE_S3_ACCESS_KEY",
         "CDSE_S3_SECRET_KEY",
-        "CLIMATE_SERVICE_BASE_URL",
+        "GEOSERVICE_BASE_URL",
     ] {
         assert_eq!(
             env_block[var].as_str(),
@@ -101,29 +101,26 @@ fn init_with_ocs_writes_the_component_and_its_scaffold() {
     assert_eq!(svc["volumes"].as_sequence().unwrap().len(), 2);
 
     // The scaffold is the Laos example, and says so where doctor can see it.
-    let config = read(&dir.join("ocs/climate-service.yaml"));
+    let config = read(&dir.join("ogs/geoservice.yaml"));
     assert!(config.contains("Laos example values"), "{config}");
-    let parsed = yaml(&dir.join("ocs/climate-service.yaml"));
+    let parsed = yaml(&dir.join("ogs/geoservice.yaml"));
     assert_eq!(parsed["extent"]["country_code"].as_str(), Some("LAO"));
     assert_eq!(parsed["data_dir"].as_str(), Some("/app/data"));
 
     // The image pin reaches .env as a commented line, like a model's, and so
     // does the data source section: placeholders, for the operator to fill in.
     let env = sandbox.env();
-    assert!(env.contains("\n# OCS_IMAGE_TAG=main\n"), "{env}");
+    assert!(env.contains("\n# OGS_IMAGE_TAG=main\n"), "{env}");
     assert!(
         env.contains(
-            "\n# OCS data sources (optional): ERA5-Land needs one or both of ECMWF_DATASTORES_*\n\
-             # and EDH_API_KEY, per dataset; WorldPop and CHIRPS3 need none.\n"
+            "\n# OGS data sources (optional): ERA5-Land daily, ERA5-Heat and land cover need\n\
+             # CDS_API_KEY; ERA5-Land monthly and normals need EDH_API_KEY; CLMS NDVI\n\
+             # needs CDSE_S3_*. WorldPop and CHIRPS3 need none.\n"
         ),
         "{env}"
     );
-    assert!(
-        env.contains("\n# ECMWF_DATASTORES_URL=https://cds.climate.copernicus.eu/api\n"),
-        "{env}"
-    );
     for var in [
-        "ECMWF_DATASTORES_KEY",
+        "CDS_API_KEY",
         "EDH_API_KEY",
         "CDSE_S3_ACCESS_KEY",
         "CDSE_S3_SECRET_KEY",
@@ -137,7 +134,7 @@ fn init_with_ocs_writes_the_component_and_its_scaffold() {
 }
 
 #[test]
-fn the_ocs_flags_fill_the_scaffold_instead_of_the_example() {
+fn the_ogs_flags_fill_the_scaffold_instead_of_the_example() {
     let sandbox = Sandbox::new();
     let dir = sandbox.project();
     sandbox
@@ -145,21 +142,21 @@ fn the_ocs_flags_fill_the_scaffold_instead_of_the_example() {
             "--models",
             "none",
             "--with",
-            "ocs",
-            "--ocs-name",
+            "ogs",
+            "--ogs-name",
             "Malawi",
-            "--ocs-country",
+            "--ogs-country",
             "mwi",
-            "--ocs-bbox",
+            "--ogs-bbox",
             "32.6,-17.2,35.9,-9.3",
         ])
         .assert()
         .success();
 
-    let path = dir.join("ocs/climate-service.yaml");
+    let path = dir.join("ogs/geoservice.yaml");
     let config = yaml(&path);
-    assert_eq!(config["id"].as_str(), Some("malawi-climate-service"));
-    assert_eq!(config["name"].as_str(), Some("Malawi Climate Service"));
+    assert_eq!(config["id"].as_str(), Some("malawi-geoservice"));
+    assert_eq!(config["name"].as_str(), Some("Malawi Geo Service"));
     assert_eq!(config["extent"]["name"].as_str(), Some("Malawi"));
     assert_eq!(config["extent"]["country_code"].as_str(), Some("MWI"));
     assert_eq!(config["extent"]["bbox"][0].as_f64(), Some(32.6));
@@ -170,11 +167,11 @@ fn the_ocs_flags_fill_the_scaffold_instead_of_the_example() {
 }
 
 #[test]
-fn enabling_the_object_store_adds_its_file_its_secrets_and_the_ocs_variables() {
+fn enabling_the_object_store_adds_its_file_its_secrets_and_the_ogs_variables() {
     let sandbox = Sandbox::new();
     let dir = sandbox.project();
     sandbox
-        .init(&["--models", "none", "--with", "ocs"])
+        .init(&["--models", "none", "--with", "ogs"])
         .assert()
         .success();
 
@@ -183,7 +180,11 @@ fn enabling_the_object_store_adds_its_file_its_secrets_and_the_ocs_variables() {
         .assert()
         .success()
         .stdout(predicates::str::contains("enabled s3"))
-        .stdout(predicates::str::contains("hint: wrote compose.s3.yml"));
+        .stdout(predicates::str::contains("hint: wrote compose.s3.yml"))
+        // OGS was there first, so its datasets move to the bucket, uncopied.
+        .stderr(predicates::str::contains(
+            "warning: OGS keeps its datasets in the S3 bucket from its next start",
+        ));
 
     assert!(dir.join("compose.s3.yml").is_file());
     let s3 = yaml(&dir.join("compose.s3.yml"));
@@ -196,11 +197,20 @@ fn enabling_the_object_store_adds_its_file_its_secrets_and_the_ocs_variables() {
     assert!(svc.get("ports").is_none(), "internal by default");
     assert!(s3["services"]["s3-init"].is_mapping());
 
-    // OCS is re-rendered with the (forward-looking) S3 variables.
-    let ocs = yaml(&dir.join("compose.ocs.yml"));
-    let env = &ocs["services"]["ocs"]["environment"];
-    assert_eq!(env["S3_ENDPOINT"].as_str(), Some("http://s3:9000"));
-    assert_eq!(env["S3_BUCKET"].as_str(), Some("ocs"));
+    // OGS is re-rendered with the two keys, and waits for the bucket.
+    let ogs = yaml(&dir.join("compose.ogs.yml"));
+    let env = &ogs["services"]["ogs"]["environment"];
+    assert_eq!(env["S3_ACCESS_KEY"].as_str(), Some("${S3_ACCESS_KEY:-}"));
+    assert_eq!(
+        ogs["services"]["ogs"]["depends_on"]["s3-init"]["condition"].as_str(),
+        Some("service_completed_successfully")
+    );
+    // And its instance config keeps `catalog/` in the store's bucket.
+    let storage = &yaml(&dir.join("ogs/geoservice.yaml"))["storage"];
+    assert_eq!(storage["backend"].as_str(), Some("s3"));
+    assert_eq!(storage["bucket"].as_str(), Some("ogs"));
+    assert_eq!(storage["endpoint"].as_str(), Some("http://s3:9000"));
+    assert_eq!(storage["access_key_id"].as_str(), Some("${S3_ACCESS_KEY}"));
 
     // The credentials are generated once and land in .env, nowhere else.
     let body = sandbox.env();
@@ -224,7 +234,7 @@ fn enabling_the_object_store_adds_its_file_its_secrets_and_the_ocs_variables() {
         serde_json::json!([
             "compose.yml",
             "compose.chap-devops.yml",
-            "compose.ocs.yml",
+            "compose.ogs.yml",
             "compose.s3.yml",
             "compose.marketplace.yml"
         ])
@@ -236,17 +246,17 @@ fn a_component_port_is_recorded_and_published() {
     let sandbox = Sandbox::new();
     let dir = sandbox.project();
     sandbox
-        .init(&["--models", "none", "--with", "ocs,s3"])
+        .init(&["--models", "none", "--with", "ogs,s3"])
         .assert()
         .success();
 
     sandbox
-        .components(&["enable", "ocs", "--port", "9010"])
+        .components(&["enable", "ogs", "--port", "9010"])
         .assert()
         .success()
         .stdout(predicates::str::contains("http://localhost:9010"));
     assert_eq!(
-        yaml(&dir.join("compose.ocs.yml"))["services"]["ocs"]["ports"][0].as_str(),
+        yaml(&dir.join("compose.ogs.yml"))["services"]["ogs"]["ports"][0].as_str(),
         Some("9010:9000")
     );
 
@@ -272,7 +282,7 @@ fn a_component_port_is_recorded_and_published() {
 fn a_bare_open_lists_what_there_is_to_open() {
     let sandbox = Sandbox::new();
     sandbox
-        .init(&["--models", "none", "--with", "ocs,s3"])
+        .init(&["--models", "none", "--with", "ogs,s3"])
         .assert()
         .success();
 
@@ -362,18 +372,18 @@ fn open_refuses_a_component_that_is_off_and_the_object_store() {
 fn open_names_the_internal_address_of_a_component_with_no_host_port() {
     let sandbox = Sandbox::new();
     sandbox
-        .init(&["--models", "none", "--with", "ocs", "--ocs-port", "none"])
+        .init(&["--models", "none", "--with", "ogs", "--ogs-port", "none"])
         .assert()
         .success();
 
     sandbox
-        .open(&["ocs"])
+        .open(&["ogs"])
         .assert()
         .failure()
-        .stderr(predicates::str::contains("ocs publishes no host port"))
-        .stderr(predicates::str::contains("http://ocs:9000"))
+        .stderr(predicates::str::contains("ogs publishes no host port"))
+        .stderr(predicates::str::contains("http://ogs:9000"))
         .stderr(predicates::str::contains(
-            "run `chap-devops components enable ocs --port N`",
+            "run `chap-devops components enable ogs --port N`",
         ));
 
     // The listing says the same thing in its own column, so the two cannot
@@ -381,7 +391,7 @@ fn open_names_the_internal_address_of_a_component_with_no_host_port() {
     let listed = sandbox.open(&[]).assert().success();
     let text = String::from_utf8_lossy(&listed.get_output().stdout).into_owned();
     assert!(
-        text.contains("reached at http://ocs:9000 inside the deployment"),
+        text.contains("reached at http://ogs:9000 inside the deployment"),
         "{text}"
     );
 }
@@ -392,23 +402,23 @@ fn open_names_the_internal_address_of_a_component_with_no_host_port() {
 fn open_no_browser_and_json_give_the_address_without_a_browser() {
     let sandbox = Sandbox::new();
     sandbox
-        .init(&["--models", "none", "--with", "ocs", "--ocs-port", "18790"])
+        .init(&["--models", "none", "--with", "ogs", "--ogs-port", "18790"])
         .assert()
         .success();
 
     let printed = sandbox
-        .open(&["ocs", "--no-browser"])
+        .open(&["ogs", "--no-browser"])
         .env("PATH", "")
         .assert()
         .success();
     let text = String::from_utf8_lossy(&printed.get_output().stdout).into_owned();
     assert!(
-        text.starts_with("the OCS web interface is at http://localhost:18790\n"),
+        text.starts_with("the OGS web interface is at http://localhost:18790\n"),
         "{text}"
     );
     assert!(!text.contains("to open it with"), "{text}");
 
-    let report = json_of(sandbox.open(&["ocs", "--json"]).env("PATH", ""));
+    let report = json_of(sandbox.open(&["ogs", "--json"]).env("PATH", ""));
     assert_eq!(report["url"], "http://localhost:18790");
     assert_eq!(report["no_browser"], true);
     assert_eq!(report["opened"], false);
@@ -422,7 +432,7 @@ fn open_outside_a_deployment_says_there_is_none() {
     sandbox
         .chap()
         .arg("open")
-        .arg("ocs")
+        .arg("ogs")
         .assert()
         .failure()
         .stderr(predicates::str::contains("not a chap-devops deployment"));
@@ -439,22 +449,22 @@ fn init_takes_a_negative_bbox_without_the_equals_sign() {
             "--models",
             "none",
             "--with",
-            "ocs",
-            "--ocs-name",
+            "ogs",
+            "--ogs-name",
             "Sierra Leone",
-            "--ocs-country",
+            "--ogs-country",
             "SLE",
-            "--ocs-bbox",
+            "--ogs-bbox",
             "-13.5,6.9,-10.1,10.0",
         ])
         .assert()
         .success();
 
-    let config = yaml(&dir.join("ocs/climate-service.yaml"));
+    let config = yaml(&dir.join("ogs/geoservice.yaml"));
     assert_eq!(config["extent"]["bbox"][0].as_f64(), Some(-13.5));
     assert_eq!(config["extent"]["bbox"][2].as_f64(), Some(-10.1));
     assert!(
-        !read(&dir.join("ocs/climate-service.yaml")).contains("Laos example values"),
+        !read(&dir.join("ogs/geoservice.yaml")).contains("Laos example values"),
         "these are the operator's own values, even where they match the example"
     );
 }
@@ -462,7 +472,7 @@ fn init_takes_a_negative_bbox_without_the_equals_sign() {
 /// The reverse-proxy shape, set at init and then changed: no host port, a base
 /// URL in its place, and ingestion over HTTP refused.
 #[test]
-fn ocs_can_be_put_behind_a_proxy_and_made_read_only() {
+fn ogs_can_be_put_behind_a_proxy_and_made_read_only() {
     let sandbox = Sandbox::new();
     let dir = sandbox.project();
     sandbox
@@ -470,23 +480,22 @@ fn ocs_can_be_put_behind_a_proxy_and_made_read_only() {
             "--models",
             "none",
             "--with",
-            "ocs",
-            "--ocs-base-url",
-            "https://ocs.example.org",
+            "ogs",
+            "--ogs-base-url",
+            "https://ogs.example.org",
         ])
         .assert()
         .success();
     assert_eq!(
-        yaml(&dir.join("compose.ocs.yml"))["services"]["ocs"]["environment"]
-            ["CLIMATE_SERVICE_BASE_URL"]
+        yaml(&dir.join("compose.ogs.yml"))["services"]["ogs"]["environment"]["GEOSERVICE_BASE_URL"]
             .as_str(),
-        Some("${CLIMATE_SERVICE_BASE_URL:-https://ocs.example.org}")
+        Some("${GEOSERVICE_BASE_URL:-https://ogs.example.org}")
     );
 
     sandbox
         .components(&[
             "enable",
-            "ocs",
+            "ogs",
             "--port",
             "none",
             "--base-url",
@@ -498,36 +507,39 @@ fn ocs_can_be_put_behind_a_proxy_and_made_read_only() {
         .stdout(predicates::str::contains(
             "reached through the proxy at https://climate.example.org",
         ))
-        .stdout(predicates::str::contains("read_only: true"))
+        .stdout(predicates::str::contains("authentication: {enabled: true}"))
         // Not a plain `chap-devops restart`: the config is a bind mount, so compose
         // compares nothing that changed and recreates nothing.
         .stdout(predicates::str::contains(
-            "`chap-devops restart ocs` applies it",
+            "`chap-devops restart ogs` applies it",
         ));
 
     // The overlay: exposed on the compose network, published nowhere.
-    let svc = yaml(&dir.join("compose.ocs.yml"))["services"]["ocs"].clone();
+    let svc = yaml(&dir.join("compose.ogs.yml"))["services"]["ogs"].clone();
     assert_eq!(svc["expose"][0].as_str(), Some("9000"));
     assert!(svc.get("ports").is_none(), "nothing is bound on the host");
     assert_eq!(
-        svc["environment"]["CLIMATE_SERVICE_BASE_URL"].as_str(),
-        Some("${CLIMATE_SERVICE_BASE_URL:-https://climate.example.org}"),
-        "the trailing slash goes: OCS appends a path to this"
+        svc["environment"]["GEOSERVICE_BASE_URL"].as_str(),
+        Some("${GEOSERVICE_BASE_URL:-https://climate.example.org}"),
+        "the trailing slash goes: OGS appends a path to this"
     );
 
     // The instance config: one key added, the rest of the file untouched.
-    let config = read(&dir.join("ocs/climate-service.yaml"));
-    assert!(config.ends_with("read_only: true\n"), "{config}");
-    assert!(config.contains("laos-climate-service"), "{config}");
+    let config = read(&dir.join("ogs/geoservice.yaml"));
+    assert!(
+        config.ends_with("authentication: {enabled: true}\n"),
+        "{config}"
+    );
+    assert!(config.contains("laos-geoservice"), "{config}");
 
     // And both facts in the record and in `status --json`.
     let components = yaml(&dir.join(".chap-devops/components.yaml"));
-    assert_eq!(components["ocs"]["port"], Yaml::Null);
+    assert_eq!(components["ogs"]["port"], Yaml::Null);
     assert_eq!(
-        components["ocs"]["base_url"].as_str(),
+        components["ogs"]["base_url"].as_str(),
         Some("https://climate.example.org")
     );
-    assert_eq!(components["ocs"]["read_only"], Yaml::Bool(true));
+    assert_eq!(components["ogs"]["read_only"], Yaml::Bool(true));
 
     let status = json_of(
         sandbox
@@ -536,52 +548,55 @@ fn ocs_can_be_put_behind_a_proxy_and_made_read_only() {
             .arg(&dir)
             .args(["status", "--json"]),
     );
-    let ocs = &status["components"][0];
-    assert_eq!(ocs["name"].as_str(), Some("ocs"));
+    let ogs = &status["components"][0];
+    assert_eq!(ogs["name"].as_str(), Some("ogs"));
     assert_eq!(
-        ocs["reach"].as_str(),
+        ogs["reach"].as_str(),
         Some("internal (proxy: https://climate.example.org)")
     );
-    assert_eq!(ocs["read_only"], serde_json::json!(true));
-    assert_eq!(ocs["health_url"], serde_json::Value::Null);
+    assert_eq!(ogs["read_only"], serde_json::json!(true));
+    assert_eq!(ogs["health_url"], serde_json::Value::Null);
 
     // --read-write puts it back, editing the one key in place. The read mode
     // is all that changed, so the closing line names the restart that
     // applies it, and `chap-devops up`, which would not, is not named.
     sandbox
-        .components(&["enable", "ocs", "--read-write"])
+        .components(&["enable", "ogs", "--read-write"])
         .assert()
         .success()
-        .stdout(predicates::str::starts_with("ocs is now read-write\n"))
+        .stdout(predicates::str::starts_with("ogs is now read-write\n"))
         .stdout(predicates::str::contains(
-            "run `chap-devops restart ocs` to apply",
+            "run `chap-devops restart ogs` to apply",
         ))
         .stdout(predicates::str::contains("chap-devops up").not());
     // Again, and there is nothing to apply.
     sandbox
-        .components(&["enable", "ocs", "--read-write"])
+        .components(&["enable", "ogs", "--read-write"])
         .assert()
         .success()
-        .stdout(predicates::str::starts_with("ocs is already read-write\n"))
+        .stdout(predicates::str::starts_with("ogs is already read-write\n"))
         .stdout(predicates::str::contains("chap-devops restart").not());
     assert_eq!(
-        read(&dir.join("ocs/climate-service.yaml")),
-        config.replace("read_only: true", "read_only: false")
+        read(&dir.join("ogs/geoservice.yaml")),
+        config.replace(
+            "authentication: {enabled: true}",
+            "authentication: {enabled: false}"
+        )
     );
     assert_eq!(
-        yaml(&dir.join(".chap-devops/components.yaml"))["ocs"]["read_only"],
+        yaml(&dir.join(".chap-devops/components.yaml"))["ogs"]["read_only"],
         Yaml::Bool(false)
     );
 
     // A port again, and the address is the address: it is where this machine
     // reaches it, whatever the proxy is called.
     sandbox
-        .components(&["enable", "ocs", "--port", "9010"])
+        .components(&["enable", "ogs", "--port", "9010"])
         .assert()
         .success()
         .stdout(predicates::str::contains("http://localhost:9010"));
     assert_eq!(
-        yaml(&dir.join("compose.ocs.yml"))["services"]["ocs"]["ports"][0].as_str(),
+        yaml(&dir.join("compose.ogs.yml"))["services"]["ogs"]["ports"][0].as_str(),
         Some("9010:9000")
     );
 }
@@ -589,7 +604,7 @@ fn ocs_can_be_put_behind_a_proxy_and_made_read_only() {
 /// The directory is the whole declaration: a project that has one gets the
 /// mount and the `plugins_dir` key, and one that does not gets neither.
 #[test]
-fn an_ocs_plugin_directory_is_mounted_and_configured_by_sync() {
+fn an_ogs_plugin_directory_is_mounted_and_configured_by_sync() {
     let sandbox = Sandbox::new();
     let dir = sandbox.project();
     sandbox
@@ -597,19 +612,19 @@ fn an_ocs_plugin_directory_is_mounted_and_configured_by_sync() {
             "--models",
             "none",
             "--with",
-            "ocs",
-            "--ocs-name",
+            "ogs",
+            "--ogs-name",
             "Malawi",
-            "--ocs-country",
+            "--ogs-country",
             "MWI",
         ])
         .assert()
         .success();
-    assert!(!read(&dir.join("compose.ocs.yml")).contains("/app/plugins"));
-    assert!(!read(&dir.join("ocs/climate-service.yaml")).contains("\nplugins_dir:"));
+    assert!(!read(&dir.join("compose.ogs.yml")).contains("/app/plugins"));
+    assert!(!read(&dir.join("ogs/geoservice.yaml")).contains("\nplugins_dir:"));
 
-    std::fs::create_dir_all(dir.join("ocs/plugins/datasets")).unwrap();
-    std::fs::write(dir.join("ocs/plugins/datasets/clms_gpp.py"), "# a plugin\n").unwrap();
+    std::fs::create_dir_all(dir.join("ogs/plugins/rasters")).unwrap();
+    std::fs::write(dir.join("ogs/plugins/rasters/enacts.py"), "# a plugin\n").unwrap();
     sandbox
         .chap()
         .arg("-C")
@@ -619,12 +634,12 @@ fn an_ocs_plugin_directory_is_mounted_and_configured_by_sync() {
         .success();
 
     assert_eq!(
-        yaml(&dir.join("compose.ocs.yml"))["services"]["ocs"]["volumes"][1].as_str(),
-        Some("./ocs/plugins:/app/plugins:ro")
+        yaml(&dir.join("compose.ogs.yml"))["services"]["ogs"]["volumes"][1].as_str(),
+        Some("./ogs/plugins:/app/plugins:ro")
     );
-    let config = read(&dir.join("ocs/climate-service.yaml"));
+    let config = read(&dir.join("ogs/geoservice.yaml"));
     assert!(config.ends_with("plugins_dir: /app/plugins\n"), "{config}");
-    assert!(config.contains("malawi-climate-service"), "{config}");
+    assert!(config.contains("malawi-geoservice"), "{config}");
 
     // `doctor` reports the count, and it is not a problem.
     let checks = json_of(
@@ -672,20 +687,20 @@ fn disabling_a_component_removes_its_file_and_its_place_in_the_f_list() {
     let sandbox = Sandbox::new();
     let dir = sandbox.project();
     sandbox
-        .init(&["--models", "none", "--with", "ocs,s3"])
+        .init(&["--models", "none", "--with", "ogs,s3"])
         .assert()
         .success();
 
     sandbox
-        .components(&["disable", "ocs", "-v"])
+        .components(&["disable", "ogs", "-v"])
         .assert()
         .success()
-        .stdout(predicates::str::contains("disabled ocs"))
-        .stdout(predicates::str::contains("hint: removed compose.ocs.yml"));
+        .stdout(predicates::str::contains("disabled ogs"))
+        .stdout(predicates::str::contains("hint: removed compose.ogs.yml"));
 
-    assert!(!dir.join("compose.ocs.yml").exists());
+    assert!(!dir.join("compose.ogs.yml").exists());
     assert!(
-        dir.join("ocs/climate-service.yaml").is_file(),
+        dir.join("ogs/geoservice.yaml").is_file(),
         "the operator's own config is never deleted"
     );
     assert_eq!(
@@ -698,15 +713,20 @@ fn disabling_a_component_removes_its_file_and_its_place_in_the_f_list() {
         ])
     );
     assert_eq!(
-        yaml(&dir.join(".chap-devops/components.yaml"))["ocs"]["enabled"],
+        yaml(&dir.join(".chap-devops/components.yaml"))["ogs"]["enabled"],
         Yaml::Bool(false)
     );
 
-    // Enabling it again restores the file and keeps the config that is there.
-    std::fs::write(dir.join("ocs/climate-service.yaml"), "id: mine\n").unwrap();
-    sandbox.components(&["enable", "ocs"]).assert().success();
-    assert!(dir.join("compose.ocs.yml").is_file());
-    assert_eq!(read(&dir.join("ocs/climate-service.yaml")), "id: mine\n");
+    // Enabling it again restores the file and keeps the config that is there:
+    // only the `storage` line for the store that is still on is added.
+    std::fs::write(dir.join("ogs/geoservice.yaml"), "id: mine\n").unwrap();
+    sandbox.components(&["enable", "ogs"]).assert().success();
+    assert!(dir.join("compose.ogs.yml").is_file());
+    let config = read(&dir.join("ogs/geoservice.yaml"));
+    assert!(
+        config.starts_with("id: mine\n\nstorage: {backend: s3,"),
+        "{config}"
+    );
 }
 
 #[test]
@@ -733,15 +753,15 @@ fn chap_core_can_be_disabled_under_an_enabled_model() {
 }
 
 #[test]
-fn a_standalone_ocs_deployment_leaves_chap_core_out() {
+fn a_standalone_ogs_deployment_leaves_chap_core_out() {
     let sandbox = Sandbox::new();
     let dir = sandbox.project();
     sandbox
-        .init(&["--with", "ocs", "--without", "chap-core"])
+        .init(&["--with", "ogs", "--without", "chap-core"])
         .assert()
         .success()
-        .stdout(predicates::str::contains("components: ocs"))
-        .stdout(predicates::str::contains("OCS:"))
+        .stdout(predicates::str::contains("components: ogs"))
+        .stdout(predicates::str::contains("OGS:"))
         .stdout(predicates::str::contains("API:").not())
         // No chap-core, so no chap-core release is looked up, not even to
         // say that --offline could not.
@@ -749,10 +769,10 @@ fn a_standalone_ocs_deployment_leaves_chap_core_out() {
 
     assert!(!dir.join("compose.yml").exists());
     assert!(!dir.join("compose.chap-devops.yml").exists());
-    assert!(dir.join("compose.ocs.yml").is_file());
+    assert!(dir.join("compose.ogs.yml").is_file());
     assert_eq!(
         state(&dir)["compose_files"],
-        serde_json::json!(["compose.ocs.yml", "compose.marketplace.yml"])
+        serde_json::json!(["compose.ogs.yml", "compose.marketplace.yml"])
     );
 
     // The commands only chap-core can answer say so, and name the way back.
@@ -802,7 +822,7 @@ fn a_standalone_ocs_deployment_leaves_chap_core_out() {
     other
         .init(&[
             "--only",
-            "ocs",
+            "ogs",
             "--models",
             "chapkit_ewars_model",
             "--port-base",
@@ -829,7 +849,7 @@ fn only_is_the_whole_component_set() {
 
     // --only replaces --with and --without rather than mixing with them.
     Sandbox::new()
-        .init(&["--only", "ocs", "--with", "s3"])
+        .init(&["--only", "ogs", "--with", "s3"])
         .assert()
         .failure()
         .stderr(predicates::str::contains("--only"));
@@ -947,10 +967,10 @@ fn an_unknown_component_name_is_reported_before_anything_is_written() {
 fn status_reports_every_enabled_component() {
     let sandbox = Sandbox::new();
     // Ports of this test's own, never the defaults: `status` really calls
-    // `/health`, and OCS's default 9000 is a port a developer running an OCS
+    // `/health`, and OGS's default 9000 is a port a developer running an OGS
     // of their own would answer on.
     let api_port = free_port().to_string();
-    let ocs_port = free_port();
+    let ogs_port = free_port();
     sandbox
         .init(&["--models", "none", "--api-port", &api_port])
         .assert()
@@ -958,7 +978,7 @@ fn status_reports_every_enabled_component() {
     // Enabled here rather than with `init --with`, because this is where the
     // host port can be named, and init would probe 9000 on the way.
     sandbox
-        .components(&["enable", "ocs", "--port", &ocs_port.to_string()])
+        .components(&["enable", "ogs", "--port", &ogs_port.to_string()])
         .assert()
         .success();
     sandbox.components(&["enable", "s3"]).assert().success();
@@ -976,14 +996,14 @@ fn status_reports_every_enabled_component() {
     let report: Json = serde_json::from_slice(&out).expect("status --json is one document");
     let components = report["components"].as_array().expect("a component list");
     assert_eq!(components.len(), 2);
-    assert_eq!(components[0]["name"], "ocs");
+    assert_eq!(components[0]["name"], "ogs");
     assert_eq!(
         components[0]["reach"],
-        format!("http://localhost:{ocs_port}")
+        format!("http://localhost:{ogs_port}")
     );
     assert_eq!(
         components[0]["health_url"],
-        format!("http://localhost:{ocs_port}/health")
+        format!("http://localhost:{ogs_port}/health")
     );
     // The port was free when this test took it and nothing bound it since.
     assert_eq!(components[0]["state"], "not-running");
@@ -994,22 +1014,22 @@ fn status_reports_every_enabled_component() {
 
 /// The other half of the same report: the container this deployment owns is
 /// what decides, not whoever holds its host port. Something else answering
-/// there - most realistically another deployment's OCS on the same port - used
+/// there - most realistically another deployment's OGS on the same port - used
 /// to be reported as this one being `up`, and cost every `chap-devops status` the
 /// requests to find out.
 #[test]
 fn status_does_not_call_a_component_up_because_something_else_answers_its_port() {
     let sandbox = Sandbox::new();
     let api_port = free_port().to_string();
-    // A stand-in OCS on a port of its own, answering for as long as this test
+    // A stand-in OGS on a port of its own, answering for as long as this test
     // runs.
-    let ocs_port = ocs_lookalike();
+    let ogs_port = ogs_lookalike();
     sandbox
         .init(&["--models", "none", "--api-port", &api_port])
         .assert()
         .success();
     sandbox
-        .components(&["enable", "ocs", "--port", &ocs_port.to_string()])
+        .components(&["enable", "ogs", "--port", &ogs_port.to_string()])
         .assert()
         .success();
 
@@ -1025,12 +1045,12 @@ fn status_does_not_call_a_component_up_because_something_else_answers_its_port()
     let report: Json = serde_json::from_slice(&out).expect("status --json is one document");
     let components = report["components"].as_array().expect("a component list");
     assert_eq!(components.len(), 1, "{report}");
-    assert_eq!(components[0]["name"], "ocs");
+    assert_eq!(components[0]["name"], "ogs");
     // The address is recorded state, so it is reported either way; the state is
     // the container's, and this deployment has none running.
     assert_eq!(
         components[0]["health_url"],
-        format!("http://localhost:{ocs_port}/health")
+        format!("http://localhost:{ogs_port}/health")
     );
     assert_eq!(components[0]["state"], "not-running", "{report}");
     // Nothing was asked, so the dataset list that server would have answered
@@ -1043,7 +1063,7 @@ fn doctor_checks_the_components_and_the_files_they_add() {
     let sandbox = Sandbox::new();
     let dir = sandbox.project();
     sandbox
-        .init(&["--models", "none", "--with", "ocs"])
+        .init(&["--models", "none", "--with", "ogs"])
         .assert()
         .success();
 
@@ -1059,15 +1079,15 @@ fn doctor_checks_the_components_and_the_files_they_add() {
     let text = String::from_utf8_lossy(&out).into_owned();
     // The scaffold is still the example, which is a warning with a fix.
     assert!(
-        text.contains("components") && text.contains("still holds OCS's example values"),
+        text.contains("components") && text.contains("still holds OGS's example values"),
         "{text}"
     );
-    assert!(text.contains("port ocs"), "{text}");
+    assert!(text.contains("port ogs"), "{text}");
     assert!(text.contains("deployment files"), "{text}");
 
     // Editing the config and deleting the note turns the line green.
     std::fs::write(
-        dir.join("ocs/climate-service.yaml"),
+        dir.join("ogs/geoservice.yaml"),
         "id: mine\nname: Mine\nextent:\n  name: Mine\n  bbox: [0, 0, 1, 1]\n  \
          country_code: MWI\ndata_dir: /app/data\n",
     )
@@ -1083,7 +1103,7 @@ fn doctor_checks_the_components_and_the_files_they_add() {
         .clone();
     let text = String::from_utf8_lossy(&out).into_owned();
     assert!(
-        text.contains("chap-core, ocs; ocs/climate-service.yaml present"),
+        text.contains("chap-core, ogs; ogs/geoservice.yaml present"),
         "{text}"
     );
 }
@@ -1096,7 +1116,7 @@ fn docker_accepts_a_deployment_with_both_components() {
     let sandbox = Sandbox::new();
     let dir = sandbox.project();
     sandbox
-        .init(&["--models", "none", "--with", "ocs,s3", "--api-port", "8123"])
+        .init(&["--models", "none", "--with", "ogs,s3", "--api-port", "8123"])
         .assert()
         .success();
 
@@ -1108,7 +1128,7 @@ fn docker_accepts_a_deployment_with_both_components() {
             "-f",
             "compose.chap-devops.yml",
         ])
-        .args(["-f", "compose.ocs.yml", "-f", "compose.s3.yml"])
+        .args(["-f", "compose.ogs.yml", "-f", "compose.s3.yml"])
         .args(["-f", "compose.marketplace.yml", "config"])
         .current_dir(&dir)
         .output()
@@ -1120,11 +1140,11 @@ fn docker_accepts_a_deployment_with_both_components() {
     );
 
     let merged: Yaml = yaml_serde::from_slice(&out.stdout).expect("config is YAML");
-    let ocs = &merged["services"]["ocs"];
-    assert_eq!(ocs["ports"][0]["published"].as_str(), Some("8790"));
-    assert_eq!(ocs["ports"][0]["target"].as_u64(), Some(9000));
+    let ogs = &merged["services"]["ogs"];
+    assert_eq!(ogs["ports"][0]["published"].as_str(), Some("8790"));
+    assert_eq!(ogs["ports"][0]["target"].as_u64(), Some(9000));
     // The .env values reached the merged document rather than an empty string.
-    let key = ocs["environment"]["S3_ACCESS_KEY"].as_str().unwrap();
+    let key = ogs["environment"]["S3_ACCESS_KEY"].as_str().unwrap();
     assert_eq!(key.len(), 32, "compose substituted S3_ACCESS_KEY");
     assert_eq!(
         merged["services"]["s3"]["environment"]["RUSTFS_ACCESS_KEY"].as_str(),
@@ -1281,20 +1301,50 @@ fn components_enable_dhis2_refuses_a_tag_older_than_chap_devops_supports() {
         ));
 }
 
-/// A bbox or a country code that OCS cannot use stops init before it writes
+/// A bbox or a country code that OGS cannot use stops init before it writes
 /// anything, with the reason.
 #[test]
-fn init_refuses_an_ocs_bbox_or_country_it_cannot_use() {
+fn init_refuses_an_ogs_bbox_or_country_it_cannot_use() {
     let sandbox = Sandbox::new();
     sandbox
-        .init(&["--with", "ocs", "--ocs-bbox", "1,2,3"])
+        .init(&["--with", "ogs", "--ogs-bbox", "1,2,3"])
         .assert()
         .failure()
         .stderr(predicates::str::contains("is not four numbers"));
     sandbox
-        .init(&["--with", "ocs", "--ocs-country", "Laos"])
+        .init(&["--with", "ogs", "--ogs-country", "Laos"])
         .assert()
         .failure()
         .stderr(predicates::str::contains("not an ISO 3166-1 alpha-3 code"));
     assert!(!sandbox.project().exists());
+}
+
+/// An `authentication` block with the operator's tokens in it is theirs:
+/// `--read-only` cannot turn it into one line, so it says what to edit.
+#[test]
+fn read_only_leaves_an_authentication_block_of_the_operator_alone() {
+    let sandbox = Sandbox::new();
+    let dir = sandbox.project();
+    sandbox
+        .init(&["--models", "none", "--with", "ogs"])
+        .assert()
+        .success();
+    let path = dir.join("ogs/geoservice.yaml");
+    let block = "id: mine\nauthentication:\n  tokens:\n    - id: caps\n";
+    std::fs::write(&path, block).unwrap();
+
+    sandbox
+        .components(&["enable", "ogs", "--read-only"])
+        .assert()
+        .success()
+        .stderr(predicates::str::contains(
+            "warning: ogs/geoservice.yaml has an authentication block of your own, so chap-devops \
+             did not change it; set `enabled: true` in that block",
+        ));
+    assert_eq!(read(&path), block);
+    assert_eq!(
+        yaml(&dir.join(".chap-devops/components.yaml"))["ogs"]["read_only"],
+        Yaml::Bool(false),
+        "the record follows the file, which did not change"
+    );
 }

@@ -13,8 +13,8 @@ pub use render::render_env;
 pub use resolve::UserSource;
 pub use sync::{SyncReport, sync};
 
-/// Compose service name of the OCS component.
-pub const OCS_SERVICE: &str = "ocs";
+/// Compose service name of the OGS component.
+pub const OGS_SERVICE: &str = "ogs";
 /// Compose service name of the object store component.
 pub const S3_SERVICE: &str = "s3";
 /// Compose service name of the DHIS2 component: the web service, which is the

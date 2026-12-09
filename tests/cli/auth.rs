@@ -454,58 +454,50 @@ fn no_color_is_accepted_everywhere_and_changes_nothing_off_a_terminal() {
 /// The block is about third-party accounts rather than this deployment's own
 /// secret, so it is masked whatever `--reveal` asked for.
 #[test]
-fn auth_show_lists_the_ocs_data_sources_as_set_or_unset() {
+fn auth_show_lists_the_ogs_data_sources_as_set_or_unset() {
     let sandbox = Sandbox::new();
     let dir = sandbox.project();
     sandbox
-        .init(&["--models", "none", "--with", "ocs"])
+        .init(&["--models", "none", "--with", "ogs"])
         .assert()
         .success();
 
     let shown = sandbox.auth(&["show"]).assert().success();
     let text = String::from_utf8_lossy(&shown.get_output().stdout).into_owned();
-    assert!(text.contains("OCS data sources"), "{text}");
-    assert!(text.contains("ECMWF_DATASTORES_KEY"), "{text}");
+    assert!(text.contains("OGS data sources"), "{text}");
+    assert!(text.contains("CDS_API_KEY"), "{text}");
     assert!(text.contains("unset"), "{text}");
 
     // Fill two in, exactly as an operator would.
     let env = dir.join(".env");
-    let body = read(&env)
-        .replace("# ECMWF_DATASTORES_URL=", "ECMWF_DATASTORES_URL=")
-        .replace(
-            "# ECMWF_DATASTORES_KEY=",
-            "ECMWF_DATASTORES_KEY=0123456789abcdef",
-        );
+    let body = read(&env).replace("# CDS_API_KEY=", "CDS_API_KEY=0123456789abcdef");
     std::fs::write(&env, body).unwrap();
 
     for args in [vec!["show"], vec!["show", "--reveal"]] {
         let shown = sandbox.auth(&args).assert().success();
         let text = String::from_utf8_lossy(&shown.get_output().stdout).into_owned();
         assert!(
-            text.contains("ECMWF_DATASTORES_KEY  set\n"),
+            text.contains("CDS_API_KEY         set\n"),
             "{args:?}: {text}"
         );
         assert!(
             !text.contains("0123456789abcdef"),
             "a third-party credential leaked with {args:?}: {text}"
         );
-        assert!(text.contains("EDH_API_KEY           unset"), "{text}");
+        assert!(text.contains("EDH_API_KEY         unset"), "{text}");
     }
 
     let value = json_of(&mut sandbox.auth(&["show", "--json"]));
-    let sources = value["ocs_data_sources"].as_array().unwrap();
-    assert_eq!(sources.len(), 5);
-    assert_eq!(
-        sources[1]["variable"].as_str(),
-        Some("ECMWF_DATASTORES_KEY")
-    );
-    assert_eq!(sources[1]["set"], serde_json::json!(true));
-    assert_eq!(sources[2]["set"], serde_json::json!(false));
+    let sources = value["ogs_data_sources"].as_array().unwrap();
+    assert_eq!(sources.len(), 4);
+    assert_eq!(sources[0]["variable"].as_str(), Some("CDS_API_KEY"));
+    assert_eq!(sources[0]["set"], serde_json::json!(true));
+    assert_eq!(sources[1]["set"], serde_json::json!(false));
 
     // A deployment without the component has no block at all.
-    sandbox.components(&["disable", "ocs"]).assert().success();
+    sandbox.components(&["disable", "ogs"]).assert().success();
     assert!(
-        json_of(&mut sandbox.auth(&["show", "--json"]))["ocs_data_sources"]
+        json_of(&mut sandbox.auth(&["show", "--json"]))["ogs_data_sources"]
             .as_array()
             .unwrap()
             .is_empty()

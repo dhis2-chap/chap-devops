@@ -6,15 +6,15 @@
 
 mod dhis2;
 mod labels;
-mod ocs;
+mod ogs;
 mod overlay;
 
 pub use dhis2::{
     DHIS2_CONTAINER_PORT, DHIS2_DB_VOLUME, DHIS2_DEFAULT_SEED_URL, DHIS2_DUMP_VOLUME,
     DHIS2_HOME_VOLUME, render_dhis2, render_dhis2_config, seed_value,
 };
-pub use ocs::{
-    OCS_EXAMPLE_MARKER, OCS_VOLUME, S3_VOLUME, render_ocs, render_ocs_config, render_s3,
+pub use ogs::{
+    OGS_EXAMPLE_MARKER, OGS_VOLUME, S3_VOLUME, render_ogs, render_ogs_config, render_s3,
 };
 pub use overlay::render_overlay;
 

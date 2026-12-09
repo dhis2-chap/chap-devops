@@ -129,24 +129,24 @@ fn up_json_is_one_document_with_the_models_and_what_wait_found() {
 }
 
 /// A component with a health check is waited for too, and named in the wait
-/// line: an OCS that answers is ready, one that does not fails the wait.
+/// line: an OGS that answers is ready, one that does not fails the wait.
 #[test]
-fn up_wait_waits_for_ocs_and_names_it() {
+fn up_wait_waits_for_ogs_and_names_it() {
     let sandbox = Sandbox::new();
     let answering = server("application/json", "{}");
     sandbox
         .init(&[
             "--only",
-            "ocs",
+            "ogs",
             "--models",
             "none",
-            "--ocs-port",
+            "--ogs-port",
             &answering.to_string(),
         ])
         .assert()
         .success();
     let dir = sandbox.project();
-    let (_fake, bin) = running_docker(&["ocs"]);
+    let (_fake, bin) = running_docker(&["ogs"]);
 
     let out = chap_with_docker(&sandbox, &dir, &bin, &["up", "--no-preflight", "--wait"])
         .assert()
@@ -156,28 +156,28 @@ fn up_wait_waits_for_ocs_and_names_it() {
         .clone();
     let text = String::from_utf8(out).expect("text");
     assert!(
-        text.contains("waiting up to 300s for ocs to answer"),
+        text.contains("waiting up to 300s for ogs to answer"),
         "{text}"
     );
     assert!(text.contains("ready in "), "{text}");
     let row = text
         .lines()
-        .find(|l| l.trim_start().starts_with("ocs "))
+        .find(|l| l.trim_start().starts_with("ogs "))
         .unwrap_or_default()
         .split_whitespace()
         .collect::<Vec<_>>();
     assert_eq!(
         row,
-        ["ocs", "up", &format!("http://localhost:{answering}")],
+        ["ogs", "up", &format!("http://localhost:{answering}")],
         "{text}"
     );
 
-    // Nothing answers on this port, so OCS is still starting at the deadline.
+    // Nothing answers on this port, so OGS is still starting at the deadline.
     let silent = free_port().to_string();
     chap_in(
         &sandbox,
         &dir,
-        &["components", "enable", "ocs", "--port", &silent],
+        &["components", "enable", "ogs", "--port", &silent],
     )
     .assert()
     .success();
@@ -190,6 +190,6 @@ fn up_wait_waits_for_ocs_and_names_it() {
     .assert()
     .failure()
     .stderr(predicates::str::contains(
-        "not ready after 1s: ocs (starting)",
+        "not ready after 1s: ogs (starting)",
     ));
 }

@@ -2,45 +2,51 @@
 
 use super::*;
 
-/// The note `components enable ocs` prints while there is no object store.
+/// The note `components enable ogs` prints while there is no object store.
 ///
-/// OCS does not read any S3 variable yet, so this is a heads-up rather than a
-/// requirement: forcing a second container on a deployment for a contract that
-/// does not exist would be worse than saying it is coming.
-pub const S3_SOON_NOTE: &str = "OCS will soon need an S3-compatible object store; `chap-devops components enable s3` \
-     adds one, and the OCS service then gets the S3_* variables it will read";
+/// OGS works without one: it keeps `catalog/` in its data folder. A bucket is
+/// an option, so this is a hint, not a requirement.
+pub const S3_OPTION_NOTE: &str = "OGS keeps its datasets in its data folder; `chap-devops components enable s3` \
+     keeps them in an S3 bucket instead";
 
-/// The note `components enable s3` prints on a deployment with no OCS.
+/// The note `components enable s3` prints on a deployment with no OGS.
 ///
-/// The store is there for OCS to keep its objects in, and nothing else in a
-/// chap-devops deployment writes to it - so a deployment that has one and no OCS runs
+/// The store is there for OGS to keep its objects in, and nothing else in a
+/// chap-devops deployment writes to it - so a deployment that has one and no OGS runs
 /// a container with nothing to put in it. The mirror image of
-/// [`S3_SOON_NOTE`], and a note for the same reason: it is a container the
+/// [`S3_OPTION_NOTE`], and a note for the same reason: it is a container the
 /// operator may well be adding first on purpose.
-pub const S3_WITHOUT_OCS_NOTE: &str = "the object store is for OCS to keep its objects in, and this deployment has no OCS; \
-     `chap-devops components enable ocs` adds one, and nothing else here writes to the store";
+pub const S3_WITHOUT_OGS_NOTE: &str = "the object store is for OGS to keep its objects in, and this deployment has no OGS; \
+     `chap-devops components enable ogs` adds one, and nothing else here writes to the store";
 
-/// The note `components disable s3` prints while OCS is still enabled.
+/// The warning `components disable s3` prints while OGS is still enabled.
 ///
-/// The next sync re-renders `compose.ocs.yml` without the `S3_*` block, which
-/// is a change to a service the operator did not name. OCS does not read those
-/// variables yet, so this says what went rather than warning about a breakage
-/// there is not.
-pub const S3_LEAVES_OCS_NOTE: &str = "the OCS service loses its S3_* variables on this sync; OCS does not read them yet, \
-     and `chap-devops components enable s3` puts them back";
+/// The next sync sets `storage: {backend: local}` in `ogs/geoservice.yaml`, so
+/// OGS looks for `catalog/` in its data folder again. Nothing is copied back,
+/// and the datasets it wrote to the bucket are not visible until the store is
+/// enabled again.
+pub const S3_LEAVES_OGS_NOTE: &str = "OGS keeps its datasets in its data folder again from its next start; \
+     the datasets in the bucket stay there, and `chap-devops components enable s3` uses them again";
 
-/// The note `components enable ocs` prints on the run that puts the data source
+/// The warning `components enable s3` prints when OGS was already enabled.
+///
+/// The next sync sets `storage:` in `ogs/geoservice.yaml` to the bucket, so OGS
+/// keeps `catalog/` there from its next start. Nothing is copied: the datasets
+/// already in its data folder are not visible after the change.
+pub const S3_TAKES_OGS_NOTE: &str = "OGS keeps its datasets in the S3 bucket from its next start; \
+     the datasets already in its data folder are not copied there";
+
+/// The note `components enable ogs` prints on the run that puts the data source
 /// variables into `.env`.
 ///
 /// `chap-devops sync` appends them commented out, and until now the only sign of it
 /// was `written .env`. Which datasets need which key is the thing an operator
 /// cannot guess from the variable names, so the line says that much and names
-/// the command that reports what is set. "One or both" is as much of it as fits
-/// on a line: the store alone, the hub alone and both together are each some
-/// ERA5-Land dataset's answer, and `docs/components.md` says which is which.
-pub const OCS_DATA_SOURCE_NOTE: &str = "the OCS data source variables are now in `.env`, commented out: ERA5-Land needs \
-     one or both of ECMWF_DATASTORES_* and EDH_API_KEY, per dataset; WorldPop and \
-     CHIRPS3 need none. `chap-devops auth show` reports which are set";
+/// the command that reports what is set. `docs/components.md` maps each
+/// dataset to its account.
+pub const OGS_DATA_SOURCE_NOTE: &str = "the OGS data source variables are now in `.env`, commented out: ERA5-Land daily \
+     needs CDS_API_KEY, ERA5-Land monthly needs EDH_API_KEY, and WorldPop and CHIRPS3 \
+     need none. `chap-devops auth show` reports which are set";
 
 /// The note `components enable dhis2` and `init --with dhis2` print about what
 /// the first start will do with the database.

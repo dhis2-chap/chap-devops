@@ -137,11 +137,11 @@ fn a_chap_core_elsewhere_that_is_not_answering_names_no_service() {
 fn a_component_line_says_read_only_and_names_the_proxy() {
     use crate::status::{ComponentState, ComponentStatus};
 
-    let mut report = up(Vec::new(), &[], &["chap", "ocs"]);
+    let mut report = up(Vec::new(), &[], &["chap", "ogs"]);
     report.components = vec![ComponentStatus {
-        name: "ocs".to_string(),
+        name: "ogs".to_string(),
         state: ComponentState::Up,
-        reach: "internal (proxy: https://ocs.example.org)".to_string(),
+        reach: "internal (proxy: https://ogs.example.org)".to_string(),
         health_url: None,
         read_only: true,
         datasets: None,
@@ -151,7 +151,7 @@ fn a_component_line_says_read_only_and_names_the_proxy() {
     assert_eq!(
         text,
         "chap-core   up   http://localhost:8000   2.3.1   auth: off\n\
-             ocs         up   internal (proxy: https://ocs.example.org)   read-only\n\
+             ogs         up   internal (proxy: https://ogs.example.org)   read-only\n\
              \n\
              no models enabled; run `chap-devops models enable ID` to add one\n"
     );
@@ -162,7 +162,7 @@ fn a_component_line_says_read_only_and_names_the_proxy() {
     report.components[0].reach = "http://localhost:9000".to_string();
     let text = human(&report, &Out::default());
     assert!(
-        text.contains("ocs         up   http://localhost:9000\n"),
+        text.contains("ogs         up   http://localhost:9000\n"),
         "{text}"
     );
     assert!(!text.contains("read-only"), "{text}");
@@ -222,15 +222,15 @@ fn the_verdict_names_the_connect_a_running_dhis2_still_needs() {
     );
 }
 
-/// What OCS holds goes on its line when it could be had, and nothing takes
+/// What OGS holds goes on its line when it could be had, and nothing takes
 /// its place when it could not.
 #[test]
-fn the_ocs_line_carries_the_dataset_count_and_the_data_size_when_there_are_any() {
+fn the_ogs_line_carries_the_dataset_count_and_the_data_size_when_there_are_any() {
     use crate::status::{ComponentState, ComponentStatus};
 
-    let mut report = up(Vec::new(), &[], &["ocs"]);
+    let mut report = up(Vec::new(), &[], &["ogs"]);
     report.components = vec![ComponentStatus {
-        name: "ocs".to_string(),
+        name: "ogs".to_string(),
         state: ComponentState::Up,
         reach: "http://localhost:9000".to_string(),
         health_url: Some("http://localhost:9000/health".to_string()),
@@ -240,7 +240,7 @@ fn the_ocs_line_carries_the_dataset_count_and_the_data_size_when_there_are_any()
     }];
     let text = human(&report, &Out::default());
     assert!(
-        text.contains("ocs         up   http://localhost:9000   3 datasets   212.0 MB data\n"),
+        text.contains("ogs         up   http://localhost:9000   3 datasets   212.0 MB data\n"),
         "{text}"
     );
 
@@ -250,7 +250,7 @@ fn the_ocs_line_carries_the_dataset_count_and_the_data_size_when_there_are_any()
     let text = human(&report, &Out::default());
     assert!(
         text.contains(
-            "ocs         up   http://localhost:9000   1 dataset   212.0 MB data   read-only\n"
+            "ogs         up   http://localhost:9000   1 dataset   212.0 MB data   read-only\n"
         ),
         "{text}"
     );
@@ -261,13 +261,13 @@ fn the_ocs_line_carries_the_dataset_count_and_the_data_size_when_there_are_any()
     report.components[0].read_only = false;
     let text = human(&report, &Out::default());
     assert!(
-        text.contains("ocs         up   http://localhost:9000   212.0 MB data\n"),
+        text.contains("ogs         up   http://localhost:9000   212.0 MB data\n"),
         "{text}"
     );
     report.components[0].data_bytes = None;
     let text = human(&report, &Out::default());
     assert!(
-        text.contains("ocs         up   http://localhost:9000\n"),
+        text.contains("ogs         up   http://localhost:9000\n"),
         "{text}"
     );
     assert!(!text.contains("dataset"), "{text}");
@@ -475,7 +475,7 @@ fn a_deployment_without_chap_core_is_never_told_that_chap_is_not_running() {
     use crate::status::ComponentState::NotRunning;
 
     let report = without_chap_core(vec![
-        component("ocs", NotRunning, "http://localhost:9000"),
+        component("ogs", NotRunning, "http://localhost:9000"),
         component("s3", NotRunning, "internal"),
     ]);
     let line = nothing_running_line(&report);
@@ -488,7 +488,7 @@ fn a_deployment_without_chap_core_is_never_told_that_chap_is_not_running() {
     // deployment is made of, and where each of them will answer.
     assert_eq!(
         not_running(&report, &Out::default()),
-        "ocs   not running   http://localhost:9000\n\
+        "ogs   not running   http://localhost:9000\n\
              s3    not running   internal\n\
              \n\
              nothing in this deployment is running; start it with `chap-devops up`\n"
@@ -529,7 +529,7 @@ fn nothing_running_still_lists_the_components_a_deployment_has() {
         api: ApiHealth::Down {
             error: "connection refused".to_string(),
         },
-        components: vec![component("ocs", NotRunning, "http://localhost:9000")],
+        components: vec![component("ogs", NotRunning, "http://localhost:9000")],
         ..up(Vec::new(), &[], &[])
     };
     let text = not_running(&report, &Out::default());
@@ -540,7 +540,7 @@ fn nothing_running_still_lists_the_components_a_deployment_has() {
         "{text}"
     );
     assert!(
-        text.contains("ocs         not running   http://localhost:9000\n"),
+        text.contains("ogs         not running   http://localhost:9000\n"),
         "{text}"
     );
     assert!(text.ends_with(&format!("{NOT_RUNNING}\n")), "{text}");
@@ -557,17 +557,17 @@ fn a_components_only_report_ends_on_a_verdict_about_its_components() {
     use crate::status::ComponentState::{NotRunning, Up};
 
     let mut report = without_chap_core(vec![
-        component("ocs", Up, "http://localhost:9000"),
+        component("ogs", Up, "http://localhost:9000"),
         component("s3", Up, "internal"),
     ]);
     let text = human(&report, &Out::default());
     assert_eq!(
         text,
-        "ocs   up   http://localhost:9000\n\
+        "ogs   up   http://localhost:9000\n\
              s3    up   internal\n\
              \n\
              both components are up\n\
-             hint: `chap-devops open ocs` opens it\n"
+             hint: `chap-devops open ogs` opens it\n"
     );
     assert!(
         !text.contains("chap-core"),
@@ -665,9 +665,9 @@ fn an_external_chap_core_names_the_log_and_hints_what_it_means() {
 #[test]
 fn an_instance_config_newer_than_its_container_is_named() {
     assert_eq!(
-        edited_config_line("ocs"),
-        "`ocs/climate-service.yaml` changed after the ocs container started, so ocs may still \
-         use the old settings; run `chap-devops restart ocs` to apply it"
+        edited_config_line("ogs"),
+        "`ogs/geoservice.yaml` changed after the ogs container started, so ogs may still \
+         use the old settings; run `chap-devops restart ogs` to apply it"
     );
     assert!(edited_config_line("dhis2").starts_with("`dhis2/dhis.conf` changed"));
 }

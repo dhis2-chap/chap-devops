@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 /// The project files a backup holds, relative to the project directory and in
 /// a stable order: `.env`, then `.chap-devops/**`, then the directory of every
 /// component that owns one in [`crate::components::Component::ALL`] order
-/// (`ocs/**`, then `dhis2/**`), then the root `compose*.yml`.
+/// (`ogs/**`, then `dhis2/**`), then the root `compose*.yml`.
 ///
 /// `.chap-devops/tmp/` is scratch space (this is where the archive is staged) and
 /// half-written `.tmp` state files are transient, so neither is included.
@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 ///
 /// The component directories are in here because what they hold is the
 /// operator's own, not a rendered artifact: `chap-devops sync` only ever creates a
-/// missing `ocs/climate-service.yaml` or `dhis2/dhis.conf`, so nothing can
+/// missing `ogs/geoservice.yaml` or `dhis2/dhis.conf`, so nothing can
 /// rebuild the edits made to one, and DHIS2 does not start at all without its.
 /// [`crate::components::Component::dir`] is asked rather than any of them being
 /// named here, because a name in this function is a name the next component is

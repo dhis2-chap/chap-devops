@@ -33,7 +33,7 @@ A few words the person will see:
 | Modeling App | Chap's user interface, installed inside DHIS2. |
 | evaluation | Testing a model on past data: it forecasts from several past points and scores each forecast. Also called a backtest. |
 | prediction | A forecast for the coming months. |
-| OCS | Open Climate Service: downloads and serves climate data. Optional. |
+| OGS | Open Geo Service: downloads and serves climate data. Optional. |
 
 ## How to help
 
@@ -164,15 +164,15 @@ old one first as shown in [Every option: stop, start, remove](#every-option-stop
 | | **Use Chap** | |
 | 1 | [Chap in DHIS2, with the Modeling App](#1-chap-in-dhis2-with-the-modeling-app) | learn Chap: evaluate a model and make a forecast by clicking |
 | 2 | [Chap with forecasting models](#2-chap-with-forecasting-models) | run Chap without DHIS2, from the terminal or its API |
-| 3 | [Chap with climate data](#3-chap-with-climate-data) | use Chap together with Open Climate Service |
+| 3 | [Chap with climate data](#3-chap-with-climate-data) | use Chap together with Open Geo Service |
 | 4 | [Chap with every model](#4-chap-with-every-model) | try all the forecasting models, not just one |
 | 5 | [Chap for a DHIS2 that already exists](#5-chap-for-a-dhis2-that-already-exists) | connect Chap to a DHIS2 someone else runs |
 | | **One piece on its own** | |
-| 6 | [Climate data only](#6-climate-data-only) | run Open Climate Service, no Chap |
+| 6 | [Climate data only](#6-climate-data-only) | run Open Geo Service, no Chap |
 | 7 | [One forecasting model only](#7-one-forecasting-model-only) | call one model's API directly, no Chap |
 | 8 | [DHIS2 only](#8-dhis2-only) | have a DHIS2 to play with, no Chap |
 | 9 | [A particular DHIS2 version](#9-a-particular-dhis2-version) | run DHIS2 2.41, 2.43 or the next, unreleased one |
-| 10 | [Climate data and DHIS2, no Chap](#10-climate-data-and-dhis2-no-chap) | have OCS and a DHIS2 together, without Chap |
+| 10 | [Climate data and DHIS2, no Chap](#10-climate-data-and-dhis2-no-chap) | have OGS and a DHIS2 together, without Chap |
 | | **Develop** | |
 | 11 | [A new model of my own](#11-a-new-model-of-my-own) | start a new model, in Python or R, from a template |
 | 12 | [My own model](#12-my-own-model) | run a model they wrote themselves |
@@ -257,22 +257,22 @@ More: [Chap with forecasting models](./use-cases/chap-with-models.md).
 ### 3. Chap with climate data
 
 ```sh
-chap-devops init mychap --models chapkit_simple_multistep_model --with ocs,s3
+chap-devops init mychap --models chapkit_simple_multistep_model --with ogs,s3
 cd mychap
 chap-devops up
 chap-devops status
 ```
 
-It worked when `chap-devops status` shows chap-core and `ocs` as `up`. Some climate
+It worked when `chap-devops status` shows chap-core and `ogs` as `up`. Some climate
 datasets need an account with Copernicus or the Earth Data Hub; the keys go in
 the `.env` file in the folder, where they are already listed, commented out.
 Add `,dhis2` to `--with` for the Modeling App as well (8 GB of memory), then
-continue as in option 1 from `chap-devops dhis2 connect`. OCS covers Laos, like the
+continue as in option 1 from `chap-devops dhis2 connect`. OGS covers Laos, like the
 demo DHIS2, until the person changes it.
 
 Next, when they want climate data: [Getting climate data](#getting-climate-data).
 
-More: [Chap with climate data from OCS](./use-cases/chap-with-ocs.md).
+More: [Chap with climate data from OGS](./use-cases/chap-with-ogs.md).
 
 ### 4. Chap with every model
 
@@ -342,14 +342,14 @@ More: [Chap for a DHIS2 that runs elsewhere](./use-cases/chap-for-external-dhis2
 ### 6. Climate data only
 
 ```sh
-chap-devops init climate --only ocs,s3
+chap-devops init climate --only ogs,s3
 cd climate
 chap-devops up
 chap-devops status
-chap-devops open ocs
+chap-devops open ogs
 ```
 
-It worked when `chap-devops status` shows `ocs` as `up` and the browser opens OCS.
+It worked when `chap-devops status` shows `ogs` as `up` and the browser opens OGS.
 
 To put some data in (public rainfall data, no account needed):
 
@@ -361,7 +361,7 @@ It worked when the answer contains `"status":"completed"`.
 
 Next: [Getting climate data](#getting-climate-data).
 
-More: [An OCS server on its own](./use-cases/ocs-alone.md).
+More: [An OGS server on its own](./use-cases/ogs-alone.md).
 
 ### 7. One forecasting model only
 
@@ -464,14 +464,14 @@ More: [A DHIS2 on its own](./use-cases/dhis2-alone.md#picking-the-version).
 Needs 8 GB of memory for Docker.
 
 ```sh
-chap-devops init lab --only ocs,s3,dhis2
+chap-devops init lab --only ogs,s3,dhis2
 cd lab
 chap-devops up
 chap-devops status
 ```
 
 Run `chap-devops status` every minute until every line says `up`, then
-`chap-devops open ocs` and `chap-devops open dhis2`. It worked when both open, and the
+`chap-devops open ogs` and `chap-devops open dhis2`. It worked when both open, and the
 DHIS2 login `admin` / `district` works.
 
 More: [Combinations](./use-cases/combinations.md#climate-data-and-a-dhis2-no-chap).
@@ -752,14 +752,14 @@ More: [A DHIS2 from chap-devops, with a chap-core elsewhere](./use-cases/dhis2-w
 
 Every option uses the same ports, so a second one needs its own. Create the
 second one with these added to its `chap-devops init` line, one flag per piece it
-has (`--ocs-port` only with OCS, `--dhis2-port` only with DHIS2; a flag for a
+has (`--ogs-port` only with OGS, `--dhis2-port` only with DHIS2; a flag for a
 missing piece is an error):
 
 | Piece | Flag |
 | --- | --- |
 | chap-core | `--api-port 8701` |
 | models | `--port-base 5101` |
-| OCS | `--ocs-port 8791` |
+| OGS | `--ogs-port 8791` |
 | DHIS2 | `--dhis2-port 8781` |
 
 For example, a second option 2: `chap-devops init second --models chapkit_simple_multistep_model --api-port
@@ -902,8 +902,8 @@ then continue as in option 1 from `chap-devops dhis2 connect`. See
 
 ## Getting climate data
 
-For options 3, 6 and 10, once OCS is `up`. OCS covers Laos until the person
-changes the extent (the `--ocs-name`, `--ocs-country` and `--ocs-bbox` flags of
+For options 3, 6 and 10, once OGS is `up`. OGS covers Laos until the person
+changes the extent (the `--ogs-name`, `--ogs-country` and `--ogs-bbox` flags of
 `chap-devops init`). Six years of monthly rainfall, public, no account needed; it
 takes a few minutes and the command waits:
 
@@ -913,10 +913,10 @@ curl -X POST http://localhost:8790/ingestions -H 'Content-Type: application/json
 
 It worked when the answer contains `"status":"completed"`.
 `curl http://localhost:8790/data-sources` lists every other dataset;
-temperature (`era5land_temperature_monthly`) needs a Copernicus account, whose
-key goes in `.env`. To get the values out per province as the CSV Chap reads,
+temperature (`era5land_temperature_monthly`) needs an Earth Data Hub key, which
+goes in `.env` as `EDH_API_KEY`. To get the values out per province as the CSV Chap reads,
 or as a NetCDF file, follow
-[Getting it out](./use-cases/ocs-alone.md#getting-it-out) step by step.
+[Getting it out](./use-cases/ogs-alone.md#getting-it-out) step by step.
 
 ## Every option: stop, start, remove
 

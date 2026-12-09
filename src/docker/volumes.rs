@@ -111,7 +111,7 @@ pub fn parse_volume_times(text: &str) -> BTreeMap<String, String> {
 
 /// How long one size measurement may take before it is given up on.
 ///
-/// `du` walks the whole tree, and an OCS data volume with a few thousand
+/// `du` walks the whole tree, and an OGS data volume with a few thousand
 /// icechunk chunks in it takes a moment; ten seconds is long enough for that
 /// and short enough that a wedged daemon cannot hold `chap-devops status` open.
 pub const SIZE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -165,18 +165,18 @@ pub fn exec_dir_size_bytes(project: &Project, service: &str, dir: &str) -> Optio
     du_bytes(&args, &format!("{service}:{dir}"))
 }
 
-/// How much data this deployment's OCS instance holds, in bytes, read from
+/// How much data this deployment's OGS instance holds, in bytes, read from
 /// inside its running container.
 ///
 /// The mount point comes from [`crate::backup::COMPONENT_VOLUMES`], which is
 /// where the data directory of every component is already written down, so
-/// this and the backup can never disagree about where OCS keeps its data.
+/// this and the backup can never disagree about where OGS keeps its data.
 /// Only ever called while the container runs; a caller that has nothing
 /// running reads the volume with [`volume_size_bytes`] instead.
-pub fn ocs_data_bytes(project: &Project) -> Option<u64> {
+pub fn ogs_data_bytes(project: &Project) -> Option<u64> {
     let part = crate::backup::COMPONENT_VOLUMES
         .iter()
-        .find(|part| part.service == crate::compose::OCS_SERVICE)?;
+        .find(|part| part.service == crate::compose::OGS_SERVICE)?;
     exec_dir_size_bytes(project, part.service, part.data_dir)
 }
 

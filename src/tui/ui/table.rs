@@ -386,7 +386,7 @@ pub(super) fn draw_component_list(
     frame.render_stateful_widget(list, area, &mut state);
 }
 
-/// One components row: `▸ ✓ ocs  enabled  http://localhost:8790  Open ...`.
+/// One components row: `▸ ✓ ogs  enabled  http://localhost:8790  Open ...`.
 ///
 /// The mark is the model page's: a tick for what this deployment has, `+` for
 /// one this session switched on, `-` for one it switched off.

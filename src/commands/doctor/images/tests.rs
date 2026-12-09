@@ -163,15 +163,15 @@ fn the_component_images_are_the_ones_the_enabled_set_pulls() {
     assert!(component_images(&Components::default(), "").is_empty());
 
     let mut components = Components::default();
-    components.set_enabled(crate::components::Component::Ocs, true);
+    components.set_enabled(crate::components::Component::Ogs, true);
     components.set_enabled(crate::components::Component::S3, true);
     components.set_enabled(Component::Dhis2, true);
     assert_eq!(
         component_images(&components, ""),
         vec![
             (
-                "ocs".to_string(),
-                "ghcr.io/dhis2/open-climate-service:main".to_string()
+                "ogs".to_string(),
+                "ghcr.io/dhis2/open-geo-service:main".to_string()
             ),
             ("s3".to_string(), "rustfs/rustfs:latest".to_string()),
             // The web image, at the tag the component records. Its PostGIS
@@ -194,8 +194,8 @@ fn a_component_image_is_checked_for_existence_not_for_amd64() {
     // so a manifest that answers at all is the whole verdict.
     let arm_only = r#"{"manifests":[{"platform":{"os":"linux","architecture":"arm64"}}]}"#;
     let check = component_image_verdict(
-        "ocs",
-        "ghcr.io/dhis2/open-climate-service:main",
+        "ogs",
+        "ghcr.io/dhis2/open-geo-service:main",
         &Outcome::Done {
             ok: true,
             stdout: arm_only.to_string(),
@@ -203,11 +203,11 @@ fn a_component_image_is_checked_for_existence_not_for_amd64() {
         },
     );
     assert_eq!(check.status, Status::Ok);
-    assert_eq!(check.id, "image-ocs");
+    assert_eq!(check.id, "image-ogs");
 
     let missing = component_image_verdict(
-        "ocs",
-        "ghcr.io/dhis2/open-climate-service:nope",
+        "ogs",
+        "ghcr.io/dhis2/open-geo-service:nope",
         &Outcome::Done {
             ok: false,
             stdout: String::new(),
@@ -216,7 +216,7 @@ fn a_component_image_is_checked_for_existence_not_for_amd64() {
     );
     assert_eq!(missing.status, Status::Fail);
     assert!(missing.detail.contains("manifest unknown"));
-    assert!(missing.fix.unwrap().contains("OCS_IMAGE_TAG"));
+    assert!(missing.fix.unwrap().contains("OGS_IMAGE_TAG"));
 
     assert_eq!(
         component_image_verdict("s3", "rustfs/rustfs:latest", &Outcome::Missing).status,
@@ -238,19 +238,19 @@ fn the_stack_line_judges_a_deployment_without_chap_core_by_its_components() {
         data_bytes: None,
     };
     let mut report = status_report(ApiHealth::Off, &[], &[]);
-    report.components = vec![component("ocs", ComponentState::Up)];
+    report.components = vec![component("ogs", ComponentState::Up)];
     let (status, detail, fix) = stack_verdict(&report);
     assert_eq!(status, Status::Ok);
-    assert_eq!(detail, "no chap-core here; up: ocs");
+    assert_eq!(detail, "no chap-core here; up: ogs");
     assert_eq!(fix, None);
 
     report.components = vec![
-        component("ocs", ComponentState::Starting),
+        component("ogs", ComponentState::Starting),
         component("s3", ComponentState::Up),
     ];
     let (status, detail, fix) = stack_verdict(&report);
     assert_eq!(status, Status::Warn);
-    assert_eq!(detail, "no chap-core here; not up: ocs");
+    assert_eq!(detail, "no chap-core here; not up: ogs");
     assert!(fix.unwrap().contains("chap-devops status"));
 }
 
@@ -451,11 +451,11 @@ fn only_a_missing_manifest_fails_an_image_line() {
 #[test]
 fn an_env_tag_override_is_the_reference_checked() {
     let mut components = Components::default();
-    components.ocs.enabled = true;
-    let env = format!("{OCS_TAG_ENV_VAR}=bad\n");
+    components.ogs.enabled = true;
+    let env = format!("{OGS_TAG_ENV_VAR}=bad\n");
     assert_eq!(
         component_images(&components, &env)[0].1,
-        format!("{OCS_IMAGE}:bad")
+        format!("{OGS_IMAGE}:bad")
     );
 
     let model = crate::project::EnabledModel {

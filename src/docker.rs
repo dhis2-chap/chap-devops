@@ -42,7 +42,7 @@ pub use query::{
 pub use stats::{Usage, container_usage, engine_resources};
 pub use version::{check_compose_version, compose_version};
 pub use volumes::{
-    Removal, copy_volume, ocs_data_bytes, remove_volume, volume_exists, volume_names_of_project,
+    Removal, copy_volume, ogs_data_bytes, remove_volume, volume_exists, volume_names_of_project,
     volume_names_with_prefix, volume_size_bytes, volumes_with_prefix,
 };
 

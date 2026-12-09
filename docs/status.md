@@ -8,7 +8,7 @@ gets a line that says what to do. With `-v`, the hints are there too:
 
 ```text
 chap-core   up   http://localhost:8700   v2.3.1   auth: on
-ocs         up   http://localhost:8790   3 datasets   212.0 MB data
+ogs         up   http://localhost:8790   3 datasets   212.0 MB data
 s3          up   internal
 
 MODEL                             STATE                    REACH               LAST PING
@@ -102,16 +102,16 @@ the token. `status` exits non-zero, and `--json` carries `"state": "rejected"`.
 See [401 from the Modeling App](./troubleshooting.md#401-from-the-modeling-app).
 
 Each enabled [component](./components.md) other than chap-core gets a line of
-its own, directly under it and in the order the compose files are rendered. OCS
+its own, directly under it and in the order the compose files are rendered. OGS
 is asked over HTTP at `http://localhost:<port>/health`; the object store
 publishes no host port, so the only thing that can be said about it from out
 here is whether its container is up.
 
-A `dhis2` line is judged by its container first, exactly as the OCS one is, and
+A `dhis2` line is judged by its container first, exactly as the OGS one is, and
 only then asked anything: one request to `/api/ping`, the single route DHIS2
 answers without credentials, and the same route its container's healthcheck is
 built out of - judged by the status code, not the body. That request is there for
-a failure OCS does not have. A Spring context that failed to come up - an
+a failure OGS does not have. A Spring context that failed to come up - an
 unreadable `dhis2/dhis.conf`, a PostgreSQL extension the image cannot find, a
 Flyway checksum that does not match the database - leaves Tomcat running and
 serving pages while every `/api/*` request answers 404, so a container that is up
@@ -163,16 +163,16 @@ for what that failure looks like from the outside.
 | `not running` | No container, so nothing to answer. `chap-devops up` starts it. |
 | `paused` | Its container is paused, as an interrupted `chap-devops backup create` can leave it, so it does not answer. `chap-devops up` resumes it. The closing line says `` 1 of 2 components is paused; run `chap-devops up` to resume it ``. |
 
-An OCS line carries two more facts when they can be had, which are the two an
+An OGS line carries two more facts when they can be had, which are the two an
 operator would otherwise open its landing page for:
 
 | Cell | Where it comes from |
 | --- | --- |
 | `3 datasets` | `GET /datasets?f=json`, asked only when `/health` has just answered, with a three-second timeout of its own. |
-| `212.0 MB data` | `du -sk /app/data` inside the running container (`docker compose exec -T ocs`), bounded at ten seconds. |
+| `212.0 MB data` | `du -sk /app/data` inside the running container (`docker compose exec -T ogs`), bounded at ten seconds. |
 
 Both are silent when they could not be had - an instance that is down, an older
-OCS without the JSON dataset list, a docker that could not be asked - so the
+OGS without the JSON dataset list, a docker that could not be asked - so the
 line is the one it has always been rather than one with holes in it. A size is
 only read from a container that is running; what the data volume holds while
 the container is down is [`chap-devops doctor`](./doctor.md)'s to report, where the
@@ -187,7 +187,7 @@ or `` 1 of 2 components is not running; start it with `chap-devops up` `` - beca
 has no models to count and the models line would name `chap-devops models enable`,
 the one command such a deployment refuses. When all components are up, a hint
 names `chap-devops open` for each one that has a page. See
-[Standalone OCS](./components.md#standalone-ocs).
+[Standalone OGS](./components.md#standalone-ogs).
 
 Every model the project enables gets a row, registered or not, with its state
 taken from the registry and `docker compose ps` together.
@@ -300,7 +300,7 @@ anything is up or not, and they say the one thing the single line cannot: which
 components this deployment is made of, and where each of them will answer.
 
 ```text
-ocs   not running   http://localhost:8790
+ogs   not running   http://localhost:8790
 s3    not running   internal
 
 nothing in this deployment is running; start it with `chap-devops up`

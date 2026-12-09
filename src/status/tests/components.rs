@@ -1,12 +1,12 @@
-//! How status asks a component: OCS and DHIS2 probed against stand-ins.
+//! How status asks a component: OGS and DHIS2 probed against stand-ins.
 
 use super::*;
 
-/// A deployment with OCS enabled, published on `port` when it has one.
-fn ocs_project(port: Option<u16>) -> Project {
+/// A deployment with OGS enabled, published on `port` when it has one.
+fn ogs_project(port: Option<u16>) -> Project {
     let mut state = crate::project::ProjectState::default();
-    state.components.ocs.enabled = true;
-    state.components.ocs.port = port;
+    state.components.ogs.enabled = true;
+    state.components.ogs.port = port;
     Project {
         dir: std::path::PathBuf::from("/tmp/chapx"),
         state,
@@ -24,8 +24,8 @@ fn dhis2_project(port: Option<u16>) -> Project {
     }
 }
 
-/// An OCS: `/health` and the dataset list, both 200.
-fn stand_in_ocs() -> StandIn {
+/// An OGS: `/health` and the dataset list, both 200.
+fn stand_in_ogs() -> StandIn {
     stand_in(|path| match path.starts_with("/datasets") {
         true => (200, DATASETS),
         false => (200, r#"{"status":"success","message":"healthy"}"#),
@@ -64,14 +64,14 @@ fn probe_agent() -> crate::status::probe::Prober {
 /// The row of a deployment that has not been started costs no request at
 /// all. Nothing is there to answer, so the only thing a probe could buy is
 /// a timeout on every `chap-devops status` - or an answer from whatever else
-/// holds that host port, which is how a stopped OCS came to read as `up`
-/// beside another deployment's OCS on the same default 9000.
+/// holds that host port, which is how a stopped OGS came to read as `up`
+/// beside another deployment's OGS on the same default 9000.
 #[test]
 fn a_component_that_is_not_running_is_not_asked_and_still_reports_its_health_url() {
     // Answering, and deliberately not this deployment's.
-    let stand_in = stand_in_ocs();
+    let stand_in = stand_in_ogs();
     let rows = component_rows(
-        &ocs_project(Some(stand_in.port)),
+        &ogs_project(Some(stand_in.port)),
         &probe_agent(),
         &BTreeSet::new(),
     );
@@ -99,11 +99,11 @@ fn a_component_that_is_not_running_is_not_asked_and_still_reports_its_health_url
 /// answering is `up`, and it is the answer that carries the dataset count.
 #[test]
 fn a_running_component_is_asked_and_reports_what_it_holds() {
-    let stand_in = stand_in_ocs();
+    let stand_in = stand_in_ogs();
     let rows = component_rows(
-        &ocs_project(Some(stand_in.port)),
+        &ogs_project(Some(stand_in.port)),
         &probe_agent(),
-        &running(&[crate::compose::OCS_SERVICE]),
+        &running(&[crate::compose::OGS_SERVICE]),
     );
     assert_eq!(rows[0].state, ComponentState::Up);
     assert_eq!(rows[0].datasets, Some(3));
@@ -123,9 +123,9 @@ fn a_running_component_is_asked_and_reports_what_it_holds() {
 fn a_running_component_that_does_not_answer_yet_is_starting() {
     let port = closed_port();
     let rows = component_rows(
-        &ocs_project(Some(port)),
+        &ogs_project(Some(port)),
         &probe_agent(),
-        &running(&[crate::compose::OCS_SERVICE]),
+        &running(&[crate::compose::OGS_SERVICE]),
     );
     assert_eq!(rows[0].state, ComponentState::Starting);
     // Asked and not answered, so there is still no count to put on the line.
@@ -140,11 +140,11 @@ fn a_running_component_that_does_not_answer_yet_is_starting() {
 /// alone, as it always has been: there is no address out here to ask.
 #[test]
 fn an_instance_with_no_host_port_is_judged_by_its_container() {
-    let project = ocs_project(None);
+    let project = ogs_project(None);
     let rows = component_rows(
         &project,
         &probe_agent(),
-        &running(&[crate::compose::OCS_SERVICE]),
+        &running(&[crate::compose::OGS_SERVICE]),
     );
     assert_eq!(rows[0].state, ComponentState::Up);
     assert_eq!(rows[0].reach, "internal");
@@ -156,7 +156,7 @@ fn an_instance_with_no_host_port_is_judged_by_its_container() {
     assert_eq!(rows[0].health_url, None);
 }
 
-/// The DHIS2 row is judged the same way the OCS one is: the container first,
+/// The DHIS2 row is judged the same way the OGS one is: the container first,
 /// then one request - and the request is `/api/ping`, which is the only
 /// route an instance this CLI has no login for will answer.
 #[test]
@@ -176,7 +176,7 @@ fn a_running_dhis2_is_up_only_once_api_ping_answers() {
         Some(format!("http://localhost:{}/api/ping", stand_in.port).as_str())
     );
     assert_eq!(rows[0].reach, format!("http://localhost:{}", stand_in.port));
-    // None of the OCS fields is a DHIS2 fact, and none of them appears.
+    // None of the OGS fields is a DHIS2 fact, and none of them appears.
     assert!(!rows[0].read_only);
     assert_eq!(rows[0].datasets, None);
     assert_eq!(rows[0].data_bytes, None);
@@ -205,7 +205,7 @@ fn a_dhis2_that_serves_pages_but_no_api_is_not_up() {
     );
 }
 
-/// A DHIS2 that was never started costs no request, for the reason the OCS
+/// A DHIS2 that was never started costs no request, for the reason the OGS
 /// row costs none: the only thing a probe could buy is a timeout, or an
 /// answer from whatever else holds that host port.
 #[test]
@@ -271,8 +271,8 @@ fn a_dhis2_with_no_host_port_is_judged_by_its_container() {
 #[test]
 fn the_component_rows_follow_the_render_order() {
     let mut state = crate::project::ProjectState::default();
-    state.components.ocs.enabled = true;
-    state.components.ocs.port = None;
+    state.components.ogs.enabled = true;
+    state.components.ogs.port = None;
     state.components.s3.enabled = true;
     state.components.dhis2.enabled = true;
     state.components.dhis2.port = None;
@@ -284,7 +284,7 @@ fn the_component_rows_follow_the_render_order() {
         .into_iter()
         .map(|row| row.name)
         .collect();
-    assert_eq!(names, vec!["ocs", "s3", "dhis2"]);
+    assert_eq!(names, vec!["ogs", "s3", "dhis2"]);
 }
 
 /// A container that docker reports unhealthy is broken, not starting, and
@@ -302,7 +302,7 @@ fn an_unhealthy_component_is_not_reported_as_starting() {
     };
     let mut rows = vec![
         row("dhis2", ComponentState::Starting),
-        row("ocs", ComponentState::Starting),
+        row("ogs", ComponentState::Starting),
         row("s3", ComponentState::Up),
     ];
     let unhealthy: BTreeSet<String> = ["dhis2".to_string(), "s3".to_string()].into();

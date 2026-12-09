@@ -19,8 +19,8 @@ pub const LABEL_GROUP: &str = crate::docker::GROUP_LABEL;
 pub const ROLE_CHAP_CORE: &str = "chap-core";
 /// A model service, or the one-shot that prepares its volume.
 pub const ROLE_MODEL: &str = "model";
-/// The `ocs` component.
-pub const ROLE_OCS: &str = "ocs";
+/// The `ogs` component.
+pub const ROLE_OGS: &str = "ogs";
 /// The `s3` component, its bucket one-shot included.
 pub const ROLE_S3: &str = "s3";
 /// The `dhis2` component, its database and one-shots included.

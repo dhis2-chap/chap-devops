@@ -46,7 +46,7 @@ fn status_calls_dhis2_up_once_api_ping_answers() {
         row["health_url"],
         format!("http://localhost:{port}/api/ping")
     );
-    // None of the OCS-only fields turns up on it.
+    // None of the OGS-only fields turns up on it.
     assert_eq!(row["datasets"], Json::Null);
     assert_eq!(row["read_only"], false);
 
@@ -337,7 +337,7 @@ fn components_enable_dhis2_picks_its_version() {
             "`--image dhis2/core-dev --tag master`",
         ));
     sandbox
-        .components(&["enable", "ocs", "--tag", "2.43"])
+        .components(&["enable", "ogs", "--tag", "2.43"])
         .assert()
         .failure()
         .stderr(predicates::str::contains("DHIS2 settings"));
@@ -1572,7 +1572,7 @@ fn enable_dhis2_seed_sets_the_seed_of_a_new_database() {
         read(&components)
     );
     sandbox
-        .components(&["enable", "ocs", "--seed", "none"])
+        .components(&["enable", "ogs", "--seed", "none"])
         .assert()
         .failure()
         .stderr(predicates::str::contains("--seed is a DHIS2 setting"));

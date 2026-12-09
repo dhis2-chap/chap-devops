@@ -222,7 +222,7 @@ fn an_overlay_value_that_could_add_yaml_keys_is_refused() {
 }
 
 #[test]
-fn an_ocs_bbox_is_four_numbers_in_order() {
+fn an_ogs_bbox_is_four_numbers_in_order() {
     assert_eq!(
         parse_bbox("-13.5,6.9, -10.1,10.0").unwrap(),
         "-13.5,6.9, -10.1,10.0"
@@ -241,7 +241,7 @@ fn an_ocs_bbox_is_four_numbers_in_order() {
 }
 
 #[test]
-fn an_ocs_country_is_three_letters() {
+fn an_ogs_country_is_three_letters() {
     assert_eq!(parse_country_code("lao").unwrap(), "LAO");
     for bad in ["LA", "LAOS", "L4O", "LA:"] {
         assert!(parse_country_code(bad).is_err(), "{bad}");

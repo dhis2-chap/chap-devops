@@ -1,29 +1,29 @@
-# Chap with climate data from OCS
+# Chap with climate data from OGS
 
-chap-core with an Open Climate Service beside it, so Chap has climate data to
+chap-core with an Open Geo Service beside it, so Chap has climate data to
 fetch from inside the same deployment.
 
 ```sh
-chap-devops init mychap --models chapkit_simple_multistep_model --with ocs,s3
+chap-devops init mychap --models chapkit_simple_multistep_model --with ogs,s3
 cd mychap
 chap-devops up
-chap-devops status                 # chap-core, ocs and s3 lines, then the models
+chap-devops status                 # chap-core, ogs and s3 lines, then the models
 ```
 
 The first `chap-devops up` pulls the images that are not on the machine yet: the
-chap-core images, the model image and the OCS image. The OCS image alone is
+chap-core images, the model image and the OGS image. The OGS image alone is
 about 3 GB on disk. With the chap-core and model images already present, the
 first `chap-devops up` took about a minute in one test run. It ends with one line:
 
 ```text
-started chap, chapkit-simple-multistep-model, ocs, postgres, redis, s3, worker
+started chap, chapkit-simple-multistep-model, ogs, postgres, redis, s3, worker
 ```
 
 `chap-devops status` then shows this:
 
 ```text
 chap-core   up   http://localhost:8700   2.4.0   auth: off
-ocs         up   http://localhost:8790   0 datasets   32.0 KB data
+ogs         up   http://localhost:8790   0 datasets   32.0 KB data
 s3          up   internal
 
 MODEL                           STATE                       REACH          LAST PING
@@ -56,29 +56,29 @@ chapkit-simple-multistep-model  registered  via chap-core  2s ago
 1 model registered
 ```
 
-chap-core reaches OCS at `http://ocs:9000` on the compose network, and you
+chap-core reaches OGS at `http://ogs:9000` on the compose network, and you
 reach it at `http://localhost:8790`. chap-devops does not configure chap-core to
-fetch from OCS. chap-core has no setting for it: the two run side by side, and
-you connect them. See [OCS](../components.md#ocs).
+fetch from OGS. chap-core has no setting for it: the two run side by side, and
+you connect them. See [OGS](../components.md#ogs).
 
-`init` writes `ocs/climate-service.yaml`, which is yours to edit. chap-devops changes
-only its `read_only` and `plugins_dir` keys. It also puts the data source credentials into `.env`, commented
-out. ERA5-Land needs one or both of a Copernicus Climate Data Store account
-and an Earth Data Hub account. WorldPop and CHIRPS3 need no account.
+`init` writes `ogs/geoservice.yaml`, which is yours to edit. chap-devops changes
+only its `authentication`, `storage` and `plugins_dir` keys. It also puts the data source credentials into `.env`, commented
+out. ERA5-Land daily needs a Copernicus Climate Data Store account, and
+ERA5-Land monthly needs an Earth Data Hub account. WorldPop and CHIRPS3 need no account.
 
-It worked when `chap-devops status` shows chap-core, `ocs` and `s3` as `up` and each
+It worked when `chap-devops status` shows chap-core, `ogs` and `s3` as `up` and each
 model as `registered`.
 
 ## Climate data in and out
 
 To put climate data in and get it out, see
-[Ingesting a first dataset](./ocs-alone.md#ingesting-a-first-dataset) and the
+[Ingesting a first dataset](./ogs-alone.md#ingesting-a-first-dataset) and the
 sections after it. The same commands work here. Three days of CHIRPS3 took
 between 10 and 40 seconds, and one year of monthly CHIRPS3 between 30 seconds
 and one minute.
 
 The per-district CSV in
-[Getting it out](./ocs-alone.md#getting-it-out) reads the districts from a
+[Getting it out](./ogs-alone.md#getting-it-out) reads the districts from a
 DHIS2 on port 8780. This deployment has no DHIS2. Do one of these:
 
 - Give `geometries` a GeoJSON `FeatureCollection` of your own districts. The
@@ -90,9 +90,9 @@ DHIS2 on port 8780. This deployment has no DHIS2. Do one of these:
 The extent is Laos, like the demo DHIS2, until you change it.
 `chap-devops doctor` warns about this on its `components` line, and tells you how
 to change it. See
-[`ocs/climate-service.yaml`](../components.md#ocsclimate-serviceyaml).
+[`ogs/geoservice.yaml`](../components.md#ogsgeoserviceyaml).
 
-Next: [OCS](../components.md#ocs), and
+Next: [OGS](../components.md#ogs), and
 [Data source credentials](../components.md#data-source-credentials) for which
 dataset needs which account.
 

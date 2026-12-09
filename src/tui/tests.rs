@@ -42,21 +42,21 @@ fn a_refresh_keeps_the_component_edits_and_the_page() {
     app.reduce(Action::NextPage);
     app.reduce(Action::Down);
     app.reduce(Action::Toggle);
-    assert_eq!(app.selected_component(), Component::Ocs);
-    assert!(app.components.ocs.enabled);
+    assert_eq!(app.selected_component(), Component::Ogs);
+    assert!(app.components.ogs.enabled);
 
     let carry = Carry::of(&app);
     let mut fresh = App::new(&registry, &ProjectState::default());
     assert!(!fresh.has_changes());
     carry.restore(&mut fresh);
 
-    assert!(fresh.components.ocs.enabled);
+    assert!(fresh.components.ogs.enabled);
     assert!(fresh.has_changes() && fresh.dirty);
     assert_eq!(fresh.counts().pending, 1);
     assert_eq!(fresh.page, app::Page::Components);
     assert_eq!(
         fresh.selected_component(),
-        Component::Ocs,
+        Component::Ogs,
         "the cursor stays on the row it was on"
     );
     assert!(
@@ -64,7 +64,7 @@ fn a_refresh_keeps_the_component_edits_and_the_page() {
             .selection()
             .components
             .expect("the set is selected")
-            .ocs
+            .ogs
             .enabled
     );
 }

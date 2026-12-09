@@ -1161,7 +1161,7 @@ reviewed catalogue entry:
 | Value | Where it comes from |
 | --- | --- |
 | id | `--id`, else the repository or image name in snake_case. Not `persistence`, `global_median` or `seasonal_median`: chap-core v2.5.0 and later has models of these names, and refuses a service that uses one. |
-| service | `--service-id`, else the id with hyphens. Not one of the names chap-devops uses itself - `chap`, `worker`, `redis`, `postgres`, `ocs`, `s3`, `s3-init`, `dhis2`, `dhis2-db`, `dhis2-prep`, `chap-devops`, `marketplace` - which a model would be merged into or written over; `models add` and `sync` refuse them. |
+| service | `--service-id`, else the id with hyphens. Not one of the names chap-devops uses itself - `chap`, `worker`, `redis`, `postgres`, `ogs`, `s3`, `s3-init`, `dhis2`, `dhis2-db`, `dhis2-prep`, `chap-devops`, `marketplace` - which a model would be merged into or written over; `models add` and `sync` refuse them. |
 | name | `--name`, else the repository or image name. |
 | pin | The newest published `sha-` build of the branch, or the tag or digest that was named. |
 | data dir | `--data-dir`, else `<WorkingDir>/data` from the image config, else `/work/data`. A `--data-dir` is an absolute path of letters, digits, `/`, `.`, `_` and `-`: it goes into the rendered YAML and the init container's `chown` as it is. |
@@ -1512,8 +1512,8 @@ chap-devops · components                                             registry: 
 │     COMPONENT    STATE    REACH                    WHAT IT IS                                                        │
 │──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────│
 │ ▸ ✓ chap-core    enabled  http://localhost:8700    Chap itself: chap-core, its worker, Valkey and PostgreSQL         │
-│   ✓ ocs          enabled  http://localhost:8790    Open Climate Service: climate data, reachable at http://ocs:9000  │
-│     s3           off      -                        RustFS, an S3-compatible object store OCS will keep objects in    │
+│   ✓ ogs          enabled  http://localhost:8790    Open Geo Service: climate data, reachable at http://ogs:9000  │
+│     s3           off      -                        RustFS, an S3-compatible object store OGS will keep objects in    │
 │     dhis2        off      -                        DHIS2 and its own database, for a deployment that wants one       │
 │                                                                                                                      │
 │                                                                                                                      │
@@ -1541,8 +1541,8 @@ chap-devops · components                                             registry: 
 │     COMPONENT    STATE    REACH                    WHAT IT IS                                                        │
 │──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────│
 │   ✓ chap-core    enabled  http://localhost:8700    Chap itself: chap-core, its worker, Valkey and PostgreSQL         │
-│   ✓ ocs          enabled  http://localhost:8790    Open Climate Service: climate data, reachable at http://ocs:9000  │
-│ ▸ + s3           adding   internal                 RustFS, an S3-compatible object store OCS will keep objects in    │
+│   ✓ ogs          enabled  http://localhost:8790    Open Geo Service: climate data, reachable at http://ogs:9000  │
+│ ▸ + s3           adding   internal                 RustFS, an S3-compatible object store OGS will keep objects in    │
 │     dhis2        off      -                        DHIS2 and its own database, for a deployment that wants one       │
 │                                                                                                                      │
 │                                                                                                                      │
@@ -1571,7 +1571,7 @@ says what to type rather than picking a number nobody asked for. `p` on
 on a component that is off asks you to enable it first.
 
 `o` opens the row's web interface in a browser - chap-core's API documentation,
-the OCS web interface, DHIS2's own - and says in the footer when there is none
+the OGS web interface, DHIS2's own - and says in the footer when there is none
 to open: a component this deployment does not have, one that publishes no host
 port (naming the address it is reached at inside the deployment), one this
 session has only just enabled and not saved, and the object store, which speaks
@@ -1583,30 +1583,30 @@ same thing. It is the same command as
 the one that can also say whether the container is running.
 
 `i` opens the details, which say where the component's compose file and data
-volume are, and - for OCS - which of its settings this page deliberately does
+volume are, and - for OGS - which of its settings this page deliberately does
 not edit:
 
 ```text
-╭ ocs ────────────────────────────────────────────────────────────────────────────────────────── enabled here ╮
-│ Open Climate Service: climate data, reachable at http://ocs:9000                                            │
+╭ ogs ────────────────────────────────────────────────────────────────────────────────────────── enabled here ╮
+│ Open Geo Service: climate data, reachable at http://ogs:9000                                            │
 │                                                                                                             │
 │ state       enabled                                                                                         │
 │ reach       http://localhost:8790                                                                           │
-│ compose     compose.ocs.yml · rendered from .chap-devops/components.yaml by `chap-devops sync`                          │
-│ volume      ocs_data · kept when the component is disabled                                                  │
-│ config      ocs/climate-service.yaml · yours to edit; chap-devops changes only its read_only and plugins_dir keys │
+│ compose     compose.ogs.yml · rendered from .chap-devops/components.yaml by `chap-devops sync`                          │
+│ volume      ogs_data · kept when the component is disabled                                                  │
+│ config      ogs/geoservice.yaml · yours to edit; chap-devops changes only its authentication, storage and plugins_dir keys │
 │                                                                                                             │
 │ not on this page:                                                                                           │
-│   `chap-devops components enable ocs --base-url URL`                                                              │
-│     the public origin OCS builds its STAC and openEO links from                                             │
-│   `chap-devops components enable ocs --read-only`                                                                 │
+│   `chap-devops components enable ogs --base-url URL`                                                              │
+│     the public origin OGS builds its STAC and openEO links from                                             │
+│   `chap-devops components enable ogs --read-only`                                                                 │
 │     refuse ingestion over HTTP (--read-write allows it again)                                               │
 ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
 Those two are one-way settings on a file rather than a field on a row:
 `--base-url` is a URL to type correctly rather than pick, and `--read-only`
-edits `ocs/climate-service.yaml`, which is the operator's file. A dialog that
+edits `ogs/geoservice.yaml`, which is the operator's file. A dialog that
 looked like it owned them would be a dialog that quietly rewrote your config,
 so the overlay names the commands instead. See
 [Behind a reverse proxy](./components.md#behind-a-reverse-proxy) and
@@ -1714,8 +1714,8 @@ reference of its own.
 `down` to move, `Enter` to run, `esc` to leave. Its first entry is always the
 other page - `Go to the components page`, or `Go to the models page` - and the
 rest follow whichever page you are on, so on the components page it offers
-`Enable or disable the ocs component`, `Set a host port for the ocs component`
-and `Open the web interface of the ocs component` where the models page offers
+`Enable or disable the ogs component`, `Set a host port for the ogs component`
+and `Open the web interface of the ogs component` where the models page offers
 the channel, the starter filter and `Open the repository of <model>`.
 
 It offers everything the keys do, plus three the keys do not: refreshing the
@@ -1728,7 +1728,7 @@ commands are separate, so "set a host port" never takes one away.
 
 Every component is also in the palette by name, from either page - `Turn the
 dhis2 component on or off` and one such entry per component - because that is
-where somebody looking for OCS, an object store or a DHIS2 finds out the browser
+where somebody looking for OGS, an object store or a DHIS2 finds out the browser
 has them at all. Running one turns it on or off and moves the components page's
 cursor to it, without moving the page you are on.
 

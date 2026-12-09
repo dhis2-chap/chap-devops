@@ -133,22 +133,22 @@ fn json_is_checks_and_a_summary_and_nothing_else() {
 }
 
 #[test]
-fn the_components_line_reports_the_set_and_the_ocs_config() {
+fn the_components_line_reports_the_set_and_the_ogs_config() {
     // Nothing but chap-core: there is no config file to have an opinion on.
-    let (status, detail, fix) = ocs_verdict(&Components::default(), &facts(None));
+    let (status, detail, fix) = ogs_verdict(&Components::default(), &facts(None));
     assert_eq!(status, Status::Ok);
     assert_eq!(detail, "chap-core");
     assert_eq!(fix, None);
 
     let mut components = Components::default();
-    components.set_enabled(crate::components::Component::Ocs, true);
+    components.set_enabled(crate::components::Component::Ogs, true);
 
     // The component is on and its instance config is gone: the container
     // would start with nothing to be an instance of.
-    let (status, detail, fix) = ocs_verdict(&components, &facts(None));
+    let (status, detail, fix) = ogs_verdict(&components, &facts(None));
     assert_eq!(status, Status::Fail);
     assert!(
-        detail.contains("ocs/climate-service.yaml is missing"),
+        detail.contains("ogs/geoservice.yaml is missing"),
         "{detail}"
     );
     assert!(fix.unwrap().contains("chap-devops sync"));
@@ -156,19 +156,16 @@ fn the_components_line_reports_the_set_and_the_ocs_config() {
     // Present, but still the example: it deploys, it just deploys the
     // wrong country.
     let example =
-        crate::compose::render::render_ocs_config(&crate::compose::spec::OcsConfigSpec::default());
-    let (status, detail, fix) = ocs_verdict(&components, &facts(Some(&example)));
+        crate::compose::render::render_ogs_config(&crate::compose::spec::OgsConfigSpec::default());
+    let (status, detail, fix) = ogs_verdict(&components, &facts(Some(&example)));
     assert_eq!(status, Status::Warn);
-    assert!(detail.starts_with("chap-core, ocs; "), "{detail}");
+    assert!(detail.starts_with("chap-core, ogs; "), "{detail}");
     assert!(detail.contains("example values"), "{detail}");
-    assert!(fix.unwrap().contains("--ocs-country"));
+    assert!(fix.unwrap().contains("--ogs-country"));
 
     // Edited, note deleted: nothing left to say.
-    let (status, detail, fix) = ocs_verdict(&components, &facts(Some("id: mine\n")));
+    let (status, detail, fix) = ogs_verdict(&components, &facts(Some("id: mine\n")));
     assert_eq!(status, Status::Ok);
-    assert!(
-        detail.ends_with("ocs/climate-service.yaml present"),
-        "{detail}"
-    );
+    assert!(detail.ends_with("ogs/geoservice.yaml present"), "{detail}");
     assert_eq!(fix, None);
 }

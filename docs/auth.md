@@ -118,7 +118,7 @@ without a space before it (`val#ue`) is part of the value.
 
 | Command | What it does |
 | --- | --- |
-| `chap-devops auth show [--reveal]` | Whether each secret is set, and the token only with `--reveal`; plus whether each OCS data source is set, never its value. |
+| `chap-devops auth show [--reveal]` | Whether each secret is set, and the token only with `--reveal`; plus whether each OGS data source is set, never its value. |
 | `chap-devops auth enable [--token VALUE]` | Write both secrets, record them, re-render the overlays. |
 | `chap-devops auth disable` | Comment both lines out, keeping their values, and re-render. |
 | `chap-devops auth rotate` | Replace both secrets with new ones. |
@@ -129,23 +129,22 @@ deployment intends and `.env` for what is actually set, and says so when the two
 disagree - a token recorded as in use but commented out in `.env`, say. The
 token itself is printed only when `--reveal` asks for it.
 
-On a deployment with the `ocs` component it also lists the OCS data source
+On a deployment with the `ogs` component it also lists the OGS data source
 credentials, which live in the same `.env`:
 
 ```text
-OCS data sources
-  ECMWF_DATASTORES_URL  set
-  ECMWF_DATASTORES_KEY  set
-  EDH_API_KEY           unset
-  CDSE_S3_ACCESS_KEY    unset
-  CDSE_S3_SECRET_KEY    unset
+OGS data sources
+  CDS_API_KEY         set
+  EDH_API_KEY         unset
+  CDSE_S3_ACCESS_KEY  unset
+  CDSE_S3_SECRET_KEY  unset
 ```
 
 Those five are read and never written: they are accounts with Copernicus and
 Earth Data Hub rather than this deployment's own secrets, so `enable`, `disable`
 and `rotate` do not touch them, and their values stay hidden even under `--reveal` -
 there is nothing to paste into a client, only the question of whether a dataset
-will ingest. `--json` carries them under `ocs_data_sources`. See
+will ingest. `--json` carries them under `ogs_data_sources`. See
 [Components](./components.md#data-source-credentials).
 
 `enable`, `disable` and `rotate` only ever write those two `.env` lines. The database password, the

@@ -30,7 +30,7 @@ pub(super) fn wanted_claims(
         });
     }
     for (component, service) in [
-        (Component::Ocs, crate::compose::OCS_SERVICE),
+        (Component::Ogs, crate::compose::OGS_SERVICE),
         (Component::S3, crate::compose::S3_SERVICE),
         (Component::Dhis2, crate::compose::DHIS2_SERVICE),
     ] {

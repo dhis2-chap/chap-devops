@@ -19,7 +19,7 @@ mychap/
                                added by `chap-devops models add`; only present when it
                                has added one
     components.yaml            intent: which components this deployment is made of
-                               (chap-core, ocs, s3, dhis2) and their settings
+                               (chap-core, ogs, s3, dhis2) and their settings
     compose.chap-core.<tag>.yml
                                chap-core's own compose.ghcr.yml at the pinned tag,
                                exactly as downloaded; compose.yml is rendered from it
@@ -27,12 +27,12 @@ mychap/
   compose.chap-devops.yml            artifact: chap-devops-owned overrides on top of it: the
                                compose project name, the API's host port and the
                                registration key chap-core checks
-  compose.ocs.yml              artifact: the ocs component, when it is enabled
+  compose.ogs.yml              artifact: the ogs component, when it is enabled
   compose.s3.yml               artifact: the s3 component, when it is enabled
   compose.dhis2.yml            artifact: the dhis2 component, when it is enabled
   compose.marketplace.yml      artifact: include: list, one line per enabled model
   compose.<service_id>.yml     artifact: one overlay per enabled model
-  ocs/climate-service.yaml     the OCS instance configuration; scaffolded once by
+  ogs/geoservice.yaml     the OGS instance configuration; scaffolded once by
                                chap-devops, which changes only two keys in it
   dhis2/dhis.conf              the DHIS2 instance configuration; likewise, and DHIS2
                                does not start without it
@@ -46,8 +46,8 @@ mychap/
 | `compose.chap-devops.yml` | The chap-devops-owned settings that sit on top of the base file: the compose project `name:`, the API's host port as `ports: !override`, `SERVICEKIT_REGISTRATION_KEY`, `XDG_RUNTIME_DIR` and `WEB_CONCURRENCY` (from `CHAP_API_WORKERS`) in the `chap` service's environment, and the chap-devops labels on every service the base file defines ([Container labels](#container-labels)). It is a separate `-f` entry because a file in `include:` cannot override a service the main file defines. Rendered from `.chap-devops/project.yaml`. |
 | `.chap-devops/compose.chap-core.<tag>.yml` | That upstream file as downloaded, one per tag the project has used. Deleting it does not break Chap; it only means `sync` can no longer re-render `compose.yml`. |
 | `.env` | PostgreSQL credentials (the password is 32 random hex characters generated once), the chap-core image tag, `CHAP_API_PORT` (an active line even at the default 8700, so chap-core's published port is discoverable by reading the file), the two authentication secrets (`CHAP_API_TOKEN` and `SERVICEKIT_REGISTRATION_KEY`, active lines when the deployment is protected and commented placeholders when it is not), and commented placeholders for `CHAP_API_WORKERS`, `CHAP_DATABASE_URL` and the per-model image pins. |
-| `compose.ocs.yml`, `compose.s3.yml`, `compose.dhis2.yml` | One per enabled component other than chap-core, rendered from `.chap-devops/components.yaml`. They sit in the `-f` list between `compose.chap-devops.yml` and the umbrella, and are removed again when the component is disabled. See [Components](./components.md). |
-| `ocs/climate-service.yaml` | The Open Climate Service instance configuration, scaffolded when the `ocs` component is first enabled. It is yours from that moment: `chap-devops` changes only its `read_only` and `plugins_dir` keys, and re-creates it only if it goes missing. |
+| `compose.ogs.yml`, `compose.s3.yml`, `compose.dhis2.yml` | One per enabled component other than chap-core, rendered from `.chap-devops/components.yaml`. They sit in the `-f` list between `compose.chap-devops.yml` and the umbrella, and are removed again when the component is disabled. See [Components](./components.md). |
+| `ogs/geoservice.yaml` | The Open Geo Service instance configuration, scaffolded when the `ogs` component is first enabled. It is yours from that moment: `chap-devops` changes only its `authentication`, `storage` and `plugins_dir` keys, and re-creates it only if it goes missing. |
 | `dhis2/dhis.conf` | The DHIS2 instance configuration, on exactly the same terms - scaffolded once when `dhis2` is first enabled, never rewritten, re-created only if it goes missing. That last part matters more here: DHIS2 does not start without it. See [DHIS2](./dhis2.md#dhis2dhisconf). |
 | `compose.marketplace.yml` | An umbrella file whose `include:` list names one overlay per enabled model. With no models enabled it holds `services: {}` instead of an empty `include`. It carries the project `name:` as well, because it is the one file that is always in the `-f` list. |
 | `compose.<service_id>.yml` | One model service, rendered from its `models.yaml` entry. |
@@ -220,7 +220,7 @@ and `chap-devops top` finds its containers the same way. The one-shot containers
 
 | Label | Value | On |
 | --- | --- | --- |
-| `io.github.dhis2-chap.chap-devops.role` | `chap-core`, `model`, `ocs`, `s3` or `dhis2` | Every container except the ones of `chap-devops chap` and `chap-devops chapkit`. `chap-core` covers chap, the worker, Valkey and PostgreSQL; `dhis2` covers its database and one-shots; `s3` its bucket one-shot. |
+| `io.github.dhis2-chap.chap-devops.role` | `chap-core`, `model`, `ogs`, `s3` or `dhis2` | Every container except the ones of `chap-devops chap` and `chap-devops chapkit`. `chap-core` covers chap, the worker, Valkey and PostgreSQL; `dhis2` covers its database and one-shots; `s3` its bucket one-shot. |
 | `io.github.dhis2-chap.chap-devops.model` | The marketplace id, such as `chapkit_simple_multistep_model` | A model service and its `-init` container. |
 | `io.github.dhis2-chap.chap-devops.kind` | `run` for a [`chap-devops run` group](./run.md#where-it-runs-groups), `init` for a deployment `chap-devops init` wrote, `cli` for the one-shot containers of `chap-devops chap` and `chap-devops chapkit` | Every container. |
 | `io.github.dhis2-chap.chap-devops.group` | The group name | Every container of a `chap-devops run` group, and nothing else. |
@@ -250,8 +250,8 @@ A deployment is reproducible because everything it runs is pinned.
   reproducible rather than following a tag that changes under it. `--chap-tag
   master` or `dev` keeps a moving tag on purpose.
 
-- **OCS and the object store** follow a moving tag, because neither publishes a
-  release feed: `${OCS_IMAGE_TAG:-main}` and `${S3_IMAGE_TAG:-latest}`. Set
+- **OGS and the object store** follow a moving tag, because neither publishes a
+  release feed: `${OGS_IMAGE_TAG:-main}` and `${S3_IMAGE_TAG:-latest}`. Set
   either variable in `.env` to pin a build of your own; `chap-devops update` says which
   of the two is in force. **DHIS2** is pinned to a minor line instead,
   `${DHIS2_IMAGE_TAG:-2.42}`, so a patch release arrives with a pull and moving
@@ -302,7 +302,7 @@ The values live only here: `.chap-devops/project.yaml` records two booleans unde
 paste into a bug report. See [Authentication](./auth.md).
 
 Enabling a component appends its own section the same way `sync` appends a
-model's pin: a commented `OCS_IMAGE_TAG`, and for the object store a generated
+model's pin: a commented `OGS_IMAGE_TAG`, and for the object store a generated
 `S3_ACCESS_KEY` and `S3_SECRET_KEY`. DHIS2 brings the longest section - a
 generated `DHIS2_DB_PASSWORD` and `DHIS2_ENCRYPTION_PASSWORD`, plus commented
 `DHIS2_IMAGE_TAG`, `DHIS2_DB_DUMP_URL` and `DHIS2_JAVA_TOOL_OPTIONS` carrying the
@@ -337,7 +337,7 @@ already carry.
 | `SERVICEKIT_REGISTRATION_KEY` | Shared secret each model sends when it registers, and the one chap-core checks. It travels with the API token. |
 | `CHAP_ROOT_PATH` | Path prefix, for serving the API behind a reverse proxy. Not written by `init`; add it when you need it. |
 | `<ID>_IMAGE_TAG` | Per-model pin, one commented line per enabled model, with the digest where the marketplace lists one. Uncomment to run a different build of that model. A tag set here replaces the digest as well. |
-| `OCS_IMAGE_TAG`, `S3_IMAGE_TAG`, `DHIS2_IMAGE_TAG` | The same for the components. See [Components](./components.md). |
+| `OGS_IMAGE_TAG`, `S3_IMAGE_TAG`, `DHIS2_IMAGE_TAG` | The same for the components. See [Components](./components.md). |
 | `S3_ACCESS_KEY`, `S3_SECRET_KEY` | Root credentials for the object store, generated once when `s3` is enabled. The volume is created with them, so changing them later locks the store's own data away. |
 | `DHIS2_DB_PASSWORD`, `DHIS2_ENCRYPTION_PASSWORD` | DHIS2's own database password and the key it encrypts stored credentials with, generated once when `dhis2` is enabled. 32 hex characters each, past the 24 DHIS2 demands of the second. Nothing to do with the Chap database: DHIS2 has its own. See [DHIS2](./dhis2.md#encryptionpassword). |
 | `DHIS2_DB_DUMP_URL`, `DHIS2_JAVA_TOOL_OPTIONS` | The dump the DHIS2 database is seeded from and the JVM options it runs with, both commented with the value the compose file already defaults to. See [DHIS2](./dhis2.md#the-seed). |

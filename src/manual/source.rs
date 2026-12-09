@@ -302,7 +302,7 @@ pub const RESERVED_SERVICE_IDS: &[&str] = &[
     "worker",
     "redis",
     "postgres",
-    "ocs",
+    "ogs",
     "s3",
     "s3-init",
     "dhis2",

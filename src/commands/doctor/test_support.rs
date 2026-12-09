@@ -23,21 +23,22 @@ pub(super) fn done(ok: bool, stdout: &str, stderr: &str) -> Outcome {
 
 /// The facts of a deployment that has its credentials and no plugins: the
 /// quiet case, where the line says nothing beyond the config file.
-pub(super) fn facts(config: Option<&str>) -> OcsFacts<'_> {
-    OcsFacts {
+pub(super) fn facts(config: Option<&str>) -> OgsFacts<'_> {
+    OgsFacts {
         config,
         credentials: true,
         plugins: None,
         datasets: None,
         data_bytes: None,
+        old_plugin_folder: None,
     }
 }
 
-/// [`components_verdict`] for the OCS half of it, whose deployments have no
+/// [`components_verdict`] for the OGS half of it, whose deployments have no
 /// DHIS2 to have facts about.
-pub(super) fn ocs_verdict(
+pub(super) fn ogs_verdict(
     components: &Components,
-    facts: &OcsFacts,
+    facts: &OgsFacts,
 ) -> (Status, String, Option<String>) {
     components_verdict(components, facts, &Dhis2Facts::default())
 }

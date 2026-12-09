@@ -5,7 +5,7 @@ Nothing about the first `init` is final. Components go on and off with
 enable ID` / `disable ID`, and `chap-devops up` applies the change.
 
 The move people make most is from a standalone piece to Chap: a model service
-or an OCS that was running alone gets chap-core added beside it. The examples
+or an OGS that was running alone gets chap-core added beside it. The examples
 here start from a model on its own (see [A chapkit model service on its
 own](./model-alone.md)):
 
@@ -79,7 +79,7 @@ It worked when `chap-devops status` shows the new pieces: chap-core `up` and the
 models `registered` after adding chap-core, or each model `up` on its own port
 after taking it away.
 
-The same goes for any other piece: `chap-devops components enable ocs`,
+The same goes for any other piece: `chap-devops components enable ogs`,
 `chap-devops components enable dhis2` or `chap-devops models enable ID`, then `chap-devops up`. A
 DHIS2 added this way runs the default version unless you name one:
 `chap-devops components enable dhis2 --tag 2.43` (or `--image dhis2/core-dev --tag

@@ -211,7 +211,7 @@ fn a_services_body_without_the_envelope_is_not_chap_cores() {
     }
 }
 
-/// OCS's dataset list, as `GET /datasets?f=json` answers it.
+/// OGS's dataset list, as `GET /datasets?f=json` answers it.
 const DATASETS: &str = r#"{
       "kind": "DatasetList",
       "items": [
@@ -235,7 +235,7 @@ fn the_dataset_list_is_counted_and_nothing_else_is() {
         Some(1)
     );
 
-    // Anything that is not OCS's own envelope is no count at all: the
+    // Anything that is not OGS's own envelope is no count at all: the
     // number sits on a line that says the instance is up.
     for body in [
         "",
@@ -669,7 +669,7 @@ fn the_closing_line_counts_what_the_project_enables() {
 /// to.
 fn component(state: ComponentState) -> ComponentStatus {
     ComponentStatus {
-        name: "ocs".to_string(),
+        name: "ogs".to_string(),
         state,
         reach: "http://localhost:9000".to_string(),
         health_url: None,
@@ -843,17 +843,17 @@ fn the_components_verdict_counts_what_is_not_up_and_never_mentions_models() {
         components_closing_line(&[component(Up), component(Up)]),
         "both components are up"
     );
-    assert_eq!(components_closing_line(&[component(Up)]), "ocs is up");
+    assert_eq!(components_closing_line(&[component(Up)]), "ogs is up");
     // The command that opens them is a hint, and only when all are up.
     assert_eq!(
         standalone_hints(&[], &[component(Up), component(Up), component(Up)]),
         vec![
-            "`chap-devops open ocs` and `chap-devops open ocs` and `chap-devops open ocs` open them"
+            "`chap-devops open ogs` and `chap-devops open ogs` and `chap-devops open ogs` open them"
         ]
     );
     assert_eq!(
         standalone_hints(&[], &[component(Up)]),
-        vec!["`chap-devops open ocs` opens it"]
+        vec!["`chap-devops open ogs` opens it"]
     );
     assert!(standalone_hints(&[], &[component(Up), component(NotRunning)]).is_empty());
 

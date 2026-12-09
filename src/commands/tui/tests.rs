@@ -110,7 +110,7 @@ fn what_the_browser_selects_applies_to_a_real_project() {
 /// compose file on disk.
 #[test]
 fn what_the_browser_selects_on_the_components_page_applies_too() {
-    use crate::components::{Component, OCS_COMPOSE};
+    use crate::components::{Component, OGS_COMPOSE};
     use crate::project::Project;
     use crate::registry::load_embedded;
     use crate::tui::app::{App, Outcome};
@@ -127,10 +127,10 @@ fn what_the_browser_selects_on_the_components_page_applies_too() {
     let mut app = App::new(&registry, &project.state);
     let press = |code| KeyEvent::new(code, KeyModifiers::NONE);
 
-    // Tab to the components page, down to ocs, space, save.
+    // Tab to the components page, down to ogs, space, save.
     app.reduce(action_for(app.mode, &press(KeyCode::Tab)));
     app.reduce(action_for(app.mode, &press(KeyCode::Char('j'))));
-    assert_eq!(app.selected_component(), Component::Ocs);
+    assert_eq!(app.selected_component(), Component::Ogs);
     app.reduce(action_for(app.mode, &press(KeyCode::Char(' '))));
     assert_eq!(
         app.reduce(action_for(app.mode, &press(KeyCode::Char('s')))),
@@ -151,13 +151,13 @@ fn what_the_browser_selects_on_the_components_page_applies_too() {
 
     assert_eq!(
         report.components_enabled,
-        vec![("ocs".to_string(), Some(8790))]
+        vec![("ogs".to_string(), Some(8790))]
     );
-    assert!(dir.path().join(OCS_COMPOSE).is_file());
+    assert!(dir.path().join(OGS_COMPOSE).is_file());
     assert!(dir.path().join(".chap-devops/components.yaml").is_file());
     let text = human(&report, &["stopped nothing".to_string()]);
     assert!(
-        text.contains("enabled the ocs component on http://localhost:8790\n"),
+        text.contains("enabled the ogs component on http://localhost:8790\n"),
         "{text}"
     );
     assert!(text.contains("\nstopped nothing\n"), "{text}");
@@ -169,19 +169,19 @@ fn what_the_browser_selects_on_the_components_page_applies_too() {
 #[test]
 fn the_report_names_the_components_that_were_switched_off() {
     let report = ApplyReport {
-        components_disabled: vec!["ocs".to_string()],
-        removed: vec![std::path::PathBuf::from("compose.ocs.yml")],
+        components_disabled: vec!["ogs".to_string()],
+        removed: vec![std::path::PathBuf::from("compose.ogs.yml")],
         ..ApplyReport::default()
     };
     let text = human(
         &report,
         &[
-            "stopped ocs".to_string(),
-            "kept the volume ocs_data".to_string(),
+            "stopped ogs".to_string(),
+            "kept the volume ogs_data".to_string(),
         ],
     );
-    assert!(text.contains("disabled the ocs component\n"), "{text}");
-    assert!(text.contains("\nstopped ocs\n"), "{text}");
-    assert!(text.contains("\nkept the volume ocs_data\n"), "{text}");
+    assert!(text.contains("disabled the ogs component\n"), "{text}");
+    assert!(text.contains("\nstopped ogs\n"), "{text}");
+    assert!(text.contains("\nkept the volume ogs_data\n"), "{text}");
     assert!(text.ends_with("run `chap-devops up` to apply\n"), "{text}");
 }

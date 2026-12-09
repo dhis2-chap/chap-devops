@@ -25,7 +25,7 @@ fn a_deployment_without_chap_core_is_told_its_models_run_on_their_own() {
     let hint = hint.expect("and the hint about how they run");
     assert!(hint.contains("published host port"), "{hint}");
 
-    // A DHIS2 or an OCS on its own was not about models.
+    // A DHIS2 or an OGS on its own was not about models.
     components.set_enabled(Component::Dhis2, true);
     assert_eq!(no_models_line(&components), None);
 }
@@ -95,17 +95,17 @@ fn only_names_the_whole_component_set() {
             ..ComponentFlags::default()
         })
     };
-    let ocs = only("ocs,s3").unwrap();
-    assert!(!ocs.chap_core.enabled && ocs.ocs.enabled && ocs.s3.enabled);
-    assert!(!ocs.dhis2.enabled);
-    assert_eq!(ocs.label(), "ocs, s3");
+    let ogs = only("ogs,s3").unwrap();
+    assert!(!ogs.chap_core.enabled && ogs.ogs.enabled && ogs.s3.enabled);
+    assert!(!ogs.dhis2.enabled);
+    assert_eq!(ogs.label(), "ogs, s3");
 
     let dhis2 = only("dhis2").unwrap();
     assert_eq!(dhis2.enabled(), vec![Component::Dhis2]);
 
     // chap-core is on only when it is named.
-    let core = only("chap-core,ocs").unwrap();
-    assert!(core.chap_core.enabled && core.ocs.enabled);
+    let core = only("chap-core,ogs").unwrap();
+    assert!(core.chap_core.enabled && core.ogs.enabled);
 
     assert!(only("none").unwrap().enabled().is_empty());
     let empty = only(" , ").unwrap_err().to_string();
@@ -117,27 +117,27 @@ fn only_names_the_whole_component_set() {
 fn the_with_and_without_lists_shape_the_component_set() {
     let plain = components_of(None, None).unwrap();
     assert_eq!(plain, Components::default());
-    assert!(plain.chap_core.enabled && !plain.ocs.enabled);
+    assert!(plain.chap_core.enabled && !plain.ogs.enabled);
 
-    let both = components_of(Some("ocs,s3"), None).unwrap();
-    assert!(both.chap_core.enabled && both.ocs.enabled && both.s3.enabled);
-    assert_eq!(both.label(), "chap-core, ocs, s3");
+    let both = components_of(Some("ogs,s3"), None).unwrap();
+    assert!(both.chap_core.enabled && both.ogs.enabled && both.s3.enabled);
+    assert_eq!(both.label(), "chap-core, ogs, s3");
     // Whitespace and case are the shell's, not part of the name.
-    assert_eq!(components_of(Some(" OCS , s3 "), None).unwrap(), both);
+    assert_eq!(components_of(Some(" OGS , s3 "), None).unwrap(), both);
 
-    let standalone = components_of(Some("ocs"), Some("chap-core")).unwrap();
-    assert!(!standalone.chap_core.enabled && standalone.ocs.enabled);
-    assert_eq!(standalone.label(), "ocs");
+    let standalone = components_of(Some("ogs"), Some("chap-core")).unwrap();
+    assert!(!standalone.chap_core.enabled && standalone.ogs.enabled);
+    assert_eq!(standalone.label(), "ogs");
 
     // An unknown name is a typo to report before anything is written.
-    let err = components_of(Some("ocs,nope"), None).expect_err("unknown component");
+    let err = components_of(Some("ogs,nope"), None).expect_err("unknown component");
     assert!(matches!(
         err.downcast_ref::<ChapError>(),
         Some(ChapError::UnknownComponent(name)) if name == "nope"
     ));
 
     // And a name on both lists is a contradiction, not a silent winner.
-    let err = components_of(Some("ocs"), Some("ocs")).expect_err("on and off at once");
+    let err = components_of(Some("ogs"), Some("ogs")).expect_err("on and off at once");
     assert!(
         err.to_string().contains("both --with and --without"),
         "{err}"
@@ -145,84 +145,84 @@ fn the_with_and_without_lists_shape_the_component_set() {
 }
 
 #[test]
-fn the_ocs_base_url_needs_the_component_and_has_to_be_absolute() {
+fn the_ogs_base_url_needs_the_component_and_has_to_be_absolute() {
     let base_url = |with, url| {
         parse_components(&ComponentFlags {
             with,
-            ocs_base_url: Some(url),
+            ogs_base_url: Some(url),
             ..ComponentFlags::default()
         })
     };
-    let proxied = base_url(Some("ocs"), "https://ocs.example.org/").unwrap();
+    let proxied = base_url(Some("ogs"), "https://ogs.example.org/").unwrap();
     assert_eq!(
-        proxied.ocs.base_url.as_deref(),
-        Some("https://ocs.example.org"),
-        "the trailing slash goes: OCS appends a path to this"
+        proxied.ogs.base_url.as_deref(),
+        Some("https://ogs.example.org"),
+        "the trailing slash goes: OGS appends a path to this"
     );
 
     // An empty value is no value, not a refusal.
-    assert_eq!(base_url(Some("ocs"), "  ").unwrap().ocs.base_url, None);
+    assert_eq!(base_url(Some("ogs"), "  ").unwrap().ogs.base_url, None);
 
-    let err = base_url(None, "https://ocs.example.org").expect_err("no component to set it on");
-    assert!(err.to_string().contains("--with ocs"), "{err}");
+    let err = base_url(None, "https://ogs.example.org").expect_err("no component to set it on");
+    assert!(err.to_string().contains("--with ogs"), "{err}");
 
-    let err = base_url(Some("ocs"), "ocs.example.org").expect_err("no scheme");
+    let err = base_url(Some("ogs"), "ogs.example.org").expect_err("no scheme");
     assert!(err.to_string().contains("absolute URL"), "{err}");
 }
 
 /// A port for a component this deployment is not getting is the same mistake
 /// as a base URL for one: it has to be a refusal, because a flag that
-/// quietly did nothing leaves the operator waiting for OCS on a port no file
+/// quietly did nothing leaves the operator waiting for OGS on a port no file
 /// mentions.
 #[test]
 fn the_component_ports_and_the_read_only_switch_need_their_component() {
-    let with_ocs = |flags: ComponentFlags| {
+    let with_ogs = |flags: ComponentFlags| {
         parse_components(&ComponentFlags {
-            with: Some("ocs,s3"),
+            with: Some("ogs,s3"),
             ..flags
         })
     };
 
-    let moved = with_ocs(ComponentFlags {
-        ocs_port: Some(ComponentPortArg(Some(18010))),
+    let moved = with_ogs(ComponentFlags {
+        ogs_port: Some(ComponentPortArg(Some(18010))),
         s3_port: Some(ComponentPortArg(Some(18011))),
         ..ComponentFlags::default()
     })
     .unwrap();
-    assert_eq!(moved.ocs.port, Some(18010));
+    assert_eq!(moved.ogs.port, Some(18010));
     assert_eq!(moved.s3.port, Some(18011));
 
     // `none` is how a component is reached inside the deployment alone, and
     // it has to survive the flag as well as the record.
-    let internal = with_ocs(ComponentFlags {
-        ocs_port: Some(ComponentPortArg(None)),
+    let internal = with_ogs(ComponentFlags {
+        ogs_port: Some(ComponentPortArg(None)),
         ..ComponentFlags::default()
     })
     .unwrap();
-    assert_eq!(internal.ocs.port, None);
-    assert_eq!(internal.ocs_reach(), "internal");
+    assert_eq!(internal.ogs.port, None);
+    assert_eq!(internal.ogs_reach(), "internal");
 
-    let read_only = with_ocs(ComponentFlags {
-        ocs_read_only: true,
+    let read_only = with_ogs(ComponentFlags {
+        ogs_read_only: true,
         ..ComponentFlags::default()
     })
     .unwrap();
-    assert!(read_only.ocs.read_only);
+    assert!(read_only.ogs.read_only);
     // Left alone without the flag: the file says what it says, and this is
     // only a record of it.
-    assert!(!with_ocs(ComponentFlags::default()).unwrap().ocs.read_only);
+    assert!(!with_ogs(ComponentFlags::default()).unwrap().ogs.read_only);
 
     for (flags, wanted) in [
         (
             ComponentFlags {
-                ocs_port: Some(ComponentPortArg(Some(18010))),
+                ogs_port: Some(ComponentPortArg(Some(18010))),
                 ..ComponentFlags::default()
             },
-            "--ocs-port needs the ocs component; add `--with ocs`",
+            "--ogs-port needs the ogs component; add `--with ogs`",
         ),
         (
             ComponentFlags {
-                with: Some("ocs"),
+                with: Some("ogs"),
                 s3_port: Some(ComponentPortArg(Some(18011))),
                 ..ComponentFlags::default()
             },
@@ -230,10 +230,10 @@ fn the_component_ports_and_the_read_only_switch_need_their_component() {
         ),
         (
             ComponentFlags {
-                ocs_read_only: true,
+                ogs_read_only: true,
                 ..ComponentFlags::default()
             },
-            "--ocs-read-only needs the ocs component; add `--with ocs`",
+            "--ogs-read-only needs the ogs component; add `--with ogs`",
         ),
         (
             ComponentFlags {
@@ -391,8 +391,8 @@ fn the_dhis2_flags_record_the_port_and_the_seed() {
 #[test]
 fn a_moved_component_port_is_the_one_that_gets_probed() {
     let components = parse_components(&ComponentFlags {
-        with: Some("ocs,s3,dhis2"),
-        ocs_port: Some(ComponentPortArg(Some(18010))),
+        with: Some("ogs,s3,dhis2"),
+        ogs_port: Some(ComponentPortArg(Some(18010))),
         s3_port: Some(ComponentPortArg(Some(18011))),
         dhis2_port: Some(ComponentPortArg(Some(18012))),
         ..ComponentFlags::default()
@@ -407,7 +407,7 @@ fn a_moved_component_port_is_the_one_that_gets_probed() {
         ports,
         vec![
             (API_SERVICE.to_string(), 18000),
-            ("ocs".to_string(), 18010),
+            ("ogs".to_string(), 18010),
             ("s3".to_string(), 18011),
             ("dhis2".to_string(), 18012),
         ]
@@ -415,12 +415,12 @@ fn a_moved_component_port_is_the_one_that_gets_probed() {
 
     let warned = warn_about_ports(&components, 18000, &|port| port == 18010, &[], &[]);
     assert_eq!(warned.busy.len(), 1);
-    assert!(warned.lines[0].contains("(needed by ocs)"), "{warned:?}");
+    assert!(warned.lines[0].contains("(needed by ogs)"), "{warned:?}");
 
-    // `--ocs-port none` publishes nothing, so there is nothing to probe.
+    // `--ogs-port none` publishes nothing, so there is nothing to probe.
     let internal = parse_components(&ComponentFlags {
-        with: Some("ocs"),
-        ocs_port: Some(ComponentPortArg(None)),
+        with: Some("ogs"),
+        ogs_port: Some(ComponentPortArg(None)),
         ..ComponentFlags::default()
     })
     .unwrap();
@@ -438,15 +438,15 @@ fn a_moved_component_port_is_the_one_that_gets_probed() {
 #[test]
 fn a_re_init_says_which_components_it_is_taking_away() {
     let mut previous = Components::default();
-    previous.set_enabled(Component::Ocs, true);
+    previous.set_enabled(Component::Ogs, true);
     previous.set_enabled(Component::S3, true);
 
     let both = dropped_components(&previous, &Components::default(), &[]);
-    assert_eq!(both, vec![Component::Ocs, Component::S3]);
+    assert_eq!(both, vec![Component::Ogs, Component::S3]);
 
     // One the operator asked to leave out needs no warning: they typed it.
     assert_eq!(
-        dropped_components(&previous, &Components::default(), &[Component::Ocs]),
+        dropped_components(&previous, &Components::default(), &[Component::Ogs]),
         vec![Component::S3]
     );
     // And nothing is dropped when the flags bring them back.
@@ -458,9 +458,9 @@ fn a_re_init_says_which_components_it_is_taking_away() {
     core_off.set_enabled(Component::ChapCore, false);
     assert_eq!(dropped_components(&previous, &core_off, &[]), Vec::new());
 
-    let line = component_dropped(Component::Ocs);
-    assert!(line.contains("compose.ocs.yml is removed"), "{line}");
-    assert!(line.contains("`--with ocs`"), "{line}");
+    let line = component_dropped(Component::Ogs);
+    assert!(line.contains("compose.ogs.yml is removed"), "{line}");
+    assert!(line.contains("`--with ogs`"), "{line}");
     assert!(!line.contains('\n'), "one line: {line}");
 }
 
@@ -472,23 +472,23 @@ fn a_re_init_says_which_components_it_is_taking_away() {
 fn the_compose_file_of_a_dropped_component_is_removed() {
     let dir = tempfile::tempdir().unwrap();
     let mut previous = Components::default();
-    previous.set_enabled(Component::Ocs, true);
+    previous.set_enabled(Component::Ogs, true);
     previous.set_enabled(Component::S3, true);
     let write = |file: &str| {
         std::fs::write(dir.path().join(file), "services: {}\n").unwrap();
         dir.path().join(file)
     };
-    let ocs = write(crate::components::OCS_COMPOSE);
+    let ogs = write(crate::components::OGS_COMPOSE);
     let s3 = write(crate::components::S3_COMPOSE);
 
-    // The store stays, so only OCS's file goes.
+    // The store stays, so only OGS's file goes.
     let mut kept = Components::default();
     kept.set_enabled(Component::S3, true);
     assert_eq!(
         remove_dropped_component_files(dir.path(), &previous, &kept),
-        vec![ocs.clone()]
+        vec![ogs.clone()]
     );
-    assert!(!ocs.is_file() && s3.is_file());
+    assert!(!ogs.is_file() && s3.is_file());
 
     // A file that is already gone is not reported twice, and one the new set
     // keeps is left for the sync to re-render.
@@ -565,8 +565,8 @@ fn model_record() -> crate::project::EnabledModel {
 #[test]
 fn a_component_port_is_probed_alongside_the_api_port() {
     let mut components = Components::default();
-    components.ocs.enabled = true;
-    components.ocs.port = Some(9000);
+    components.ogs.enabled = true;
+    components.ogs.port = Some(9000);
 
     assert!(
         warn_about_ports(&components, 8000, &|_| false, &[], &[])
@@ -575,7 +575,7 @@ fn a_component_port_is_probed_alongside_the_api_port() {
     );
     let busy = warn_about_ports(&components, 8000, &|port| port == 9000, &[], &[]).busy;
     assert_eq!(busy.len(), 1);
-    assert_eq!(busy[0].service, "ocs");
+    assert_eq!(busy[0].service, "ogs");
     assert_eq!(busy[0].port, 9000);
 
     // With chap-core off the API port is not one of this deployment's.

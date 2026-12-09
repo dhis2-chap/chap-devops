@@ -15,7 +15,7 @@ impl App<'_> {
     fn component_port(&self, component: Component) -> Option<u16> {
         match component {
             Component::ChapCore => None,
-            Component::Ocs => self.components.ocs.port,
+            Component::Ogs => self.components.ogs.port,
             Component::S3 => self.components.s3.port,
             Component::Dhis2 => self.components.dhis2.port,
         }
@@ -24,7 +24,7 @@ impl App<'_> {
     fn set_component_port(&mut self, component: Component, port: Option<u16>) {
         match component {
             Component::ChapCore => {}
-            Component::Ocs => self.components.ocs.port = port,
+            Component::Ogs => self.components.ogs.port = port,
             Component::S3 => self.components.s3.port = port,
             Component::Dhis2 => self.components.dhis2.port = port,
         }

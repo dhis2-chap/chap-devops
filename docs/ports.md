@@ -104,8 +104,8 @@ model range:
 
 | Component | Default host port | Why that one |
 | --- | --- | --- |
-| `ocs` | 8790 | OCS serves a web interface as well as an API, so it is published. |
-| `s3` | none | OCS reaches the object store at `http://s3:9000` inside the deployment; nothing out here needs it. |
+| `ogs` | 8790 | OGS serves a web interface as well as an API, so it is published. |
+| `s3` | none | OGS reaches the object store at `http://s3:9000` inside the deployment; nothing out here needs it. |
 | `dhis2` | 8780 | Not the container's 8080, which a DHIS2 already running on this machine likely holds. DHIS2 is a web application people log into. |
 
 A component port that one of this deployment's own models already publishes
@@ -116,14 +116,14 @@ Each is set at creation time or afterwards, and `none` is how any of them is
 kept off the host entirely:
 
 ```sh
-chap-devops init mychap --with ocs,s3 --ocs-port 9010 --s3-port 9002
-chap-devops init mychap --with ocs --ocs-port none        # reachable only inside
+chap-devops init mychap --with ogs,s3 --ogs-port 9010 --s3-port 9002
+chap-devops init mychap --with ogs --ogs-port none        # reachable only inside
 chap-devops init mychap --with dhis2 --dhis2-port 18080
-chap-devops components enable ocs --port 9010             # or afterwards
+chap-devops components enable ogs --port 9010             # or afterwards
 chap-devops components enable dhis2 --port none           # behind a reverse proxy
 ```
 
-`--ocs-port`, `--s3-port` and `--dhis2-port` each need their component: asking
+`--ogs-port`, `--s3-port` and `--dhis2-port` each need their component: asking
 for a port for something this deployment is not getting is refused rather than
 silently ignored, because a port that quietly did nothing would leave you
 waiting for a service on an address no file mentions.
@@ -134,8 +134,8 @@ rather than opening anything when the component publishes none. See
 
 8000, 8080 and 9000 are what most development servers default to, so chap-devops's
 own services start one block away from them: chap-core on 8700, DHIS2 on 8780
-and OCS on 8790, while inside the deployment they keep their container ports
-(`http://chap:8000`, `http://ocs:9000`). Two deployments on the same defaults
+and OGS on 8790, while inside the deployment they keep their container ports
+(`http://chap:8000`, `http://ogs:9000`). Two deployments on the same defaults
 still collide with each other. Neither the `init` probe nor `chap-devops components
 enable` refuses a taken port; both warn, name a free one, and put the way out
 on the same line:
@@ -148,8 +148,8 @@ warning: port 8780 is also used by demo (/home/me/demo), which is not running; r
 and warns rather than refuses:
 
 ```text
-enabled ocs on http://localhost:8790
-warning: port 8790 is already in use on this machine (needed by ocs); free it, or run `chap-devops components enable ocs --port 8791`
+enabled ogs on http://localhost:8790
+warning: port 8790 is already in use on this machine (needed by ogs); free it, or run `chap-devops components enable ogs --port 8791`
 run `chap-devops up` to apply
 ```
 
@@ -251,7 +251,7 @@ container rather than a port.
   the default: `chap-devops init hello1 && chap-devops init hello2` writes two deployments
   on one port that take turns, and `--api-port N` or `CHAP_API_PORT` in `.env`
   moves either one. The same goes for a component's port, such as the one
-  `ocs` publishes. A deployment written somewhere else and never started is in
+  `ogs` publishes. A deployment written somewhere else and never started is in
   neither search, so that collision still waits for `chap-devops up`.
 
 The probe is a bind, not a connect, so it needs no privileges and leaves

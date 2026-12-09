@@ -174,13 +174,13 @@ fn the_api_claim_follows_the_env_override() {
 #[test]
 fn a_component_claims_its_port_before_the_first_sync() {
     let (_dir, mut project) = project();
-    project.state.components.ocs.enabled = true;
-    project.state.components.ocs.port = Some(9010);
+    project.state.components.ogs.enabled = true;
+    project.state.components.ogs.port = Some(9010);
     project.state.components.s3.enabled = true;
 
     let found = claims(&project);
     assert!(found.contains(&PortClaim {
-        service: "ocs".into(),
+        service: "ogs".into(),
         port: 9010
     }));
     assert!(
@@ -203,32 +203,32 @@ fn a_component_claims_its_port_before_the_first_sync() {
 #[test]
 fn a_component_port_is_claimed_once_however_many_files_publish_it() {
     let (dir, mut project) = project();
-    project.state.components.ocs.enabled = true;
-    project.state.components.ocs.port = Some(9010);
+    project.state.components.ogs.enabled = true;
+    project.state.components.ogs.port = Some(9010);
     std::fs::write(
-        dir.path().join("compose.ocs.yml"),
-        "services:\n  ocs:\n    ports:\n      - \"9010:9000\"\n",
+        dir.path().join("compose.ogs.yml"),
+        "services:\n  ogs:\n    ports:\n      - \"9010:9000\"\n",
     )
     .unwrap();
-    project.state.rendered_files.push("compose.ocs.yml".into());
-    let ocs: Vec<PortClaim> = claims(&project)
+    project.state.rendered_files.push("compose.ogs.yml".into());
+    let ogs: Vec<PortClaim> = claims(&project)
         .into_iter()
-        .filter(|c| c.service == "ocs")
+        .filter(|c| c.service == "ogs")
         .collect();
-    assert_eq!(ocs.len(), 1, "{ocs:?}");
-    assert_eq!(ocs[0].port, 9010);
+    assert_eq!(ogs.len(), 1, "{ogs:?}");
+    assert_eq!(ogs[0].port, 9010);
 }
 
 #[test]
 fn a_component_message_points_at_the_command_that_moves_its_port() {
     let claim = PortClaim {
-        service: "ocs".into(),
+        service: "ogs".into(),
         port: 9000,
     };
     let line = busy_line(&claim, Some(9001));
-    assert!(line.contains("(needed by ocs)"), "{line}");
+    assert!(line.contains("(needed by ogs)"), "{line}");
     assert!(
-        line.contains("`chap-devops components enable ocs --port 9001`"),
+        line.contains("`chap-devops components enable ogs --port 9001`"),
         "{line}"
     );
     assert!(busy_line(&claim, None).contains("--port <free>"));
@@ -236,7 +236,7 @@ fn a_component_message_points_at_the_command_that_moves_its_port() {
     assert!(!line.contains("models unexpose"), "{line}");
 }
 
-/// `components enable ocs --port 18010` on a machine where something else
+/// `components enable ogs --port 18010` on a machine where something else
 /// is listening: the same line `init` would have printed, so the two places
 /// a component's port is decided read alike.
 #[test]
@@ -246,7 +246,7 @@ fn a_component_port_warning_names_the_listener_and_the_way_out() {
     assert_eq!(
         component_port_line(
             &project,
-            Component::Ocs,
+            Component::Ogs,
             18010,
             &free,
             &OwnPorts::default(),
@@ -258,7 +258,7 @@ fn a_component_port_warning_names_the_listener_and_the_way_out() {
 
     let line = component_port_line(
         &project,
-        Component::Ocs,
+        Component::Ogs,
         18010,
         &|port| port == 18010,
         &OwnPorts::default(),
@@ -269,14 +269,14 @@ fn a_component_port_warning_names_the_listener_and_the_way_out() {
         line,
         busy_line(
             &PortClaim {
-                service: "ocs".into(),
+                service: "ogs".into(),
                 port: 18010
             },
             Some(18011)
         )
     );
     assert!(
-        line.contains("`chap-devops components enable ocs --port 18011`"),
+        line.contains("`chap-devops components enable ogs --port 18011`"),
         "{line}"
     );
 }
@@ -288,7 +288,7 @@ fn a_component_port_warning_names_the_listener_and_the_way_out() {
 fn a_component_port_another_deployment_publishes_is_reported_too() {
     let (_dir, project) = project();
     let claim = PortClaim {
-        service: "ocs".into(),
+        service: "ogs".into(),
         port: 18010,
     };
     let neighbour = Deployment {
@@ -297,7 +297,7 @@ fn a_component_port_another_deployment_publishes_is_reported_too() {
     };
     let line = component_port_line(
         &project,
-        Component::Ocs,
+        Component::Ogs,
         18010,
         &|_| false,
         &OwnPorts::default(),
@@ -310,7 +310,7 @@ fn a_component_port_another_deployment_publishes_is_reported_too() {
     assert_eq!(
         component_port_line(
             &project,
-            Component::Ocs,
+            Component::Ogs,
             18011,
             &|_| false,
             &OwnPorts::default(),
@@ -320,26 +320,26 @@ fn a_component_port_another_deployment_publishes_is_reported_too() {
     );
 }
 
-/// The port our own running OCS is listening on is ours, so re-running
-/// `components enable ocs` with the port it already has must say nothing -
+/// The port our own running OGS is listening on is ours, so re-running
+/// `components enable ogs` with the port it already has must say nothing -
 /// while a port it is being *moved* onto is a conflict however much of this
 /// deployment is up.
 #[test]
 fn a_component_keeps_the_port_its_own_running_service_holds() {
     let (_dir, mut project) = project();
-    project.state.components.ocs.enabled = true;
-    project.state.components.ocs.port = Some(18010);
-    let running = OwnPorts::services(&["ocs"]);
+    project.state.components.ogs.enabled = true;
+    project.state.components.ogs.port = Some(18010);
+    let running = OwnPorts::services(&["ogs"]);
 
     assert_eq!(
-        component_port_line(&project, Component::Ocs, 18010, &|_| true, &running, &[]),
+        component_port_line(&project, Component::Ogs, 18010, &|_| true, &running, &[]),
         None,
         "that listener is our own instance"
     );
     assert!(
         component_port_line(
             &project,
-            Component::Ocs,
+            Component::Ogs,
             18011,
             &|port| port == 18011,
             &running,
@@ -353,7 +353,7 @@ fn a_component_keeps_the_port_its_own_running_service_holds() {
     assert!(
         component_port_line(
             &project,
-            Component::Ocs,
+            Component::Ogs,
             18010,
             &|_| true,
             &OwnPorts::default(),
@@ -449,7 +449,7 @@ fn a_component_moved_onto_the_port_its_own_container_publishes_is_not_warned_abo
         None
     );
     // Another service of ours on that port does not make it free for DHIS2.
-    let own = OwnPorts::with(&[("ocs", &[18781])]);
+    let own = OwnPorts::with(&[("ogs", &[18781])]);
     assert!(component_port_line(&project, Component::Dhis2, 18781, &|_| true, &own, &[]).is_some());
 }
 
@@ -528,13 +528,13 @@ fn a_port_held_by_another_deployment_names_it_and_a_free_port() {
     let other = Deployment {
         dir: PathBuf::from("/srv/oa"),
         claims: vec![PortClaim {
-            service: "ocs".into(),
+            service: "ogs".into(),
             port: 9000,
         }],
     };
     let text = preflight_message(&[Conflict {
         claim: PortClaim {
-            service: "ocs".into(),
+            service: "ogs".into(),
             port: 9000,
         },
         suggestion: Some(9001),
@@ -543,7 +543,7 @@ fn a_port_held_by_another_deployment_names_it_and_a_free_port() {
     assert!(text.contains("oa (/srv/oa) publishes it too"), "{text}");
     assert!(text.contains("`chap-devops -C /srv/oa down`"), "{text}");
     assert!(
-        text.contains("`chap-devops components enable ocs --port 9001`"),
+        text.contains("`chap-devops components enable ogs --port 9001`"),
         "{text}"
     );
     assert!(!text.contains("<free>"), "{text}");
@@ -769,7 +769,7 @@ fn a_claimed_port_names_the_deployment_and_the_way_out() {
 #[test]
 fn several_deployments_are_named_three_at_a_time_and_then_counted() {
     let claim = PortClaim {
-        service: "ocs".into(),
+        service: "ogs".into(),
         port: 9000,
     };
     let held: Vec<Deployment> = ["a", "b", "c", "d", "e"]
@@ -797,7 +797,7 @@ fn several_deployments_are_named_three_at_a_time_and_then_counted() {
     // A component's port moves with the command that set it, to the free
     // port found above this one.
     assert!(
-        line.ends_with("at a time, or run `chap-devops components enable ocs --port 9001`"),
+        line.ends_with("at a time, or run `chap-devops components enable ogs --port 9001`"),
         "{line}"
     );
 
@@ -821,7 +821,7 @@ fn a_component_on_a_port_its_own_model_publishes_is_warned_about() {
     let (_dir, project) = project();
     let line = component_port_line(
         &project,
-        Component::Ocs,
+        Component::Ogs,
         5001,
         &|_| false,
         &OwnPorts::default(),

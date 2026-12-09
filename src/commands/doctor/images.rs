@@ -136,7 +136,7 @@ pub fn component_image_verdict(name: &str, reference: &str, outcome: &Outcome) -
             check_name,
             format!("{reference} was not found: {}", first_line(stderr)),
             format!(
-                "check the tag: `{OCS_TAG_ENV_VAR}`, `{S3_TAG_ENV_VAR}` and \
+                "check the tag: `{OGS_TAG_ENV_VAR}`, `{S3_TAG_ENV_VAR}` and \
                  `{DHIS2_TAG_ENV_VAR}` in .env pin the component images"
             ),
         ),
@@ -162,12 +162,12 @@ pub fn component_images(components: &Components, env: &str) -> Vec<(String, Stri
         crate::dotenv::non_empty(env, var).unwrap_or_else(|| recorded.to_string())
     };
     let mut images = Vec::new();
-    if components.ocs.enabled {
+    if components.ogs.enabled {
         images.push((
-            crate::compose::OCS_SERVICE.to_string(),
+            crate::compose::OGS_SERVICE.to_string(),
             format!(
-                "{OCS_IMAGE}:{}",
-                tag(OCS_TAG_ENV_VAR, &components.ocs.image_tag)
+                "{OGS_IMAGE}:{}",
+                tag(OGS_TAG_ENV_VAR, &components.ogs.image_tag)
             ),
         ));
     }

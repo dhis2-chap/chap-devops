@@ -12,7 +12,7 @@ use crate::project::Project;
 /// `components disable` turned off.
 ///
 /// Called before the compose files are rewritten, while compose still knows
-/// those services: afterwards `docker compose stop ocs` is `no such service`,
+/// those services: afterwards `docker compose stop ogs` is `no such service`,
 /// and the container would keep running - and keep its host port published -
 /// until the next `chap-devops up` removed it as an orphan.
 ///
@@ -113,7 +113,7 @@ pub fn removal_line(name: &str, outcome: &docker::Removal) -> String {
 ///
 /// `purge` is the command that would have taken it, typed as the reader would
 /// type it again (`chap-devops models disable ewars`, `chap-devops components disable
-/// ocs`). Both ways are given because the second works from any directory and
+/// ogs`). Both ways are given because the second works from any directory and
 /// after the deployment itself is gone. `None` is for a command after which
 /// no chap-devops command names the volume any more, such as `chap-devops models remove`:
 /// only `docker volume rm` is left to offer.

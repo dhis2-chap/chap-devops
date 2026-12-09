@@ -19,7 +19,7 @@ fn manifest() -> Manifest {
             ".env".into(),
             ".chap-devops/models.yaml".into(),
             ".chap-devops/project.yaml".into(),
-            "ocs/climate-service.yaml".into(),
+            "ogs/geoservice.yaml".into(),
             "compose.yml".into(),
         ],
         database: Some(ManifestDatabase {
@@ -63,11 +63,11 @@ fn manifest() -> Manifest {
         ],
         components: vec![
             ManifestComponent {
-                name: "ocs".into(),
-                service: "ocs".into(),
-                volume: "ocs_data".into(),
+                name: "ogs".into(),
+                service: "ogs".into(),
+                volume: "ogs_data".into(),
                 data_dir: "/app/data".into(),
-                path: Some(component_member("ocs")),
+                path: Some(component_member("ogs")),
                 size_bytes: 4096,
                 skipped: None,
                 failed: false,
@@ -94,11 +94,11 @@ fn members() -> BTreeSet<String> {
         "files/.env".to_string(),
         "files/.chap-devops/models.yaml".to_string(),
         "files/.chap-devops/project.yaml".to_string(),
-        "files/ocs/climate-service.yaml".to_string(),
+        "files/ogs/geoservice.yaml".to_string(),
         "files/compose.yml".to_string(),
         DB_MEMBER.to_string(),
         model_member("chapkit-ewars-model"),
-        component_member("ocs"),
+        component_member("ogs"),
     ]
     .into_iter()
     .collect()
@@ -139,7 +139,7 @@ fn a_full_restore_of_a_running_stack_plans_everything() {
         "worker",
         "postgres",
         "chapkit-ewars-model",
-        "ocs",
+        "ogs",
         "redis",
     ]);
     let plan = plan_with(&up, &[]);
@@ -155,15 +155,15 @@ fn a_full_restore_of_a_running_stack_plans_everything() {
     );
     assert_eq!(
         plan.components.iter().map(|c| &c.name).collect::<Vec<_>>(),
-        vec!["ocs"],
+        vec!["ogs"],
         "the component with no data in the archive is not planned"
     );
     // postgres and redis are left alone: the restore needs postgres, and
-    // redis holds nothing this touches. ocs holds its own volume, so it
+    // redis holds nothing this touches. ogs holds its own volume, so it
     // goes down with the models.
     assert_eq!(
         plan.stop,
-        vec!["chap", "worker", "chapkit-ewars-model", "ocs"]
+        vec!["chap", "worker", "chapkit-ewars-model", "ogs"]
     );
     assert!(plan.start);
 }
@@ -188,7 +188,7 @@ fn files_only_touches_no_docker_at_all() {
 
 #[test]
 fn db_only_and_the_no_flags_narrow_the_plan() {
-    let up = running(&["chap", "worker", "chapkit-ewars-model", "ocs"]);
+    let up = running(&["chap", "worker", "chapkit-ewars-model", "ogs"]);
     let plan = plan_with(&up, &["--db-only"]);
     assert!(plan.files.is_empty() && plan.database);
     assert!(plan.models.is_empty() && plan.components.is_empty());
@@ -206,7 +206,7 @@ fn db_only_and_the_no_flags_narrow_the_plan() {
         1,
         "--no-models is about the models alone"
     );
-    assert_eq!(plan.stop, vec!["chap", "worker", "ocs"]);
+    assert_eq!(plan.stop, vec!["chap", "worker", "ogs"]);
 
     let plan = plan_with(&up, &["--no-components"]);
     assert!(plan.components.is_empty() && plan.models.len() == 1);
@@ -251,7 +251,7 @@ fn a_file_the_manifest_lists_but_the_archive_lacks_is_not_planned() {
             ".env",
             ".chap-devops/models.yaml",
             ".chap-devops/project.yaml",
-            "ocs/climate-service.yaml"
+            "ogs/geoservice.yaml"
         ]
     );
 }
@@ -318,7 +318,7 @@ fn report(started: bool, warnings: Vec<&str>) -> RestoreReport {
         database: true,
         database_warnings: warnings.into_iter().map(str::to_string).collect(),
         models: vec!["chapkit-ewars-model".into()],
-        components: vec!["ocs".into()],
+        components: vec!["ogs".into()],
         stopped: vec!["chap".into(), "worker".into()],
         started,
     }
@@ -359,7 +359,7 @@ fn the_summary_is_one_line_with_the_details_as_hints() {
     let text = rendered(&report(true, vec![]));
     assert!(
         text.starts_with(
-            "restored 2 files, the chap_core database, the data of chapkit-ewars-model, ocs\n"
+            "restored 2 files, the chap_core database, the data of chapkit-ewars-model, ogs\n"
         ),
         "{text}"
     );
