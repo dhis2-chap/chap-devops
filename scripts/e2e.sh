@@ -171,7 +171,7 @@ ogs_ingest() {
     -d '{"dataset_id": "chirps3_precipitation_daily", "start": "2024-01-01", "end": "2024-01-03", "publish": true}' ||
     return 1
   echo
-  get "$base/stac/collections/chirps3_precipitation_daily"
+  get "$base/stac/rasters/chirps3_precipitation_daily/collection.json"
 }
 
 # chap_cli DIR LOGS: the chap CLI through `chap-devops chap`, in a directory of its
