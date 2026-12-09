@@ -1,4 +1,5 @@
 use super::*;
+use crate::output::Report;
 
 #[test]
 fn compose_is_quoted_by_its_error_line() {
