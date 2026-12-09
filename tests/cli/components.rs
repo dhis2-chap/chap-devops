@@ -623,8 +623,8 @@ fn an_ogs_plugin_directory_is_mounted_and_configured_by_sync() {
     assert!(!read(&dir.join("compose.ogs.yml")).contains("/app/plugins"));
     assert!(!read(&dir.join("ogs/geoservice.yaml")).contains("\nplugins_dir:"));
 
-    std::fs::create_dir_all(dir.join("ogs/plugins/datasets")).unwrap();
-    std::fs::write(dir.join("ogs/plugins/datasets/clms_gpp.py"), "# a plugin\n").unwrap();
+    std::fs::create_dir_all(dir.join("ogs/plugins/rasters")).unwrap();
+    std::fs::write(dir.join("ogs/plugins/rasters/enacts.py"), "# a plugin\n").unwrap();
     sandbox
         .chap()
         .arg("-C")

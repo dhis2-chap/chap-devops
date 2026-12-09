@@ -24,6 +24,10 @@ pub struct OgsFacts<'a> {
     /// holds is the `volumes` line's to report, where the question is what a
     /// `down --volumes` would destroy.
     pub data_bytes: Option<u64>,
+    /// A `datasets/` or `features/` folder in `ogs/plugins/`: the plugin
+    /// layout from before `rasters/` and `vectors/`, which OGS refuses to
+    /// start with.
+    pub old_plugin_folder: Option<&'static str>,
 }
 
 /// Everything about the `dhis2` component that is on disk rather than in
@@ -127,6 +131,34 @@ fn ogs_part(components: &Components, facts: &OgsFacts) -> Option<ComponentPart> 
             ),
         });
     };
+    // OGS refuses to start in these two cases, so each is a fault.
+    if sync::has_config_key(body, "read_only") {
+        return Some(ComponentPart {
+            status: Status::Fail,
+            detail: format!("{config} has `read_only`, a key that OGS refuses"),
+            fix: Some(format!(
+                "delete the `read_only` line from {config}; if OGS must refuse changes, run \
+                 `chap-devops components enable ogs --read-only`"
+            )),
+        });
+    }
+    if let Some(folder) = facts.old_plugin_folder {
+        let to = if folder == "features" {
+            "vectors"
+        } else {
+            "rasters"
+        };
+        return Some(ComponentPart {
+            status: Status::Fail,
+            detail: format!(
+                "{OGS_DIR}/{OGS_PLUGINS_DIR}/{folder}/ is a plugin layout that OGS refuses"
+            ),
+            fix: Some(format!(
+                "move the templates and their modules from {OGS_DIR}/{OGS_PLUGINS_DIR}/{folder}/ \
+                 to {OGS_DIR}/{OGS_PLUGINS_DIR}/{to}/"
+            )),
+        });
+    }
     if body.contains(OGS_EXAMPLE_MARKER) {
         return Some(ComponentPart {
             status: Status::Warn,
@@ -287,6 +319,9 @@ pub fn components_check(project: &Project, running: &BTreeSet<String>) -> Check 
             .flatten()
             .and_then(|url| crate::status::ogs_datasets(&url)),
         data_bytes: live.then(|| docker::ogs_data_bytes(project)).flatten(),
+        old_plugin_folder: ["datasets", "features"]
+            .into_iter()
+            .find(|folder| project.ogs_plugins_path().join(folder).is_dir()),
     };
     // Nothing is asked of a running DHIS2 here. What `chap-devops status` can learn
     // over HTTP it has already put on the `dhis2` line, and everything past that
@@ -303,7 +338,7 @@ pub fn components_check(project: &Project, running: &BTreeSet<String>) -> Check 
 
 /// How many files the plugin directory holds, or `None` when there is none.
 ///
-/// Files at any depth, because OGS's own layout is `plugins/datasets/*.py`: a
+/// Files at any depth, because OGS's own layout is `plugins/rasters/*.yaml`: a
 /// count of the top level would read `1` for a directory with a dozen datasets
 /// in it.
 fn plugin_count(dir: &Path) -> Option<usize> {

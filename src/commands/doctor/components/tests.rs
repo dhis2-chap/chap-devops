@@ -334,17 +334,64 @@ fn the_components_line_reports_what_a_running_ogs_holds() {
     assert!(detail.ends_with("present"), "{detail}");
 }
 
-/// Files at any depth, because OGS's own layout is `plugins/datasets/*.py`.
+/// Files at any depth, because OGS's own layout is `plugins/rasters/*.yaml`.
 #[test]
 fn the_plugin_count_reaches_into_subdirectories() {
     let dir = tempfile::tempdir().unwrap();
     let plugins = dir.path().join("plugins");
     assert_eq!(plugin_count(&plugins), None, "no directory, no count");
 
-    std::fs::create_dir_all(plugins.join("datasets")).unwrap();
+    std::fs::create_dir_all(plugins.join("rasters")).unwrap();
     assert_eq!(plugin_count(&plugins), Some(0));
-    std::fs::write(plugins.join("datasets").join("clms_gpp.py"), "").unwrap();
-    std::fs::write(plugins.join("datasets").join("clms_gpp.yaml"), "").unwrap();
+    std::fs::write(plugins.join("rasters").join("enacts.py"), "").unwrap();
+    std::fs::write(plugins.join("rasters").join("enacts_rainfall.yaml"), "").unwrap();
     std::fs::write(plugins.join("README.md"), "").unwrap();
     assert_eq!(plugin_count(&plugins), Some(3));
+}
+
+/// Two leftovers of the old OCS make OGS refuse to start, so each is a
+/// fault, and the fix names the way out.
+#[test]
+fn a_read_only_key_or_a_datasets_plugin_folder_fails_the_line() {
+    let mut components = Components::default();
+    components.set_enabled(Component::Ogs, true);
+
+    let (status, detail, fix) =
+        ogs_verdict(&components, &facts(Some("id: mine\nread_only: true\n")));
+    assert_eq!(status, Status::Fail, "{detail}");
+    assert!(
+        detail.contains("has `read_only`, a key that OGS refuses"),
+        "{detail}"
+    );
+    assert!(
+        fix.as_deref()
+            .is_some_and(|f| f.contains("`chap-devops components enable ogs --read-only`")),
+        "{fix:?}"
+    );
+    // A nested or commented key is not that key.
+    let (status, _, _) = ogs_verdict(
+        &components,
+        &facts(Some(
+            "id: mine\n# read_only: true\nextent:\n  read_only: x\n",
+        )),
+    );
+    assert_eq!(status, Status::Ok);
+
+    let (status, detail, fix) = ogs_verdict(
+        &components,
+        &OgsFacts {
+            old_plugin_folder: Some("datasets"),
+            ..facts(Some("id: mine\n"))
+        },
+    );
+    assert_eq!(status, Status::Fail, "{detail}");
+    assert!(
+        detail.contains("ogs/plugins/datasets/ is a plugin layout"),
+        "{detail}"
+    );
+    assert!(
+        fix.as_deref()
+            .is_some_and(|f| f.contains("to ogs/plugins/rasters/")),
+        "{fix:?}"
+    );
 }

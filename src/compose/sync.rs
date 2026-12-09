@@ -15,7 +15,7 @@ mod config;
 mod env;
 
 pub use config::{
-    KeyEdit, dhis2_config_path, read_only_value, set_read_only, write_dhis2_config,
+    KeyEdit, dhis2_config_path, has_config_key, read_only_value, set_read_only, write_dhis2_config,
     write_ogs_config,
 };
 pub(crate) use env::append_env_pins;
