@@ -1049,7 +1049,7 @@ fn a_manifest_path_outside_the_project_is_refused() {
         assert!(!is_contained_relative(rel), "{rel:?}");
     }
 
-    let manifest: Manifest = serde_yaml_ng::from_str(
+    let manifest: Manifest = yaml_serde::from_str(
         "schema_version: 1\ncreated_by: chap-devops 0.12.2\ncreated_at: 2026-10-01T00:00:00Z\n\
          project: p\nchap_image_tag: v2.3.1\nfiles: [compose.yml, ../../.bashrc]\n",
     )
@@ -1087,7 +1087,7 @@ fn a_manifest_path_outside_the_project_is_refused() {
         ),
     ];
     for (tail, want) in cases {
-        let manifest: Manifest = serde_yaml_ng::from_str(&format!("{head}{tail}")).unwrap();
+        let manifest: Manifest = yaml_serde::from_str(&format!("{head}{tail}")).unwrap();
         let checked = check_manifest_files(&manifest, Path::new("backup.tar.gz"));
         match want {
             None => checked.unwrap(),

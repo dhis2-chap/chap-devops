@@ -30,7 +30,7 @@ pub fn restored_compose_project(destination: &str, archived: &str, adopt: bool) 
 /// Read as plain YAML rather than through `ProjectState`, because this has to
 /// work on a `project.yaml` this binary would refuse to deserialise.
 pub fn archived_compose_project(body: &str) -> Option<String> {
-    let value: serde_yaml_ng::Value = serde_yaml_ng::from_str(body).ok()?;
+    let value: yaml_serde::Value = yaml_serde::from_str(body).ok()?;
     let name = value.get("compose_project")?.as_str()?.trim();
     (!name.is_empty()).then(|| name.to_string())
 }

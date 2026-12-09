@@ -169,7 +169,7 @@ fn development_overlays(dir: &Path) -> Vec<DevelopmentOverlay> {
         let Ok(body) = std::fs::read_to_string(dir.join(&file)) else {
             continue;
         };
-        let Ok(doc) = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&body) else {
+        let Ok(doc) = yaml_serde::from_str::<yaml_serde::Value>(&body) else {
             continue;
         };
         for included in doc
@@ -300,7 +300,7 @@ fn adopt_models(
     registry_url: &str,
     notes: &mut Vec<String>,
 ) -> Result<Vec<AdoptedModel>> {
-    let overlay: serde_yaml_ng::Value = serde_yaml_ng::from_str(body)
+    let overlay: yaml_serde::Value = yaml_serde::from_str(body)
         .map_err(|e| anyhow::anyhow!("{ADMIN_OVERLAY} of the old deployment: {e}"))?;
     let ours = registry_base(registry_url);
     let mut models = Vec::new();

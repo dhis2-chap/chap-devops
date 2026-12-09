@@ -144,7 +144,7 @@ impl Registry {
         index_yaml: &str,
         model_files: &[(String, String)],
     ) -> Result<Registry> {
-        let index: RegistryIndex = serde_yaml_ng::from_str(index_yaml)
+        let index: RegistryIndex = yaml_serde::from_str(index_yaml)
             .map_err(|e| anyhow::anyhow!("{url}: invalid registry index: {e}"))?;
 
         let mut models = Vec::with_capacity(index.models.len());
@@ -155,7 +155,7 @@ impl Registry {
                 .find(|(name, _)| name == path)
                 .map(|(_, body)| body)
                 .ok_or_else(|| anyhow::anyhow!("registry lists {path} but it is missing"))?;
-            match serde_yaml_ng::from_str::<Model>(body) {
+            match yaml_serde::from_str::<Model>(body) {
                 Ok(model) if !model.identity_matches(path) => skipped.push(Skipped {
                     path: path.clone(),
                     line: format!(

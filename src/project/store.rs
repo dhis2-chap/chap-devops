@@ -47,7 +47,7 @@ impl Project {
     /// the command then goes on with the default.
     pub fn saved_registry_url(root: &Path) -> Option<String> {
         let body = std::fs::read_to_string(root.join(CHAP_DEVOPS_DIR).join(PROJECT_FILE)).ok()?;
-        let state: serde_yaml_ng::Value = serde_yaml_ng::from_str(&body).ok()?;
+        let state: yaml_serde::Value = yaml_serde::from_str(&body).ok()?;
         state
             .get("registry_url")?
             .as_str()
@@ -71,7 +71,7 @@ impl Project {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(anyhow::anyhow!("reading {}: {e}", path.display())),
         };
-        let state: serde_yaml_ng::Value = serde_yaml_ng::from_str(&body)
+        let state: yaml_serde::Value = yaml_serde::from_str(&body)
             .map_err(|e| anyhow::anyhow!("reading {}: {e}", path.display()))?;
         Ok(state
             .get("compose_project")
@@ -113,14 +113,14 @@ impl Project {
                 );
             }
         };
-        let mut state: ProjectState = serde_yaml_ng::from_str(&body).map_err(|e| {
+        let mut state: ProjectState = yaml_serde::from_str(&body).map_err(|e| {
             anyhow::anyhow!("{}: invalid project.yaml: {e}", project_path.display())
         })?;
 
         let models_path = chap_devops.join(MODELS_FILE);
         state.models = match std::fs::read_to_string(&models_path) {
             Ok(body) if is_blank_yaml(&body) => BTreeMap::new(),
-            Ok(body) => serde_yaml_ng::from_str(&body).map_err(|e| {
+            Ok(body) => yaml_serde::from_str(&body).map_err(|e| {
                 anyhow::anyhow!("{}: invalid models.yaml: {e}", models_path.display())
             })?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
@@ -136,7 +136,7 @@ impl Project {
         let manual_path = chap_devops.join(MANUAL_MODELS_FILE);
         state.manual = match std::fs::read_to_string(&manual_path) {
             Ok(body) if is_blank_yaml(&body) => ManualModels::new(),
-            Ok(body) => serde_yaml_ng::from_str(&body).map_err(|e| {
+            Ok(body) => yaml_serde::from_str(&body).map_err(|e| {
                 anyhow::anyhow!("{}: invalid models-manual.yaml: {e}", manual_path.display())
             })?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => ManualModels::new(),
@@ -152,7 +152,7 @@ impl Project {
         let components_path = chap_devops.join(COMPONENTS_FILE);
         state.components = match std::fs::read_to_string(&components_path) {
             Ok(body) if is_blank_yaml(&body) => Components::default(),
-            Ok(body) => serde_yaml_ng::from_str(&body).map_err(|e| {
+            Ok(body) => yaml_serde::from_str(&body).map_err(|e| {
                 anyhow::anyhow!(
                     "{}: invalid components.yaml: {e}",
                     components_path.display()
@@ -181,12 +181,12 @@ impl Project {
         std::fs::create_dir_all(&chap_devops)
             .map_err(|e| anyhow::anyhow!("creating {}: {e}", chap_devops.display()))?;
 
-        let project_body = format!("{MANAGED_HEADER}{}", serde_yaml_ng::to_string(&self.state)?);
+        let project_body = format!("{MANAGED_HEADER}{}", yaml_serde::to_string(&self.state)?);
         write_atomically(&chap_devops.join(PROJECT_FILE), &project_body)?;
 
         let models_body = format!(
             "{MANAGED_HEADER}{}",
-            serde_yaml_ng::to_string(&self.state.models)?
+            yaml_serde::to_string(&self.state.models)?
         );
         write_atomically(&chap_devops.join(MODELS_FILE), &models_body)?;
 
@@ -198,14 +198,14 @@ impl Project {
         if !self.state.manual.is_empty() || manual_path.is_file() {
             let manual_body = format!(
                 "{MANAGED_HEADER}{}",
-                serde_yaml_ng::to_string(&self.state.manual)?
+                yaml_serde::to_string(&self.state.manual)?
             );
             write_atomically(&manual_path, &manual_body)?;
         }
 
         let components_body = format!(
             "{MANAGED_HEADER}{}",
-            serde_yaml_ng::to_string(&self.state.components)?
+            yaml_serde::to_string(&self.state.components)?
         );
         write_atomically(&chap_devops.join(COMPONENTS_FILE), &components_body)?;
         // So `chap-devops cleanup` can tell this deployment's volumes from a

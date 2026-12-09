@@ -5,8 +5,8 @@ use crate::project::{
     DEFAULT_PORT_RANGE, ENV_FILE, MARKETPLACE_COMPOSE, ProjectState, default_compose_files,
 };
 use crate::registry::{Channel, load_embedded};
-use serde_yaml_ng::Value;
 use tempfile::TempDir;
+use yaml_serde::Value;
 
 /// Nothing is listening on this machine, as far as these tests care.
 fn all_free(_: u16) -> bool {
@@ -69,7 +69,7 @@ fn stable_pin(registry: &Registry, id: &str) -> (String, String) {
 
 fn umbrella_includes(project: &Project) -> Vec<String> {
     let body = std::fs::read_to_string(project.dir.join(MARKETPLACE_COMPOSE)).unwrap();
-    let doc: Value = serde_yaml_ng::from_str(&body).unwrap();
+    let doc: Value = yaml_serde::from_str(&body).unwrap();
     doc.get("include")
         .and_then(Value::as_sequence)
         .map(|s| s.iter().map(|v| v.as_str().unwrap().to_string()).collect())

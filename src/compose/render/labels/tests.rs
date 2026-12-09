@@ -7,11 +7,11 @@ use crate::compose::spec::{
     ChapDevopsOverlaySpec, Dhis2Spec, OcsSpec, OverlaySpec, S3Spec, compose_services,
 };
 use crate::registry::{Channel, VersionSelector, load_embedded};
-use serde_yaml_ng::Value;
+use yaml_serde::Value;
 
 /// Each service's labels, by service name.
 fn labels_of(text: &str) -> Vec<(String, Value)> {
-    let doc: Value = serde_yaml_ng::from_str(text).expect("rendered compose parses");
+    let doc: Value = yaml_serde::from_str(text).expect("rendered compose parses");
     doc["services"]
         .as_mapping()
         .unwrap()
@@ -183,7 +183,7 @@ fn a_checkout_builds_the_api_for_the_platform_it_is_given_and_not_the_worker() {
         checkout_revision: Some("94e16246-dirty".into()),
         ..ChapDevopsOverlaySpec::new(8000)
     });
-    let doc: serde_yaml_ng::Value = serde_yaml_ng::from_str(&text).expect("YAML");
+    let doc: yaml_serde::Value = yaml_serde::from_str(&text).expect("YAML");
     assert_eq!(
         doc["services"]["chap"]["platform"].as_str(),
         Some("linux/arm64")

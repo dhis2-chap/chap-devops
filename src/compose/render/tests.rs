@@ -8,7 +8,7 @@ use crate::compose::spec::{
 };
 use crate::compose::{tag_env_var, volume_name};
 use crate::registry::{Channel, VersionSelector, load_embedded};
-use serde_yaml_ng::Value;
+use yaml_serde::Value;
 
 mod components;
 
@@ -55,7 +55,7 @@ fn chap_devops_overlay(
 }
 
 fn parse(text: &str) -> Value {
-    serde_yaml_ng::from_str(text).expect("generated compose parses as YAML")
+    yaml_serde::from_str(text).expect("generated compose parses as YAML")
 }
 
 fn service<'a>(doc: &'a Value, name: &str) -> &'a Value {
@@ -153,7 +153,7 @@ fn a_standalone_overlay_matches_its_own_golden_fixture() {
         "../../../tests/fixtures/compose.chapkit-ewars-model.standalone.yml"
     ));
     assert_eq!(text, golden);
-    let doc: Value = serde_yaml_ng::from_str(&text).unwrap();
+    let doc: Value = yaml_serde::from_str(&text).unwrap();
     let svc = service(&doc, "chapkit-ewars-model");
     assert!(svc.get("environment").is_none());
     assert!(svc["depends_on"].get("chap").is_none());
@@ -178,7 +178,7 @@ fn an_external_chap_core_overlay_matches_its_own_golden_fixture() {
         "../../../tests/fixtures/compose.chapkit-ewars-model.external.yml"
     ));
     assert_eq!(text, golden);
-    let doc: Value = serde_yaml_ng::from_str(&text).unwrap();
+    let doc: Value = yaml_serde::from_str(&text).unwrap();
     let svc = service(&doc, "chapkit-ewars-model");
     assert_eq!(
         svc["environment"]["SERVICEKIT_ORCHESTRATOR_URL"].as_str(),
@@ -203,7 +203,7 @@ fn an_external_chap_core_overlay_moves_an_image_that_reads_port_to_its_host_port
         models_host: "localhost".to_string(),
     });
     let text = render_overlay(&spec);
-    let doc: Value = serde_yaml_ng::from_str(&text).unwrap();
+    let doc: Value = yaml_serde::from_str(&text).unwrap();
     let svc = service(&doc, "chapkit-simple-multistep-model");
     assert_eq!(svc["ports"][0].as_str(), Some("5001:5001"), "{text}");
     assert_eq!(svc["expose"][0].as_str(), Some("5001"));
@@ -227,7 +227,7 @@ fn a_local_image_is_never_pulled() {
     spec.image = "my-model".to_string();
     spec.image_tag = "dev".to_string();
     let text = render_overlay(&spec);
-    let doc: Value = serde_yaml_ng::from_str(&text).unwrap();
+    let doc: Value = yaml_serde::from_str(&text).unwrap();
     let svc = service(&doc, "chapkit-ewars-model");
     assert_eq!(svc["pull_policy"].as_str(), Some("never"));
     assert!(
@@ -242,7 +242,7 @@ fn a_local_image_is_never_pulled() {
 fn a_checkout_builds_chap_and_the_worker() {
     assert!(!chap_devops_overlay(8000, None, None).contains("build:"));
     let text = chap_devops_overlay(8000, None, Some("/src/chap-core"));
-    let doc: Value = serde_yaml_ng::from_str(&text).unwrap();
+    let doc: Value = yaml_serde::from_str(&text).unwrap();
     let chap = service(&doc, "chap");
     assert_eq!(chap["image"].as_str(), Some(CHECKOUT_CHAP_IMAGE));
     assert_eq!(chap["build"]["context"].as_str(), Some("/src/chap-core"));
@@ -256,7 +256,7 @@ fn a_checkout_builds_chap_and_the_worker() {
 
     // With a project name the images are that deployment's own.
     let named = chap_devops_overlay(8000, Some("mychap-1ab2c3"), Some("/src/chap-core"));
-    let doc: Value = serde_yaml_ng::from_str(&named).unwrap();
+    let doc: Value = yaml_serde::from_str(&named).unwrap();
     assert_eq!(
         service(&doc, "chap")["image"].as_str(),
         Some("mychap-1ab2c3-chap:checkout")
@@ -770,10 +770,7 @@ fn umbrella_with_no_models_is_an_empty_service_map() {
     let text = render_umbrella(&[], None);
     let doc = parse(&text);
     assert!(doc.get("include").is_none(), "an empty include is rejected");
-    assert_eq!(
-        doc["services"],
-        Value::Mapping(serde_yaml_ng::Mapping::new())
-    );
+    assert_eq!(doc["services"], Value::Mapping(yaml_serde::Mapping::new()));
 }
 
 #[test]

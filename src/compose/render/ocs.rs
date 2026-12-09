@@ -133,7 +133,7 @@ pub fn render_ocs_config(spec: &OcsConfigSpec) -> String {
 /// `text` as a YAML scalar: as it is when YAML reads it back unchanged, and
 /// quoted when it has a `:`, a `#` or another character YAML gives a meaning.
 fn yaml_scalar(text: &str) -> String {
-    serde_yaml_ng::to_string(text)
+    yaml_serde::to_string(text)
         .map(|yaml| yaml.trim_end().to_string())
         .unwrap_or_else(|_| format!("'{}'", text.replace('\'', "''")))
 }

@@ -216,15 +216,14 @@ fn a_compose_override_tag_does_not_hide_its_port_list() {
     // `ports: !override` is the only way to replace a mapping across -f
     // files, and compose.chap-devops.yml uses it; the scanner has to see through
     // the tag rather than skip the file.
-    let doc: Value = serde_yaml_ng::from_str(
-        "services:\n  chap:\n    ports: !override\n      - \"8010:8000\"\n",
-    )
-    .unwrap();
+    let doc: Value =
+        yaml_serde::from_str("services:\n  chap:\n    ports: !override\n      - \"8010:8000\"\n")
+            .unwrap();
     assert_eq!(service_host_ports(&doc), vec![("chap".to_string(), 8010)]);
 
     // A published port that is a compose variable is no number, so it is
     // left out rather than guessed at.
-    let doc: Value = serde_yaml_ng::from_str(
+    let doc: Value = yaml_serde::from_str(
         "services:\n  chap:\n    ports: !override\n      - \"${CHAP_API_PORT:-8000}:8000\"\n",
     )
     .unwrap();

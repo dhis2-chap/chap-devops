@@ -78,7 +78,7 @@ if [ -z "$version" ]; then
 fi
 
 version="${version#v}"
-if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-.0-9A-Za-z]*)$'; then
+if ! grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-.0-9A-Za-z]*)$' <<<"$version"; then
   echo "error: '${version}' is not a version like 0.2.0" >&2
   exit 2
 fi
@@ -112,7 +112,7 @@ if [ "$mode" = "tag" ]; then
       "request first (scripts/release.sh ${version} --pr opens it)" >&2
     exit 1
   fi
-  at="$(git show "${commit}:Cargo.toml" | grep -m1 '^version = "' |
+  at="$(grep -m1 '^version = "' <<<"$(git show "${commit}:Cargo.toml")" |
     sed 's/^version = "\(.*\)"$/\1/')"
   if [ "$at" != "$version" ]; then
     echo "error: Cargo.toml at ${commit:0:7} has version ${at}, not ${version}" >&2

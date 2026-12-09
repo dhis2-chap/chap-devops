@@ -103,7 +103,7 @@ pub fn to_yaml(configurations: &BTreeMap<String, Configuration>) -> String {
     struct Document<'a> {
         configurations: &'a BTreeMap<String, Configuration>,
     }
-    serde_yaml_ng::to_string(&Document { configurations }).unwrap_or_default()
+    yaml_serde::to_string(&Document { configurations }).unwrap_or_default()
 }
 
 /// The configurations in a file: an exported block, or a whole marketplace
@@ -113,7 +113,7 @@ pub fn from_yaml(text: &str) -> Result<BTreeMap<String, Configuration>, String> 
     struct Document {
         configurations: Option<BTreeMap<String, Configuration>>,
     }
-    let document: Document = serde_yaml_ng::from_str(text)
+    let document: Document = yaml_serde::from_str(text)
         .map_err(|err| format!("it is not YAML of the marketplace format: {err}"))?;
     match document.configurations {
         Some(configurations) if !configurations.is_empty() => Ok(configurations),

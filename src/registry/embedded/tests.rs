@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn snapshot_matches_the_index_it_ships_with() {
     let index: crate::registry::model::RegistryIndex =
-        serde_yaml_ng::from_str(index_yaml()).expect("registry.yaml parses");
+        yaml_serde::from_str(index_yaml()).expect("registry.yaml parses");
     let embedded: Vec<&str> = FILES[1..].iter().map(|(n, _)| *n).collect();
     for path in &index.models {
         assert!(

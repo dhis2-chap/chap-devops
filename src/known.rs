@@ -29,7 +29,7 @@ pub fn load() -> BTreeMap<String, PathBuf> {
 fn load_from(path: &Path) -> BTreeMap<String, PathBuf> {
     std::fs::read_to_string(path)
         .ok()
-        .and_then(|text| serde_yaml_ng::from_str(&text).ok())
+        .and_then(|text| yaml_serde::from_str(&text).ok())
         .unwrap_or_default()
 }
 
@@ -166,7 +166,7 @@ fn write(path: &Path, known: &BTreeMap<String, PathBuf>) -> crate::error::Result
         std::fs::create_dir_all(parent)
             .map_err(|e| anyhow::anyhow!("creating {}: {e}", parent.display()))?;
     }
-    let body = serde_yaml_ng::to_string(known)?;
+    let body = yaml_serde::to_string(known)?;
     let tmp = path.with_file_name(format!(".deployments.{}.tmp", std::process::id()));
     std::fs::write(&tmp, body).map_err(|e| anyhow::anyhow!("writing {}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, path)

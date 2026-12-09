@@ -1,8 +1,8 @@
 use crate::common::*;
 use predicates::prelude::PredicateBooleanExt;
 use serde_json::Value as Json;
-use serde_yaml_ng::Value as Yaml;
 use std::path::Path;
+use yaml_serde::Value as Yaml;
 
 /// There is no default model: a plain `init` enables none and says how to add
 /// one, so a model the marketplace drops cannot stop it.
@@ -256,7 +256,7 @@ fn docker_accepts_the_stack_with_the_chap_devops_override() {
     );
 
     // chap is published exactly once, on the API port; the model not at all.
-    let merged: Yaml = serde_yaml_ng::from_slice(&out.stdout).expect("config is YAML");
+    let merged: Yaml = yaml_serde::from_slice(&out.stdout).expect("config is YAML");
     // The project name compose resolves to is this deployment's own, from the
     // `name:` in the second `-f` file rather than from the directory.
     let name = state(&dir)["compose_project"].as_str().unwrap().to_string();

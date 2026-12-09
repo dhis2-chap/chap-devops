@@ -105,7 +105,7 @@ pub fn checkout_revision(path: &std::path::Path) -> Option<String> {
 /// The service names a compose file defines, in its order, or `None` for a
 /// file that does not parse as one.
 pub fn compose_services(text: &str) -> Option<Vec<String>> {
-    let doc: serde_yaml_ng::Value = serde_yaml_ng::from_str(text).ok()?;
+    let doc: yaml_serde::Value = yaml_serde::from_str(text).ok()?;
     let services = doc.get("services")?.as_mapping()?;
     Some(
         services

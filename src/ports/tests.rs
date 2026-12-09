@@ -595,7 +595,7 @@ fn deployment(parent: &Path, name: &str, recorded: u16, env: Option<u16>) -> Pat
     std::fs::write(
         dir.join(crate::project::CHAP_DEVOPS_DIR)
             .join(crate::project::PROJECT_FILE),
-        serde_yaml_ng::to_string(&state).unwrap(),
+        yaml_serde::to_string(&state).unwrap(),
     )
     .unwrap();
     if let Some(port) = env {
