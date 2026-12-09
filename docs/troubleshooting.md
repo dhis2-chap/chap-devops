@@ -1338,6 +1338,28 @@ for the same reason.
 
 See [Read-only instances](./components.md#read-only-instances).
 
+## `holds the writer lease and has not released it` in `chap-devops logs ogs`
+
+OGS stops at startup with:
+
+```text
+open_geo_service.storage.writer_lease.WriterLeaseHeld: server (pid 7 on a948ad6884c6, since ...) holds the writer lease and has not released it, in bucket ogs. ...
+```
+
+An earlier OGS held the lease and did not release it. This occurs when OGS
+did not stop normally, for example after a power loss, or when the store went
+away before OGS stopped. Make sure that no other OGS uses the same bucket or
+data folder. Then:
+
+1. Add `GEOSERVICE_TAKE_OVER_WRITER_LEASE=1` to `.env`.
+2. Run `chap-devops up`. OGS takes the lease and starts.
+3. Delete the line from `.env`, and run `chap-devops up` again.
+
+Do not keep the line in `.env`: with it, two OGS processes can write to the same
+data at the same time.
+
+See [The object store](./components.md#the-object-store).
+
 ## `are from the layout before rasters/ and vectors/` in `chap-devops logs ogs`
 
 OGS stops at startup with:

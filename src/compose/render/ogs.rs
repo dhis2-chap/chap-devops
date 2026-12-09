@@ -4,7 +4,7 @@
 use super::labels::{ROLE_OGS, ROLE_S3, labels_block};
 use super::{fill, normalize_newlines, render_template};
 use crate::components::{
-    OGS_BASE_URL_ENV_VAR, OGS_COMPUTE_ENV_VARS, OGS_CONFIG_FILE, OGS_CONTAINER_PORT,
+    OGS_BASE_URL_ENV_VAR, OGS_OPTIONAL_ENV_VARS, OGS_CONFIG_FILE, OGS_CONTAINER_PORT,
     OGS_DATA_SOURCE_ENV_VARS, OGS_DIR, OGS_IMAGE, OGS_PLUGINS_DIR, OGS_PLUGINS_TARGET,
     OGS_TAG_ENV_VAR, S3_ACCESS_KEY_ENV_VAR, S3_BUCKET, S3_CONTAINER_PORT, S3_IMAGE, S3_REGION,
     S3_SECRET_KEY_ENV_VAR, S3_TAG_ENV_VAR,
@@ -65,7 +65,7 @@ pub fn render_ogs(spec: &OgsSpec) -> String {
             base_url_var => OGS_BASE_URL_ENV_VAR,
             base_url => spec.base_url.as_deref().unwrap_or_default(),
             data_source_vars => OGS_DATA_SOURCE_ENV_VARS.to_vec(),
-            compute_vars => OGS_COMPUTE_ENV_VARS.to_vec(),
+            optional_vars => OGS_OPTIONAL_ENV_VARS.to_vec(),
             s3 => spec.s3,
             s3_access_key_var => S3_ACCESS_KEY_ENV_VAR,
             s3_secret_key_var => S3_SECRET_KEY_ENV_VAR,

@@ -544,3 +544,14 @@ fn a_changed_base_url_is_named() {
     );
     assert_eq!(base_url_line(&url, &url), None);
 }
+
+/// OGS holds its writer lease in the bucket, so it stops with the store and
+/// releases the lease while the store still answers.
+#[test]
+fn ogs_stops_with_the_store_when_it_stays() {
+    use Component::{Dhis2, Ogs, S3};
+    assert_eq!(stopping(&[S3], true), [S3, Ogs]);
+    assert_eq!(stopping(&[S3], false), [S3]);
+    assert_eq!(stopping(&[S3, Ogs], true), [S3, Ogs]);
+    assert_eq!(stopping(&[Dhis2], true), [Dhis2]);
+}

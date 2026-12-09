@@ -95,6 +95,17 @@ fn ogs_always_gets_the_dataset_credential_variables_as_empty_defaults() {
     assert!(text.contains("# Dataset credentials, empty unless .env sets them"));
 }
 
+/// A variable with no value: compose passes it only when `.env` sets it, so
+/// OGS keeps its own default, and the lease take-over stays off.
+#[test]
+fn the_optional_ogs_settings_have_no_value_of_their_own() {
+    let text = render_ogs(&ogs_spec());
+    for var in crate::components::OGS_OPTIONAL_ENV_VARS {
+        assert!(text.contains(&format!("\n      {var}:\n")), "{var}");
+    }
+    assert!(text.contains("\n      GEOSERVICE_TAKE_OVER_WRITER_LEASE:\n"));
+}
+
 /// The base URL is a `${VAR:-default}` like the image tag: the recorded
 /// value is the default, and `.env` can still move it without a sync.
 #[test]

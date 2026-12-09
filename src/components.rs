@@ -104,13 +104,15 @@ pub const OGS_DATA_SOURCE_ENV_VARS: &[&str] = &[
     "CDSE_S3_SECRET_KEY",
 ];
 
-/// The compute limits of OGS. Each is passed only when `.env` sets it: OGS
-/// computes its own default from the machine, and an empty value is not a
-/// number.
-pub const OGS_COMPUTE_ENV_VARS: &[&str] = &[
+/// The settings of OGS that are passed only when `.env` sets them: the compute
+/// limits, whose default OGS computes from the machine (an empty value is not
+/// a number), and the take-over of a writer lease that an OGS stopped without
+/// releasing (only `1` turns it on).
+pub const OGS_OPTIONAL_ENV_VARS: &[&str] = &[
     "GEOSERVICE_MAX_CONCURRENT_JOBS",
     "DASK_NUM_WORKERS",
     "TOKIO_WORKER_THREADS",
+    "GEOSERVICE_TAKE_OVER_WRITER_LEASE",
 ];
 
 /// Image the `s3` component runs: RustFS, an S3-compatible object store.

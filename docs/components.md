@@ -696,8 +696,7 @@ nothing. Until the restart, `chap-devops status` warns while
 warning: `ogs/geoservice.yaml` changed after the ogs container started, so ogs may still use the old settings; run `chap-devops restart ogs` to apply it
 ```
 
-Check it after every deploy. A write without a token must answer `401` or
-`403`:
+Check it after every deploy. A write without a token must answer `401`:
 
 ```sh
 curl -s -o /dev/null -w '%{http_code}\n' -X POST http://localhost:8790/ingestions \
@@ -836,6 +835,19 @@ warning: OGS keeps its datasets in its data folder again from its next start; th
 ```
 
 So decide on the store before the first ingestion.
+
+OGS also keeps a writer lease in the bucket, so that only one process writes to
+it. OGS releases the lease when it stops, but only while the store answers. So
+`chap-devops components disable s3` stops OGS together with the store, and says
+so:
+
+```text
+ogs was stopped too, so it released its lease in the bucket; `chap-devops up` starts it again
+```
+
+An OGS that did not stop normally, for example after a power loss, keeps the
+lease. The next OGS then refuses to start; see
+[`holds the writer lease and has not released it`](troubleshooting.md#holds-the-writer-lease-and-has-not-released-it-in-chap-devops-logs-ogs).
 
 The store itself is RustFS. `chap-devops` generates `S3_ACCESS_KEY` and
 `S3_SECRET_KEY` (32 hex characters each) into `.env` once, and never rewrites

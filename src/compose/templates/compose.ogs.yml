@@ -21,7 +21,7 @@ services:
 {% endfor %}
 {# No value: compose passes the variable from .env when it is set there, and
    leaves it out of the container when it is not. #}
-{% for var in compute_vars %}
+{% for var in optional_vars %}
       {{ var }}:
 {% endfor %}
 {% if s3 %}
