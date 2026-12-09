@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn an_empty_document_is_chap_core_and_nothing_else() {
-    let components: Components = serde_yaml_ng::from_str("{}").unwrap();
+    let components: Components = yaml_serde::from_str("{}").unwrap();
     assert_eq!(components, Components::default());
     assert!(components.chap_core.enabled);
     assert!(!components.ocs.enabled);
@@ -77,7 +77,7 @@ fn the_settings_round_trip_with_their_defaults() {
         dhis2_external: None,
         chap_core_external: None,
     };
-    let text = serde_yaml_ng::to_string(&components).unwrap();
+    let text = yaml_serde::to_string(&components).unwrap();
     assert!(text.contains("chap-core:\n"), "{text}");
     assert!(text.contains("  port: 9010\n"), "{text}");
     assert!(text.contains("  port: null\n"), "{text}");
@@ -91,7 +91,7 @@ fn the_settings_round_trip_with_their_defaults() {
     // is, so a reader can see that nothing has connected this deployment.
     assert!(text.contains("  connected_at: null\n"), "{text}");
     assert_eq!(
-        serde_yaml_ng::from_str::<Components>(&text).unwrap(),
+        yaml_serde::from_str::<Components>(&text).unwrap(),
         components
     );
 
@@ -139,18 +139,15 @@ fn an_unpublished_instance_reads_as_internal_and_names_its_proxy() {
 #[test]
 fn a_null_port_survives_the_round_trip_and_a_missing_one_is_the_default() {
     let explicit: Components =
-        serde_yaml_ng::from_str("ocs:\n  enabled: true\n  port: null\n").unwrap();
+        yaml_serde::from_str("ocs:\n  enabled: true\n  port: null\n").unwrap();
     assert_eq!(explicit.ocs.port, None);
-    let text = serde_yaml_ng::to_string(&explicit).unwrap();
+    let text = yaml_serde::to_string(&explicit).unwrap();
     assert_eq!(
-        serde_yaml_ng::from_str::<Components>(&text)
-            .unwrap()
-            .ocs
-            .port,
+        yaml_serde::from_str::<Components>(&text).unwrap().ocs.port,
         None
     );
 
-    let omitted: Components = serde_yaml_ng::from_str("ocs:\n  enabled: true\n").unwrap();
+    let omitted: Components = yaml_serde::from_str("ocs:\n  enabled: true\n").unwrap();
     assert_eq!(omitted.ocs.port, Some(OCS_DEFAULT_PORT));
 }
 
@@ -161,19 +158,19 @@ fn a_null_port_survives_the_round_trip_and_a_missing_one_is_the_default() {
 #[test]
 fn a_null_dhis2_port_survives_the_round_trip_and_a_missing_one_is_the_default() {
     let explicit: Components =
-        serde_yaml_ng::from_str("dhis2:\n  enabled: true\n  port: null\n").unwrap();
+        yaml_serde::from_str("dhis2:\n  enabled: true\n  port: null\n").unwrap();
     assert_eq!(explicit.dhis2.port, None);
     assert_eq!(explicit.dhis2_reach(), "internal");
-    let text = serde_yaml_ng::to_string(&explicit).unwrap();
+    let text = yaml_serde::to_string(&explicit).unwrap();
     assert_eq!(
-        serde_yaml_ng::from_str::<Components>(&text)
+        yaml_serde::from_str::<Components>(&text)
             .unwrap()
             .dhis2
             .port,
         None
     );
 
-    let omitted: Components = serde_yaml_ng::from_str("dhis2:\n  enabled: true\n").unwrap();
+    let omitted: Components = yaml_serde::from_str("dhis2:\n  enabled: true\n").unwrap();
     assert_eq!(omitted.dhis2.port, Some(DHIS2_DEFAULT_PORT));
 }
 
@@ -182,7 +179,7 @@ fn a_null_dhis2_port_survives_the_round_trip_and_a_missing_one_is_the_default() 
 #[test]
 fn a_components_file_without_dhis2_loads_with_the_block_off() {
     let without: Components =
-        serde_yaml_ng::from_str("chap-core:\n  enabled: true\nocs:\n  enabled: true\n").unwrap();
+        yaml_serde::from_str("chap-core:\n  enabled: true\nocs:\n  enabled: true\n").unwrap();
     assert!(!without.dhis2.enabled);
     assert_eq!(without.dhis2, Dhis2Component::default());
     assert_eq!(without.label(), "chap-core, ocs");
@@ -190,7 +187,7 @@ fn a_components_file_without_dhis2_loads_with_the_block_off() {
 
     // And a block with nothing but `enabled` keeps every default under it,
     // the seed among them.
-    let partial: Components = serde_yaml_ng::from_str("dhis2:\n  enabled: true\n").unwrap();
+    let partial: Components = yaml_serde::from_str("dhis2:\n  enabled: true\n").unwrap();
     assert_eq!(partial.dhis2.image_tag, DHIS2_DEFAULT_TAG);
     assert_eq!(partial.dhis2.seed, Dhis2Seed::Default);
     assert_eq!(partial.compose_files(), vec![DHIS2_COMPOSE]);
@@ -225,7 +222,7 @@ fn a_seed_is_one_string_and_reads_back_as_what_was_written() {
 
     // A `seed:` with nothing after it is null in YAML, and "no value" is
     // what the default means - not a type error on a hand-edited file.
-    let bare: Components = serde_yaml_ng::from_str("dhis2:\n  enabled: true\n  seed:\n").unwrap();
+    let bare: Components = yaml_serde::from_str("dhis2:\n  enabled: true\n  seed:\n").unwrap();
     assert_eq!(bare.dhis2.seed, Dhis2Seed::Default);
 
     // Round trip through YAML as one scalar each.
@@ -234,9 +231,9 @@ fn a_seed_is_one_string_and_reads_back_as_what_was_written() {
         Dhis2Seed::None,
         Dhis2Seed::From(url.to_string()),
     ] {
-        let text = serde_yaml_ng::to_string(&seed).unwrap();
+        let text = yaml_serde::to_string(&seed).unwrap();
         assert_eq!(text.trim(), seed.as_str(), "{text}");
-        assert_eq!(serde_yaml_ng::from_str::<Dhis2Seed>(&text).unwrap(), seed);
+        assert_eq!(yaml_serde::from_str::<Dhis2Seed>(&text).unwrap(), seed);
     }
 }
 
@@ -313,7 +310,7 @@ fn the_resolved_seed_follows_the_setting_and_then_the_pin() {
 
 #[test]
 fn a_partial_block_keeps_the_defaults_of_the_fields_it_omits() {
-    let components: Components = serde_yaml_ng::from_str("ocs:\n  enabled: true\n").unwrap();
+    let components: Components = yaml_serde::from_str("ocs:\n  enabled: true\n").unwrap();
     assert!(components.ocs.enabled);
     assert_eq!(components.ocs.port, Some(OCS_DEFAULT_PORT));
     assert_eq!(components.ocs.image_tag, OCS_DEFAULT_TAG);
@@ -325,7 +322,7 @@ fn a_partial_block_keeps_the_defaults_of_the_fields_it_omits() {
 #[test]
 fn chap_core_can_be_turned_off_explicitly() {
     let components: Components =
-        serde_yaml_ng::from_str("chap-core:\n  enabled: false\nocs:\n  enabled: true\n").unwrap();
+        yaml_serde::from_str("chap-core:\n  enabled: false\nocs:\n  enabled: true\n").unwrap();
     assert!(!components.chap_core.enabled);
     assert_eq!(components.label(), "ocs");
     assert_eq!(components.enabled(), vec![Component::Ocs]);
@@ -629,13 +626,13 @@ fn a_recorded_connect_round_trips_and_stops_the_hint() {
     components.dhis2.connected_at = Some("2026-09-27T09:12:33Z".to_string());
     assert!(!components.dhis2_needs_connecting());
 
-    let text = serde_yaml_ng::to_string(&components).unwrap();
+    let text = yaml_serde::to_string(&components).unwrap();
     assert!(
         text.contains("connected_at: 2026-09-27T09:12:33Z"),
         "{text}"
     );
     assert_eq!(
-        serde_yaml_ng::from_str::<Components>(&text).unwrap(),
+        yaml_serde::from_str::<Components>(&text).unwrap(),
         components
     );
 }
@@ -823,17 +820,17 @@ fn the_modeling_app_setting_is_stable_unstable_or_a_version() {
     }
     // `stable` is the default and is not written; the others are, and a
     // value that is none of the three does not load.
-    let written = serde_yaml_ng::to_string(&Dhis2Component::default()).unwrap();
+    let written = yaml_serde::to_string(&Dhis2Component::default()).unwrap();
     assert!(!written.contains("modeling_app"), "{written}");
     let pinned = Dhis2Component {
         modeling_app: ModelingApp::Version("7.5.0".into()),
         ..Dhis2Component::default()
     };
-    let written = serde_yaml_ng::to_string(&pinned).unwrap();
+    let written = yaml_serde::to_string(&pinned).unwrap();
     assert!(written.contains("modeling_app: 7.5.0"), "{written}");
-    let back: Dhis2Component = serde_yaml_ng::from_str(&written).unwrap();
+    let back: Dhis2Component = yaml_serde::from_str(&written).unwrap();
     assert_eq!(back.modeling_app, pinned.modeling_app);
-    assert!(serde_yaml_ng::from_str::<Dhis2Component>("modeling_app: nightly\n").is_err());
+    assert!(yaml_serde::from_str::<Dhis2Component>("modeling_app: nightly\n").is_err());
 }
 
 /// The setting and the record follow whichever DHIS2 `chap-devops dhis2`

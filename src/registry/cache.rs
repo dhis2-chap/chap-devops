@@ -114,7 +114,7 @@ pub fn read(opts: &RegistryOptions) -> Result<Option<CachedSnapshot>> {
         Ok(body) => body,
         Err(e) => return Ok(unusable(&dir, format!("{INDEX_FILE} is unreadable: {e}"))),
     };
-    let index: RegistryIndex = match serde_yaml_ng::from_str(&index_yaml) {
+    let index: RegistryIndex = match yaml_serde::from_str(&index_yaml) {
         Ok(index) => index,
         Err(e) => return Ok(unusable(&dir, format!("{INDEX_FILE} is corrupt: {e}"))),
     };

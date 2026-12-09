@@ -8,9 +8,9 @@
 
 use crate::error::{ChapError, PortHolder, Result};
 use crate::project::Project;
-use serde_yaml_ng::Value;
 use std::collections::BTreeSet;
 use std::path::Path;
+use yaml_serde::Value;
 
 /// Hands out free host ports inside a range, never reusing a claimed one.
 #[derive(Debug, Clone)]
@@ -58,7 +58,7 @@ impl PortAllocator {
                     continue;
                 }
             };
-            let doc: Value = match serde_yaml_ng::from_str(&body) {
+            let doc: Value = match yaml_serde::from_str(&body) {
                 Ok(doc) => doc,
                 Err(e) => {
                     eprintln!("warning: skipping {}: not valid YAML: {e}", path.display());
@@ -199,7 +199,7 @@ pub fn published_ports(dir: &Path, files: &[String]) -> Vec<(String, u16)> {
         let Ok(body) = std::fs::read_to_string(dir.join(name)) else {
             continue;
         };
-        let Ok(doc) = serde_yaml_ng::from_str::<Value>(&body) else {
+        let Ok(doc) = yaml_serde::from_str::<Value>(&body) else {
             continue;
         };
         out.extend(service_host_ports(&doc));

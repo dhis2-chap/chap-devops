@@ -28,7 +28,7 @@ pub fn fetch_registry(opts: &RegistryOptions) -> Result<(String, Vec<(String, St
     let index_yaml = get(&agent, &opts.url)?;
     // Parsed here as well as in `Registry::parse` because the list of model
     // files is what says which URLs to fetch next.
-    let index: RegistryIndex = serde_yaml_ng::from_str(&index_yaml)
+    let index: RegistryIndex = yaml_serde::from_str(&index_yaml)
         .map_err(|e| anyhow::anyhow!("{}: invalid registry index: {e}", opts.url))?;
 
     let mut files = Vec::with_capacity(index.models.len());

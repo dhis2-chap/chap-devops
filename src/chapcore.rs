@@ -274,8 +274,8 @@ pub fn is_backwards(from: &str, to: &str) -> bool {
 /// the tag this CLI records in `.chap-devops/project.yaml` and `.env` would pin
 /// nothing at all.
 pub fn validate_compose(text: &str) -> Result<()> {
-    let doc: serde_yaml_ng::Value =
-        serde_yaml_ng::from_str(text).map_err(|e| anyhow::anyhow!("not valid YAML: {e}"))?;
+    let doc: yaml_serde::Value =
+        yaml_serde::from_str(text).map_err(|e| anyhow::anyhow!("not valid YAML: {e}"))?;
     let chap = doc
         .get("services")
         .and_then(|services| services.get("chap"))

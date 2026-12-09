@@ -132,7 +132,7 @@ pub(super) fn image_for(choice: &str) -> String {
 /// `py-data` for Python, `r-tidyverse` for R. `None` when the MLproject has no
 /// train command or the command is in another language.
 pub(super) fn default_flavour(mlproject: &str) -> Option<(&'static str, String)> {
-    let value: serde_yaml_ng::Value = serde_yaml_ng::from_str(mlproject).ok()?;
+    let value: yaml_serde::Value = yaml_serde::from_str(mlproject).ok()?;
     let command = value["entry_points"]["train"]["command"]
         .as_str()?
         .trim()

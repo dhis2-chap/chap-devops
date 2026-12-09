@@ -3,7 +3,6 @@
 
 use assert_cmd::Command;
 use serde_json::Value as Json;
-use serde_yaml_ng::Value as Yaml;
 use std::net::Ipv4Addr;
 use std::path::Path;
 use std::path::PathBuf;
@@ -11,6 +10,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::AtomicU16;
 use std::sync::atomic::Ordering;
 use tempfile::TempDir;
+use yaml_serde::Value as Yaml;
 
 #[path = "../support/marketplace.rs"]
 mod marketplace;
@@ -188,7 +188,7 @@ pub(crate) fn env_value<'a>(env: &'a str, var: &str) -> Option<&'a str> {
 }
 
 pub(crate) fn yaml(path: &Path) -> Yaml {
-    serde_yaml_ng::from_str(&read(path)).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    yaml_serde::from_str(&read(path)).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
 /// `.chap-devops/project.yaml` with `.chap-devops/models.yaml` folded in under `models`,
@@ -306,7 +306,7 @@ pub(crate) fn stable_pin(id: &str) -> (String, String) {
         .join(format!("{id}.yaml"));
     let body = std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("reading {}: {e}", path.display()));
-    let doc: Yaml = serde_yaml_ng::from_str(&body).expect("the vendored model file parses");
+    let doc: Yaml = yaml_serde::from_str(&body).expect("the vendored model file parses");
     let version = doc["channels"]["stable"]
         .as_str()
         .unwrap_or_else(|| panic!("{id} has no stable channel"))

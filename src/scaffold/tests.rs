@@ -115,8 +115,7 @@ fn a_shell_service_runs_its_scripts() {
 fn an_mlproject_has_no_chapkit_code() {
     let files = rendered(Template::MlprojectPy, false);
     assert!(!files.iter().any(|(p, _)| *p == "main.py"));
-    let mlproject: serde_yaml_ng::Value =
-        serde_yaml_ng::from_str(file(&files, "MLproject")).unwrap();
+    let mlproject: yaml_serde::Value = yaml_serde::from_str(file(&files, "MLproject")).unwrap();
     assert_eq!(mlproject["name"], "my-model");
     assert_eq!(mlproject["meta_data"]["display_name"], "My Model");
     assert_eq!(mlproject["user_options"]["window"]["default"], 3);
@@ -256,7 +255,6 @@ fn an_author_loses_the_characters_that_end_a_quoted_string() {
         false,
     )
     .unwrap();
-    let mlproject: serde_yaml_ng::Value =
-        serde_yaml_ng::from_str(file(&files, "MLproject")).unwrap();
+    let mlproject: yaml_serde::Value = yaml_serde::from_str(file(&files, "MLproject")).unwrap();
     assert_eq!(mlproject["meta_data"]["author"], "Kari KN Nordmann");
 }

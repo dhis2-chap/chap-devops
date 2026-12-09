@@ -1,8 +1,8 @@
 use crate::common::*;
 use assert_cmd::Command;
 use serde_json::Value as Json;
-use serde_yaml_ng::Value as Yaml;
 use std::path::Path;
+use yaml_serde::Value as Yaml;
 
 /// `init` is hidden inside a deployment, and every way of reaching it there
 /// still works: its help, the refusal that names `--force`, `--force` itself,
@@ -341,7 +341,7 @@ fn backup_create_packs_the_files_without_touching_docker() {
         .output()
         .unwrap();
     let manifest: Json =
-        serde_json::to_value(serde_yaml_ng::from_slice::<Yaml>(&manifest.stdout).unwrap()).unwrap();
+        serde_json::to_value(yaml_serde::from_slice::<Yaml>(&manifest.stdout).unwrap()).unwrap();
     assert_eq!(manifest["schema_version"], 1);
     assert_eq!(manifest["project"], "chapx");
     assert!(manifest["created_at"].as_str().unwrap().ends_with('Z'));

@@ -74,7 +74,7 @@ This file holds the rules that are not derivable from the code.
 
 ## Code
 
-- Rust 2024, clap derive, serde_yaml_ng, ureq 3 (blocking), ratatui. Keep the
+- Rust 2024, clap derive, yaml_serde, ureq 3 (blocking), ratatui. Keep the
   binary static and dependency-light; a server install is Docker plus this
   one file.
 - chap-devops is tested on Linux and macOS; the Windows builds are published

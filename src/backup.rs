@@ -223,7 +223,7 @@ pub struct ManifestComponent {
 
 /// Parse a manifest, saying which archive it came from when it does not parse.
 pub fn parse_manifest(body: &str, archive: &Path) -> Result<Manifest> {
-    let manifest: Manifest = serde_yaml_ng::from_str(body).map_err(|e| {
+    let manifest: Manifest = yaml_serde::from_str(body).map_err(|e| {
         anyhow::anyhow!(
             "{}: its {MANIFEST_MEMBER} is not a chap-devops backup manifest: {e}",
             archive.display()
@@ -245,7 +245,7 @@ pub fn render_manifest(manifest: &Manifest) -> Result<String> {
     Ok(format!(
         "# chap-devops backup manifest. `chap-devops backup restore` reads this; \
          `tar -xzf <archive> -O {MANIFEST_MEMBER}` prints it.\n{}",
-        serde_yaml_ng::to_string(manifest)?
+        yaml_serde::to_string(manifest)?
     ))
 }
 

@@ -195,7 +195,7 @@ fn stage_identity(from: &Path, destination: &str, adopt: bool) -> Result<()> {
     if name.is_empty() || name == archived {
         return Ok(());
     }
-    let mut value: serde_yaml_ng::Value = serde_yaml_ng::from_str(&body)
+    let mut value: yaml_serde::Value = yaml_serde::from_str(&body)
         .map_err(|e| anyhow::anyhow!("reading the archived {}: {e}", path.display()))?;
     let Some(map) = value.as_mapping_mut() else {
         return Ok(());
@@ -206,11 +206,8 @@ fn stage_identity(from: &Path, destination: &str, adopt: bool) -> Result<()> {
         .take_while(|line| line.starts_with('#'))
         .map(|line| format!("{line}\n"))
         .collect::<String>();
-    std::fs::write(
-        &path,
-        format!("{header}{}", serde_yaml_ng::to_string(&value)?),
-    )
-    .map_err(|e| anyhow::anyhow!("writing {}: {e}", path.display()))
+    std::fs::write(&path, format!("{header}{}", yaml_serde::to_string(&value)?))
+        .map_err(|e| anyhow::anyhow!("writing {}: {e}", path.display()))
 }
 
 #[cfg(test)]

@@ -23,7 +23,7 @@ pub(super) fn carried_manual(dir: &Path) -> crate::project::ManualModels {
     let Ok(body) = std::fs::read_to_string(&path) else {
         return Default::default();
     };
-    match serde_yaml_ng::from_str::<Option<crate::project::ManualModels>>(&body) {
+    match yaml_serde::from_str::<Option<crate::project::ManualModels>>(&body) {
         Ok(manual) => manual.unwrap_or_default(),
         Err(e) => {
             crate::output::warn(&format!(

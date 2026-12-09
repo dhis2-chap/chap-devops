@@ -27,7 +27,7 @@ fn the_vendored_snapshot_parses_into_a_registry() {
     };
     let index_yaml = read("registry.yaml");
     let index: model::RegistryIndex =
-        serde_yaml_ng::from_str(&index_yaml).expect("the vendored registry.yaml parses");
+        yaml_serde::from_str(&index_yaml).expect("the vendored registry.yaml parses");
     let files: Vec<(String, String)> = index
         .models
         .iter()
@@ -456,7 +456,7 @@ fn model_url_replaces_the_index_filename() {
 #[test]
 fn a_model_file_that_does_not_parse_is_left_out_and_named() {
     let embedded = registry();
-    let index_yaml = serde_yaml_ng::to_string(&embedded.index).expect("the index serializes");
+    let index_yaml = yaml_serde::to_string(&embedded.index).expect("the index serializes");
     let mut files: Vec<(String, String)> = embedded
         .index
         .models
@@ -465,7 +465,7 @@ fn a_model_file_that_does_not_parse_is_left_out_and_named() {
         .map(|(rel, model)| {
             (
                 rel.clone(),
-                serde_yaml_ng::to_string(model).expect("a model serializes"),
+                yaml_serde::to_string(model).expect("a model serializes"),
             )
         })
         .collect();
@@ -498,7 +498,7 @@ fn a_model_file_that_does_not_parse_is_left_out_and_named() {
 #[test]
 fn a_model_file_with_another_identity_is_left_out_and_named() {
     let embedded = registry();
-    let index_yaml = serde_yaml_ng::to_string(&embedded.index).expect("the index serializes");
+    let index_yaml = yaml_serde::to_string(&embedded.index).expect("the index serializes");
     let mut files: Vec<(String, String)> = embedded
         .index
         .models
@@ -507,16 +507,16 @@ fn a_model_file_with_another_identity_is_left_out_and_named() {
         .map(|(rel, model)| {
             (
                 rel.clone(),
-                serde_yaml_ng::to_string(model).expect("a model serializes"),
+                yaml_serde::to_string(model).expect("a model serializes"),
             )
         })
         .collect();
     let (renamed, _) = files[0].clone();
     files[0].0 = "models/not_its_name.yaml".to_string();
     let mut index: crate::registry::RegistryIndex =
-        serde_yaml_ng::from_str(&index_yaml).expect("the index parses");
+        yaml_serde::from_str(&index_yaml).expect("the index parses");
     index.models[0] = "models/not_its_name.yaml".to_string();
-    let index_yaml = serde_yaml_ng::to_string(&index).expect("the index serializes");
+    let index_yaml = yaml_serde::to_string(&index).expect("the index serializes");
 
     let r = Registry::parse(
         DEFAULT_REGISTRY_URL,

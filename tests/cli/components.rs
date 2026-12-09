@@ -1,7 +1,7 @@
 use crate::common::*;
 use predicates::prelude::PredicateBooleanExt;
 use serde_json::Value as Json;
-use serde_yaml_ng::Value as Yaml;
+use yaml_serde::Value as Yaml;
 
 /// A server that answers a component's port the way a running OCS would, on a
 /// port of its own.
@@ -913,7 +913,7 @@ fn init_source_builds_chap_core_from_a_checkout() {
         "aarch64" => "linux/arm64",
         _ => "linux/amd64",
     };
-    let doc: serde_yaml_ng::Value = serde_yaml_ng::from_str(&chap_devops).expect("YAML");
+    let doc: yaml_serde::Value = yaml_serde::from_str(&chap_devops).expect("YAML");
     assert_eq!(doc["services"]["chap"]["platform"].as_str(), Some(native));
     assert!(
         doc["services"]["worker"].get("platform").is_none(),
@@ -1119,7 +1119,7 @@ fn docker_accepts_a_deployment_with_both_components() {
         String::from_utf8_lossy(&out.stderr)
     );
 
-    let merged: Yaml = serde_yaml_ng::from_slice(&out.stdout).expect("config is YAML");
+    let merged: Yaml = yaml_serde::from_slice(&out.stdout).expect("config is YAML");
     let ocs = &merged["services"]["ocs"];
     assert_eq!(ocs["ports"][0]["published"].as_str(), Some("8790"));
     assert_eq!(ocs["ports"][0]["target"].as_u64(), Some(9000));

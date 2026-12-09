@@ -6,7 +6,7 @@ fn parse_all() -> Vec<Model> {
         .iter()
         .filter(|(name, _)| *name != "registry.yaml")
         .map(|(name, body)| {
-            serde_yaml_ng::from_str::<Model>(body)
+            yaml_serde::from_str::<Model>(body)
                 .unwrap_or_else(|e| panic!("{name} failed to parse: {e}"))
         })
         .collect()
@@ -23,7 +23,7 @@ fn model(id: &str) -> Model {
 fn vendored_index_parses() {
     let (name, body) = embedded::files()[0];
     assert_eq!(name, "registry.yaml");
-    let index: RegistryIndex = serde_yaml_ng::from_str(body).expect("registry.yaml parses");
+    let index: RegistryIndex = yaml_serde::from_str(body).expect("registry.yaml parses");
     assert_eq!(index.schema_version, 2);
     assert_eq!(index.models.len(), 7);
     assert!(index.models.iter().all(|p| p.starts_with("models/")));
@@ -298,7 +298,7 @@ fn resolve_carries_the_digest_and_refuses_a_malformed_one() {
 /// A marketplace file without digests still parses: the field is optional.
 #[test]
 fn a_version_without_a_digest_parses() {
-    let v: Version = serde_yaml_ng::from_str(
+    let v: Version = yaml_serde::from_str(
         "version: 1.0.0\ncommit: 1111111111111111111111111111111111111111\n\
          image_tag: sha-1111111\nchapkit: \">=2\"\nstatus: verified\n",
     )

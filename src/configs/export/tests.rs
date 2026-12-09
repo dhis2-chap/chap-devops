@@ -67,7 +67,7 @@ fn an_export_reads_back_as_a_marketplace_entry_with_the_same_values() {
     struct Entry {
         configurations: BTreeMap<String, Configuration>,
     }
-    let read: Entry = serde_yaml_ng::from_str(&yaml).expect("the marketplace format");
+    let read: Entry = yaml_serde::from_str(&yaml).expect("the marketplace format");
     assert_eq!(read.configurations.len(), out.len());
     for (name, configuration) in &out {
         assert_eq!(

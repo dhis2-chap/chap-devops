@@ -11,10 +11,10 @@ mod marketplace;
 
 use assert_cmd::Command;
 use serde_json::Value as Json;
-use serde_yaml_ng::Value as Yaml;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
+use yaml_serde::Value as Yaml;
 
 /// A cache directory plus the directory the projects are written into.
 struct Sandbox {
@@ -197,13 +197,13 @@ fn manifest(archive: &Path) -> Json {
         .output()
         .expect("tar is on PATH");
     assert!(out.status.success(), "reading the manifest");
-    serde_json::to_value(serde_yaml_ng::from_slice::<Yaml>(&out.stdout).unwrap()).unwrap()
+    serde_json::to_value(yaml_serde::from_slice::<Yaml>(&out.stdout).unwrap()).unwrap()
 }
 
 /// `.chap-devops/project.yaml` as JSON.
 fn state(dir: &Path) -> Json {
     let body = read(&dir.join(".chap-devops/project.yaml"));
-    serde_json::to_value(serde_yaml_ng::from_str::<Yaml>(&body).unwrap()).unwrap()
+    serde_json::to_value(yaml_serde::from_str::<Yaml>(&body).unwrap()).unwrap()
 }
 
 /// The compose project name a deployment records.
@@ -217,7 +217,7 @@ fn identity(dir: &Path) -> String {
 /// The top-level `name:` of a rendered compose file.
 fn compose_name(dir: &Path, file: &str) -> String {
     let body = read(&dir.join(file));
-    serde_yaml_ng::from_str::<Yaml>(&body).unwrap()["name"]
+    yaml_serde::from_str::<Yaml>(&body).unwrap()["name"]
         .as_str()
         .expect("a name: key")
         .to_string()
