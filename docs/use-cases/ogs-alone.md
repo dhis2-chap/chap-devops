@@ -147,9 +147,9 @@ curl -X POST http://localhost:8790/result -H 'Content-Type: application/json' -o
       "arguments": {"data": {"from_node": "load"}, "format": "NetCDF"}, "result": true}}}}'
 ```
 
-`GET /datasets/ID/download` answers `409` for data OGS keeps in its default
-storage; `/result` is the way out. Both calls above still work on a read-only
-instance, which refuses ingestion but not reading.
+`/result` is the way to get data out. A read-only instance answers `401` to it,
+because OGS refuses every computation without a token; see
+[Read-only instances](../components.md#read-only-instances).
 
 ## As a server
 
