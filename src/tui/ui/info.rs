@@ -173,7 +173,7 @@ fn component_info_lines<'a>(app: &App, width: usize, theme: &Theme) -> Vec<Line<
             theme,
             "config",
             &format!(
-                "{}/{} · yours to edit; chap-devops changes only its read_only and plugins_dir keys",
+                "{}/{} · yours to edit; chap-devops changes only its authentication, storage and plugins_dir keys",
                 crate::components::OGS_DIR,
                 crate::components::OGS_CONFIG_FILE
             ),

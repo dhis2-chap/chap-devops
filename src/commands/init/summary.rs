@@ -2,7 +2,7 @@
 
 use super::chap_core::ChapCore;
 use super::env::{EnvAction, Secrets};
-use crate::components::{Components, DHIS2_FIRST_START_NOTE, S3_SOON_NOTE, S3_WITHOUT_OGS_NOTE};
+use crate::components::{Components, DHIS2_FIRST_START_NOTE, S3_OPTION_NOTE, S3_WITHOUT_OGS_NOTE};
 use crate::compose::ApplyReport;
 use crate::output::Report;
 use crate::project::{CHAP_TAG_ENV_VAR, Project};
@@ -159,7 +159,7 @@ pub(super) fn summary(
         }
     }
     if components.ogs.enabled && !components.s3.enabled {
-        lines.hint(S3_SOON_NOTE);
+        lines.hint(S3_OPTION_NOTE);
     }
     // The same soft dependency the other way round, in the same words
     // `components enable s3` uses: a store with nothing to put in it.

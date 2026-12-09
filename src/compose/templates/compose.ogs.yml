@@ -25,11 +25,8 @@ services:
       {{ var }}:
 {% endfor %}
 {% if s3 %}
-      # Forward-looking: OGS does not read these yet.
-      S3_ENDPOINT: http://s3:{{ s3_port }}
       {{ s3_access_key_var }}: ${ {{- s3_access_key_var }}:-}
       {{ s3_secret_key_var }}: ${ {{- s3_secret_key_var }}:-}
-      S3_BUCKET: {{ s3_bucket }}
 {% endif %}
     volumes:
       - ./{{ config_path }}:/app/geoservice.yaml:ro
@@ -39,6 +36,11 @@ services:
       - type: volume
         source: {{ volume }}
         target: /app/data
+{% if s3 %}
+    depends_on:
+      s3-init:
+        condition: service_completed_successfully
+{% endif %}
 
 volumes:
   {{ volume }}: {}

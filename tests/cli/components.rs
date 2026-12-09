@@ -79,13 +79,13 @@ fn init_with_ogs_writes_the_component_and_its_scaffold() {
     assert_eq!(svc["expose"][0].as_str(), Some("9000"));
     assert_eq!(svc["ports"][0].as_str(), Some("8790:9000"));
     assert!(svc.get("platform").is_none());
-    assert!(svc["environment"].get("S3_ENDPOINT").is_none());
-    // The five dataset credentials are always passed, empty until .env has
+    assert!(svc["environment"].get("S3_ACCESS_KEY").is_none());
+    assert!(svc.get("depends_on").is_none());
+    // The four dataset credentials are always passed, empty until .env has
     // them, and so is the base URL: OGS reads an empty value as absent.
     let env_block = &svc["environment"];
     for var in [
-        "ECMWF_DATASTORES_URL",
-        "ECMWF_DATASTORES_KEY",
+        "CDS_API_KEY",
         "EDH_API_KEY",
         "CDSE_S3_ACCESS_KEY",
         "CDSE_S3_SECRET_KEY",
@@ -113,17 +113,14 @@ fn init_with_ogs_writes_the_component_and_its_scaffold() {
     assert!(env.contains("\n# OGS_IMAGE_TAG=main\n"), "{env}");
     assert!(
         env.contains(
-            "\n# OGS data sources (optional): ERA5-Land needs one or both of ECMWF_DATASTORES_*\n\
-             # and EDH_API_KEY, per dataset; WorldPop and CHIRPS3 need none.\n"
+            "\n# OGS data sources (optional): ERA5-Land daily, ERA5-Heat and land cover need\n\
+             # CDS_API_KEY; ERA5-Land monthly and normals need EDH_API_KEY; CLMS NDVI\n\
+             # needs CDSE_S3_*. WorldPop and CHIRPS3 need none.\n"
         ),
         "{env}"
     );
-    assert!(
-        env.contains("\n# ECMWF_DATASTORES_URL=https://cds.climate.copernicus.eu/api\n"),
-        "{env}"
-    );
     for var in [
-        "ECMWF_DATASTORES_KEY",
+        "CDS_API_KEY",
         "EDH_API_KEY",
         "CDSE_S3_ACCESS_KEY",
         "CDSE_S3_SECRET_KEY",
@@ -183,7 +180,11 @@ fn enabling_the_object_store_adds_its_file_its_secrets_and_the_ogs_variables() {
         .assert()
         .success()
         .stdout(predicates::str::contains("enabled s3"))
-        .stdout(predicates::str::contains("hint: wrote compose.s3.yml"));
+        .stdout(predicates::str::contains("hint: wrote compose.s3.yml"))
+        // OGS was there first, so its datasets move to the bucket, uncopied.
+        .stderr(predicates::str::contains(
+            "warning: OGS keeps its datasets in the S3 bucket from its next start",
+        ));
 
     assert!(dir.join("compose.s3.yml").is_file());
     let s3 = yaml(&dir.join("compose.s3.yml"));
@@ -196,11 +197,20 @@ fn enabling_the_object_store_adds_its_file_its_secrets_and_the_ogs_variables() {
     assert!(svc.get("ports").is_none(), "internal by default");
     assert!(s3["services"]["s3-init"].is_mapping());
 
-    // OGS is re-rendered with the (forward-looking) S3 variables.
+    // OGS is re-rendered with the two keys, and waits for the bucket.
     let ogs = yaml(&dir.join("compose.ogs.yml"));
     let env = &ogs["services"]["ogs"]["environment"];
-    assert_eq!(env["S3_ENDPOINT"].as_str(), Some("http://s3:9000"));
-    assert_eq!(env["S3_BUCKET"].as_str(), Some("ogs"));
+    assert_eq!(env["S3_ACCESS_KEY"].as_str(), Some("${S3_ACCESS_KEY:-}"));
+    assert_eq!(
+        ogs["services"]["ogs"]["depends_on"]["s3-init"]["condition"].as_str(),
+        Some("service_completed_successfully")
+    );
+    // And its instance config keeps `catalog/` in the store's bucket.
+    let storage = &yaml(&dir.join("ogs/geoservice.yaml"))["storage"];
+    assert_eq!(storage["backend"].as_str(), Some("s3"));
+    assert_eq!(storage["bucket"].as_str(), Some("ogs"));
+    assert_eq!(storage["endpoint"].as_str(), Some("http://s3:9000"));
+    assert_eq!(storage["access_key_id"].as_str(), Some("${S3_ACCESS_KEY}"));
 
     // The credentials are generated once and land in .env, nowhere else.
     let body = sandbox.env();
@@ -497,7 +507,7 @@ fn ogs_can_be_put_behind_a_proxy_and_made_read_only() {
         .stdout(predicates::str::contains(
             "reached through the proxy at https://climate.example.org",
         ))
-        .stdout(predicates::str::contains("read_only: true"))
+        .stdout(predicates::str::contains("authentication: {enabled: true}"))
         // Not a plain `chap-devops restart`: the config is a bind mount, so compose
         // compares nothing that changed and recreates nothing.
         .stdout(predicates::str::contains(
@@ -516,7 +526,10 @@ fn ogs_can_be_put_behind_a_proxy_and_made_read_only() {
 
     // The instance config: one key added, the rest of the file untouched.
     let config = read(&dir.join("ogs/geoservice.yaml"));
-    assert!(config.ends_with("read_only: true\n"), "{config}");
+    assert!(
+        config.ends_with("authentication: {enabled: true}\n"),
+        "{config}"
+    );
     assert!(config.contains("laos-geoservice"), "{config}");
 
     // And both facts in the record and in `status --json`.
@@ -565,7 +578,10 @@ fn ogs_can_be_put_behind_a_proxy_and_made_read_only() {
         .stdout(predicates::str::contains("chap-devops restart").not());
     assert_eq!(
         read(&dir.join("ogs/geoservice.yaml")),
-        config.replace("read_only: true", "read_only: false")
+        config.replace(
+            "authentication: {enabled: true}",
+            "authentication: {enabled: false}"
+        )
     );
     assert_eq!(
         yaml(&dir.join(".chap-devops/components.yaml"))["ogs"]["read_only"],
@@ -701,11 +717,16 @@ fn disabling_a_component_removes_its_file_and_its_place_in_the_f_list() {
         Yaml::Bool(false)
     );
 
-    // Enabling it again restores the file and keeps the config that is there.
+    // Enabling it again restores the file and keeps the config that is there:
+    // only the `storage` line for the store that is still on is added.
     std::fs::write(dir.join("ogs/geoservice.yaml"), "id: mine\n").unwrap();
     sandbox.components(&["enable", "ogs"]).assert().success();
     assert!(dir.join("compose.ogs.yml").is_file());
-    assert_eq!(read(&dir.join("ogs/geoservice.yaml")), "id: mine\n");
+    let config = read(&dir.join("ogs/geoservice.yaml"));
+    assert!(
+        config.starts_with("id: mine\n\nstorage: {backend: s3,"),
+        "{config}"
+    );
 }
 
 #[test]
@@ -1296,4 +1317,34 @@ fn init_refuses_an_ogs_bbox_or_country_it_cannot_use() {
         .failure()
         .stderr(predicates::str::contains("not an ISO 3166-1 alpha-3 code"));
     assert!(!sandbox.project().exists());
+}
+
+/// An `authentication` block with the operator's tokens in it is theirs:
+/// `--read-only` cannot turn it into one line, so it says what to edit.
+#[test]
+fn read_only_leaves_an_authentication_block_of_the_operator_alone() {
+    let sandbox = Sandbox::new();
+    let dir = sandbox.project();
+    sandbox
+        .init(&["--models", "none", "--with", "ogs"])
+        .assert()
+        .success();
+    let path = dir.join("ogs/geoservice.yaml");
+    let block = "id: mine\nauthentication:\n  tokens:\n    - id: caps\n";
+    std::fs::write(&path, block).unwrap();
+
+    sandbox
+        .components(&["enable", "ogs", "--read-only"])
+        .assert()
+        .success()
+        .stderr(predicates::str::contains(
+            "warning: ogs/geoservice.yaml has an authentication block of your own, so chap-devops \
+             did not change it; set `enabled: true` in that block",
+        ));
+    assert_eq!(read(&path), block);
+    assert_eq!(
+        yaml(&dir.join(".chap-devops/components.yaml"))["ogs"]["read_only"],
+        Yaml::Bool(false),
+        "the record follows the file, which did not change"
+    );
 }

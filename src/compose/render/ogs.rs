@@ -6,7 +6,7 @@ use super::{fill, normalize_newlines, render_template};
 use crate::components::{
     OGS_BASE_URL_ENV_VAR, OGS_COMPUTE_ENV_VARS, OGS_CONFIG_FILE, OGS_CONTAINER_PORT,
     OGS_DATA_SOURCE_ENV_VARS, OGS_DIR, OGS_IMAGE, OGS_PLUGINS_DIR, OGS_PLUGINS_TARGET,
-    OGS_TAG_ENV_VAR, S3_ACCESS_KEY_ENV_VAR, S3_BUCKET, S3_CONTAINER_PORT, S3_IMAGE,
+    OGS_TAG_ENV_VAR, S3_ACCESS_KEY_ENV_VAR, S3_BUCKET, S3_CONTAINER_PORT, S3_IMAGE, S3_REGION,
     S3_SECRET_KEY_ENV_VAR, S3_TAG_ENV_VAR,
 };
 use crate::compose::spec::{OgsConfigSpec, OgsSpec, S3Spec};
@@ -26,9 +26,6 @@ static OGS_CONFIG_TEMPLATE: LazyLock<String> =
 pub const OGS_VOLUME: &str = "ogs_data";
 /// Named volume holding the object store's data directory.
 pub const S3_VOLUME: &str = "s3_data";
-/// Region the bucket request is signed for. RustFS ignores it, but SigV4 has
-/// to name one.
-const S3_REGION: &str = "us-east-1";
 
 /// The marker line the scaffolded `ogs/geoservice.yaml` carries while it
 /// still holds OGS's example values.
@@ -44,13 +41,12 @@ pub const OGS_EXAMPLE_MARKER: &str =
 /// component records one, so an instance behind a reverse proxy is `expose`d on
 /// the compose network and nowhere else. The plugin mount appears only when the
 /// project has an `ogs/plugins/` to mount, since compose fails to start a
-/// service whose bind source does not exist. And the `S3_*` block only appears
-/// when the `s3` component is on: OGS does not read those variables yet - it is
-/// about to - so they are written as forward-looking settings with a comment
-/// that says as much, rather than being left out until the day the contract
-/// lands.
+/// service whose bind source does not exist. And the `S3_*` keys appear only
+/// when the `s3` component is on: the `storage` line that `sync` writes in
+/// `ogs/geoservice.yaml` reads them, and OGS then waits for `s3-init` to make
+/// the bucket.
 ///
-/// The five dataset credential variables are unconditional, all of them
+/// The four dataset credential variables are unconditional, all of them
 /// `${VAR:-}`. OGS reads each one as `os.getenv(...) or <the file>`, so an empty
 /// value is one it does not have: passing them always costs a deployment that
 /// sets none of them nothing, and means the operator only ever has to put a
@@ -71,10 +67,8 @@ pub fn render_ogs(spec: &OgsSpec) -> String {
             data_source_vars => OGS_DATA_SOURCE_ENV_VARS.to_vec(),
             compute_vars => OGS_COMPUTE_ENV_VARS.to_vec(),
             s3 => spec.s3,
-            s3_port => S3_CONTAINER_PORT,
             s3_access_key_var => S3_ACCESS_KEY_ENV_VAR,
             s3_secret_key_var => S3_SECRET_KEY_ENV_VAR,
-            s3_bucket => S3_BUCKET,
             config_path => format!("{OGS_DIR}/{OGS_CONFIG_FILE}"),
             plugins => spec.plugins,
             plugins_path => format!("{OGS_DIR}/{OGS_PLUGINS_DIR}"),

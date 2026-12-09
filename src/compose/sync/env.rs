@@ -87,7 +87,7 @@ fn component_env_sections(components: &Components, body: &str) -> Result<Vec<Str
     // The heading wraps at 80 columns, unlike the notes this same fact is
     // printed in: a note scrolls past in a terminal, and `.env` is opened in an
     // editor. Neither line is what decides whether the section is already here -
-    // that is `mentions_var` over the five variables below - so a deployment
+    // that is `mentions_var` over the four variables below - so a deployment
     // whose `.env` carries the one-line heading this replaced is left alone
     // exactly as one carrying this heading is.
     if components.ogs.enabled
@@ -96,16 +96,12 @@ fn component_env_sections(components: &Components, body: &str) -> Result<Vec<Str
             .any(|var| mentions_var(body, var))
     {
         let mut section = String::from(
-            "# OGS data sources (optional): ERA5-Land needs one or both of ECMWF_DATASTORES_*\n\
-             # and EDH_API_KEY, per dataset; WorldPop and CHIRPS3 need none.\n",
+            "# OGS data sources (optional): ERA5-Land daily, ERA5-Heat and land cover need\n\
+             # CDS_API_KEY; ERA5-Land monthly and normals need EDH_API_KEY; CLMS NDVI\n\
+             # needs CDSE_S3_*. WorldPop and CHIRPS3 need none.\n",
         );
         for var in OGS_DATA_SOURCE_ENV_VARS {
-            let value = if *var == "ECMWF_DATASTORES_URL" {
-                crate::components::OGS_ECMWF_URL
-            } else {
-                ""
-            };
-            section.push_str(&format!("# {var}={value}\n"));
+            section.push_str(&format!("# {var}=\n"));
         }
         sections.push(section);
     }

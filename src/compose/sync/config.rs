@@ -1,9 +1,11 @@
 //! The instance configs sync scaffolds, `ogs/geoservice.yaml` and
-//! `dhis2/dhis.conf`, and the single keys it edits in the OGS one.
+//! `dhis2/dhis.conf`, and the single keys it edits in the OGS one:
+//! `authentication`, `storage` and `plugins_dir`.
 
 use crate::components::{
-    DHIS2_CONFIG_FILE, DHIS2_DIR, OGS_CONFIG_FILE, OGS_DIR, OGS_PLUGINS_KEY, OGS_PLUGINS_TARGET,
-    OGS_READ_ONLY_KEY,
+    DHIS2_CONFIG_FILE, DHIS2_DIR, OGS_AUTH_KEY, OGS_CONFIG_FILE, OGS_DIR, OGS_PLUGINS_KEY,
+    OGS_PLUGINS_TARGET, OGS_STORAGE_KEY, S3_ACCESS_KEY_ENV_VAR, S3_BUCKET, S3_CONTAINER_PORT,
+    S3_REGION, S3_SECRET_KEY_ENV_VAR,
 };
 use crate::compose::render::{render_dhis2_config, render_ogs_config};
 use crate::compose::spec::{Dhis2ConfigSpec, OgsConfigSpec};
@@ -104,6 +106,9 @@ pub enum KeyEdit {
     Rewritten,
     /// The file did not have the key, so it was added at the end.
     Appended,
+    /// The key starts a block of lines the operator wrote, so it was left
+    /// alone: one line cannot replace a block without losing what is in it.
+    Kept,
 }
 
 /// Set one top-level key of an OGS instance config, and nothing else.
@@ -118,12 +123,19 @@ pub enum KeyEdit {
 /// block is not mistaken for this one, and neither is a commented line: the
 /// commented `# read_only: true` that a note explains is still only a note.
 /// A trailing comment on the line survives the rewrite.
+///
+/// A key whose value is on the lines below it, such as an `authentication:`
+/// block with tokens in it, is the operator's: it is left as it is, and the
+/// result is [`KeyEdit::Kept`].
 pub fn set_config_key(body: &str, key: &str, value: &str) -> (String, KeyEdit) {
     let wanted = format!("{key}: {value}");
     let mut out = String::with_capacity(body.len() + wanted.len() + 2);
     let mut edit = KeyEdit::Appended;
     for line in body.lines() {
         match top_level_value(line, key) {
+            Some(rest) if edit == KeyEdit::Appended && is_block(rest) => {
+                return (body.to_string(), KeyEdit::Kept);
+            }
             Some(rest) if edit == KeyEdit::Appended => {
                 // The operator's comment on this line says why the value is
                 // what it is, so it comes across with its own spacing.
@@ -158,6 +170,13 @@ pub fn has_config_key(body: &str, key: &str) -> bool {
         .any(|line| top_level_value(line, key).is_some())
 }
 
+/// Whether the text after `key:` leaves the value to the lines below it.
+fn is_block(rest: &str) -> bool {
+    rest[..rest.len() - trailing_comment(rest).len()]
+        .trim()
+        .is_empty()
+}
+
 /// The inline comment of a value, whitespace and all, or `""`.
 ///
 /// YAML needs whitespace before an inline `#`, which is also what tells one
@@ -185,21 +204,89 @@ fn top_level_value<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     line.strip_prefix(key)?.strip_prefix(':')
 }
 
-/// Write `read_only` into `ogs/geoservice.yaml`.
+/// The `authentication` value that makes OGS read-only, or writable.
+///
+/// With authentication on and no tokens, OGS serves every read and refuses
+/// every change. `enabled: false` turns that off again.
+pub fn read_only_value(read_only: bool) -> &'static str {
+    match read_only {
+        true => "{enabled: true}",
+        false => "{enabled: false}",
+    }
+}
+
+/// Make OGS read-only or writable through `authentication` in
+/// `ogs/geoservice.yaml`.
 ///
 /// Returns `None` when there is no file to edit, which is the case a caller
-/// reports rather than fails on: the component may not be enabled yet.
+/// reports rather than fails on: the component may not be enabled yet. A file
+/// without the key is already writable, so `false` adds nothing to it.
 pub fn set_read_only(dir: &Path, read_only: bool) -> Result<Option<KeyEdit>> {
     let path = dir.join(OGS_DIR).join(OGS_CONFIG_FILE);
     let Ok(body) = std::fs::read_to_string(&path) else {
         return Ok(None);
     };
-    let (out, edit) = set_config_key(&body, OGS_READ_ONLY_KEY, &read_only.to_string());
-    if edit == KeyEdit::Unchanged {
+    if !read_only && !has_config_key(&body, OGS_AUTH_KEY) {
+        return Ok(Some(KeyEdit::Unchanged));
+    }
+    let (out, edit) = set_config_key(&body, OGS_AUTH_KEY, read_only_value(read_only));
+    if matches!(edit, KeyEdit::Unchanged | KeyEdit::Kept) {
         return Ok(Some(edit));
     }
     std::fs::write(&path, out).map_err(|e| anyhow::anyhow!("writing {}: {e}", path.display()))?;
     Ok(Some(edit))
+}
+
+/// The `storage` value that puts `catalog/` in the bucket of the `s3`
+/// component. OGS fills in the two `${...}` from its environment.
+pub fn s3_storage_value() -> String {
+    format!(
+        "{{backend: s3, bucket: {S3_BUCKET}, endpoint: \"http://s3:{S3_CONTAINER_PORT}\", \
+         region: {S3_REGION}, access_key_id: \"${{{S3_ACCESS_KEY_ENV_VAR}}}\", \
+         secret_access_key: \"${{{S3_SECRET_KEY_ENV_VAR}}}\"}}"
+    )
+}
+
+/// The `storage` value that keeps `catalog/` in the data folder.
+pub const LOCAL_STORAGE_VALUE: &str = "{backend: local}";
+
+/// Keep `storage` in the OGS instance config in step with the `s3` component.
+///
+/// With the store on, `catalog/` goes in its bucket. With it off, a file that
+/// names the store's bucket goes back to the data folder, and a file without
+/// the key is left without it. A `storage` value of the operator's own, other
+/// than ours, is theirs and stays. Returns the path when the file was (or with
+/// `check`, would be) changed.
+pub(super) fn ensure_storage_key(project: &Project, check: bool) -> Result<Option<PathBuf>> {
+    let components = &project.state.components;
+    if !components.ogs.enabled {
+        return Ok(None);
+    }
+    let path = project.ogs_config_path();
+    let Ok(body) = std::fs::read_to_string(&path) else {
+        return Ok(None);
+    };
+    let s3 = s3_storage_value();
+    let wanted = match components.s3.enabled {
+        true => s3.as_str(),
+        false
+            if body
+                .lines()
+                .any(|line| top_level_value(line, OGS_STORAGE_KEY).map(str::trim) == Some(&s3)) =>
+        {
+            LOCAL_STORAGE_VALUE
+        }
+        false => return Ok(None),
+    };
+    let (out, edit) = set_config_key(&body, OGS_STORAGE_KEY, wanted);
+    if matches!(edit, KeyEdit::Unchanged | KeyEdit::Kept) {
+        return Ok(None);
+    }
+    if check {
+        return Ok(Some(path));
+    }
+    std::fs::write(&path, out).map_err(|e| anyhow::anyhow!("writing {}: {e}", path.display()))?;
+    Ok(Some(path))
 }
 
 /// Point the instance config at the mounted plugin directory when the project

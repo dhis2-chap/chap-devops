@@ -116,12 +116,10 @@ pub fn disable(ctx: &Ctx, args: &ComponentsDisableArgs) -> Result<()> {
             notes.push(Note::hint(DHIS2_CONNECT_FORGOTTEN));
         }
     }
-    // The store going takes the `S3_*` block out of `compose.ogs.yml`, which is
-    // a change to a service this command was not asked about. Only on the run
-    // that took it: a store that was already off left OGS without those
-    // variables long ago.
+    // The store going sends OGS back to its data folder, which hides the
+    // datasets in the bucket. Only on the run that took it.
     if disabled_between(&before, &after).contains(&Component::S3) && after.ogs.enabled {
-        notes.push(Note::hint(S3_LEAVES_OGS_NOTE));
+        notes.push(Note::warning(S3_LEAVES_OGS_NOTE));
     }
     let report = ChangeReport {
         name: component.name().to_string(),

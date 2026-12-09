@@ -59,8 +59,13 @@ pub const OGS_PLUGINS_DIR: &str = "plugins";
 pub const OGS_PLUGINS_TARGET: &str = "/app/plugins";
 /// The instance config key naming the plugin directory.
 pub const OGS_PLUGINS_KEY: &str = "plugins_dir";
-/// The instance config key that turns ingestion over HTTP off.
-pub const OGS_READ_ONLY_KEY: &str = "read_only";
+/// The instance config key that makes OGS read-only: with
+/// `authentication: {enabled: true}` and no tokens, anyone can read and
+/// nobody can change anything. OGS refuses the old `read_only` key.
+pub const OGS_AUTH_KEY: &str = "authentication";
+/// The instance config key that says where OGS keeps `catalog/`: its data
+/// folder, or a bucket of the `s3` component.
+pub const OGS_STORAGE_KEY: &str = "storage";
 
 /// Image OGS is deployed from. No release tags are published yet, so the
 /// default pin is the moving `main` tag.
@@ -82,28 +87,18 @@ pub const OGS_BASE_URL_ENV_VAR: &str = "GEOSERVICE_BASE_URL";
 /// The dataset credential variables an OGS deployment is given, in the order
 /// they are written and reported.
 ///
-/// `ECMWF_DATASTORES_*` is the Copernicus Climate Data Store and `EDH_API_KEY`
-/// is the Earth Data Hub. They are not alternatives: the ERA5-Land monthly
-/// datasets come from the store alone, the 1991-2020 day-of-year normals from
-/// the hub alone, and every daily dataset reads both, choosing per period, so a
-/// daily ingestion reaching into the present needs both accounts. `CDSE_S3_*` is
-/// the Copernicus Data Space Ecosystem, for the CLMS GPP dataset plugin - which
-/// is the operator's own, in `ogs/plugins/`, not part of OGS. WorldPop and
-/// CHIRPS3 are public and need none of them. `docs/components.md` maps each
-/// dataset family to the account it needs.
+/// `CDS_API_KEY` is the Copernicus Climate Data Store: the ERA5-Land daily
+/// datasets, ERA5-Heat and ESA CCI land cover. `EDH_API_KEY` is the DestinE
+/// Earth Data Hub: the ERA5-Land monthly datasets and daily normals, and the
+/// Copernicus DEM. `CDSE_S3_*` is the Copernicus Data Space Ecosystem, for
+/// CLMS NDVI. WorldPop and CHIRPS3 are public and need none of them.
+/// `docs/components.md` maps each dataset family to the account it needs.
 ///
-/// Each of the five is read as `os.getenv(...) or <a credentials file>`, so a
-/// variable that arrives empty is a variable nothing has: the compose file can
-/// pass all five unconditionally and a deployment that sets none behaves exactly
-/// as one whose compose file never mentioned them. Which code does the reading
-/// differs, and only one of them is OGS: the `ecmwf-datastores-client` library
-/// OGS calls reads `ECMWF_DATASTORES_*` and falls back to `~/.ecmwfdatastoresrc`,
-/// OGS itself reads `EDH_API_KEY` and falls back to `~/.netrc`, and the GPP
-/// plugin reads `CDSE_S3_*` and falls back to the `[cdse]` profile in
-/// `~/.aws/credentials`.
+/// OGS treats an empty variable as an unset one, so the compose file passes
+/// all four unconditionally, and a deployment that sets none behaves as one
+/// whose compose file never mentioned them.
 pub const OGS_DATA_SOURCE_ENV_VARS: &[&str] = &[
-    "ECMWF_DATASTORES_URL",
-    "ECMWF_DATASTORES_KEY",
+    "CDS_API_KEY",
     "EDH_API_KEY",
     "CDSE_S3_ACCESS_KEY",
     "CDSE_S3_SECRET_KEY",
@@ -118,11 +113,6 @@ pub const OGS_COMPUTE_ENV_VARS: &[&str] = &[
     "TOKIO_WORKER_THREADS",
 ];
 
-/// The Copernicus Climate Data Store endpoint, as the commented `.env`
-/// placeholder carries it: the one data source variable with a value worth
-/// pre-filling, since it is the same for everyone.
-pub const OGS_ECMWF_URL: &str = "https://cds.climate.copernicus.eu/api";
-
 /// Image the `s3` component runs: RustFS, an S3-compatible object store.
 pub const S3_IMAGE: &str = "rustfs/rustfs";
 /// Tag `s3` follows unless `.env` pins another.
@@ -136,6 +126,9 @@ pub const S3_ACCESS_KEY_ENV_VAR: &str = "S3_ACCESS_KEY";
 pub const S3_SECRET_KEY_ENV_VAR: &str = "S3_SECRET_KEY";
 /// Bucket the one-shot init service creates for OGS.
 pub const S3_BUCKET: &str = "ogs";
+/// Region the bucket is signed for. RustFS ignores it, but SigV4 has to name
+/// one, and OGS sends it too.
+pub const S3_REGION: &str = "us-east-1";
 
 /// Directory, relative to the project, holding the DHIS2 instance config.
 pub const DHIS2_DIR: &str = "dhis2";

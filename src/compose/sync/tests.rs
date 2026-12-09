@@ -342,7 +342,7 @@ fn the_object_store_reaches_the_ogs_file_as_well() {
     let (dir, mut project, registry) = project_with_components(components);
 
     assert!(dir.path().join(S3_COMPOSE).is_file());
-    assert!(read(&dir.path().join(OGS_COMPOSE)).contains("S3_ENDPOINT: http://s3:9000"));
+    assert!(read(&dir.path().join(OGS_COMPOSE)).contains("S3_ACCESS_KEY: ${S3_ACCESS_KEY:-}"));
     assert_eq!(
         project.state.compose_files,
         vec![
@@ -353,13 +353,52 @@ fn the_object_store_reaches_the_ogs_file_as_well() {
             "compose.marketplace.yml"
         ]
     );
+    // The instance config sends `catalog/` to the store's bucket.
+    let config = read(&project.ogs_config_path());
+    assert!(
+        config.ends_with(&format!(
+            "\nstorage: {}\n",
+            super::config::s3_storage_value()
+        )),
+        "{config}"
+    );
+    assert!(!sync(&mut project, &registry, true).unwrap().drift);
 
-    // Taking the store away rewrites the OGS file without those lines.
+    // Taking the store away rewrites the OGS file without those lines, and
+    // sends `catalog/` back to the data folder.
     project.state.components.s3.enabled = false;
     let report = sync(&mut project, &registry, false).unwrap();
     assert_eq!(names(&report.removed), vec![S3_COMPOSE]);
     assert!(names(&report.written).contains(&OGS_COMPOSE.to_string()));
-    assert!(!read(&dir.path().join(OGS_COMPOSE)).contains("S3_ENDPOINT"));
+    assert!(!read(&dir.path().join(OGS_COMPOSE)).contains("\n      S3_ACCESS_KEY:"));
+    assert!(read(&project.ogs_config_path()).ends_with("\nstorage: {backend: local}\n"));
+    assert!(!sync(&mut project, &registry, true).unwrap().drift);
+}
+
+/// A `storage` value of the operator's own is theirs: a bucket they chose,
+/// or a block, stays as they wrote it when the store goes away.
+#[test]
+fn an_operator_storage_value_is_left_alone() {
+    let mut components = Components::default();
+    components.ogs.enabled = true;
+    let (_dir, mut project, registry) = project_with_components(components);
+    let path = project.ogs_config_path();
+    for mine in [
+        "id: mine\nstorage: {backend: s3, bucket: theirs}\n",
+        "id: mine\nstorage:\n  backend: s3\n  bucket: theirs\n",
+    ] {
+        std::fs::write(&path, mine).unwrap();
+        assert!(!sync(&mut project, &registry, true).unwrap().drift);
+        sync(&mut project, &registry, false).unwrap();
+        assert_eq!(read(&path), mine);
+    }
+    // And with the store on, a block is still not replaced by one line.
+    project.state.components.s3.enabled = true;
+    sync(&mut project, &registry, false).unwrap();
+    assert_eq!(
+        read(&path),
+        "id: mine\nstorage:\n  backend: s3\n  bucket: theirs\n"
+    );
 }
 
 #[test]
@@ -765,28 +804,29 @@ fn the_ogs_data_source_placeholders_are_appended_once_and_never_rewritten() {
     let body = std::fs::read_to_string(&env).unwrap();
     assert!(
         body.contains(
-            "\n# OGS data sources (optional): ERA5-Land needs one or both of ECMWF_DATASTORES_*\n\
-                 # and EDH_API_KEY, per dataset; WorldPop and CHIRPS3 need none.\n"
+            "\n# OGS data sources (optional): ERA5-Land daily, ERA5-Heat and land cover need\n\
+                 # CDS_API_KEY; ERA5-Land monthly and normals need EDH_API_KEY; CLMS NDVI\n\
+                 # needs CDSE_S3_*. WorldPop and CHIRPS3 need none.\n"
         ),
         "{body}"
     );
     // The heading is read in an editor, so it wraps where an editor does.
-    // Neither line carries a `=`, which is what keeps both of them comments
-    // to every reader in `crate::dotenv` as well as to compose.
+    // No line carries a `=`, which is what keeps all of them comments to
+    // every reader in `crate::dotenv` as well as to compose.
     let heading: Vec<&str> = body
         .lines()
-        .filter(|line| line.contains("ERA5-Land") || line.contains("CHIRPS3"))
+        .filter(|line| {
+            line.contains("OGS data sources")
+                || line.contains("CDS_API_KEY;")
+                || line.contains("WorldPop")
+        })
         .collect();
-    assert_eq!(heading.len(), 2, "{body}");
+    assert_eq!(heading.len(), 3, "{body}");
     for line in heading {
         assert!(line.len() <= 80, "{} columns: {line}", line.len());
         assert!(!line.contains('='), "{line}");
     }
-    assert!(
-        body.contains("# ECMWF_DATASTORES_URL=https://cds.climate.copernicus.eu/api\n"),
-        "the endpoint is the same for everyone, so it is pre-filled: {body}"
-    );
-    for var in ["ECMWF_DATASTORES_KEY", "EDH_API_KEY", "CDSE_S3_SECRET_KEY"] {
+    for var in OGS_DATA_SOURCE_ENV_VARS {
         assert!(body.contains(&format!("# {var}=\n")), "{var}: {body}");
     }
     // Commented, so nothing is set: the compose file's `${VAR:-}` then
@@ -799,7 +839,7 @@ fn the_ogs_data_source_placeholders_are_appended_once_and_never_rewritten() {
     assert!(!sync(&mut project, &registry, true).unwrap().drift);
 
     // And a filled-in value keeps the section from being appended again.
-    let filled = body.replace("# ECMWF_DATASTORES_KEY=", "ECMWF_DATASTORES_KEY=mine");
+    let filled = body.replace("# CDS_API_KEY=", "CDS_API_KEY=mine");
     std::fs::write(&env, &filled).unwrap();
     sync(&mut project, &registry, false).unwrap();
     assert_eq!(std::fs::read_to_string(&env).unwrap(), filled);
@@ -864,9 +904,16 @@ fn the_read_only_switch_edits_one_key_and_leaves_the_file_alone() {
 
     let path = dir.path().join(OGS_DIR).join(OGS_CONFIG_FILE);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let original = "# my instance\nid: mine\n\nextent:\n  read_only: true\n  name: Mine\n\n\
-                        # a note about ingestion\n# read_only: true\n";
+    let original = "# my instance\nid: mine\n\nextent:\n  authentication: x\n  name: Mine\n\n\
+                        # a note about ingestion\n# authentication: {enabled: true}\n";
     std::fs::write(&path, original).unwrap();
+
+    // Writable is what a file without the key already is: nothing to add.
+    assert_eq!(
+        set_read_only(dir.path(), false).unwrap(),
+        Some(KeyEdit::Unchanged)
+    );
+    assert_eq!(read(&path), original);
 
     // Appended: neither the nested key nor the commented one is this key.
     assert_eq!(
@@ -875,10 +922,9 @@ fn the_read_only_switch_edits_one_key_and_leaves_the_file_alone() {
     );
     let body = read(&path);
     assert!(body.starts_with(original), "{body}");
-    assert!(body.ends_with("\nread_only: true\n"), "{body}");
     assert!(
-        body.contains("  read_only: true\n  name: Mine\n"),
-        "the nested key is someone else's: {body}"
+        body.ends_with("\nauthentication: {enabled: true}\n"),
+        "{body}"
     );
 
     // Rewritten in place, and nothing else moves.
@@ -889,7 +935,10 @@ fn the_read_only_switch_edits_one_key_and_leaves_the_file_alone() {
     let flipped = read(&path);
     assert_eq!(
         flipped,
-        body.replace("\nread_only: true\n", "\nread_only: false\n")
+        body.replace(
+            "\nauthentication: {enabled: true}\n",
+            "\nauthentication: {enabled: false}\n"
+        )
     );
 
     // Already that value: no write at all.
@@ -898,6 +947,15 @@ fn the_read_only_switch_edits_one_key_and_leaves_the_file_alone() {
         Some(KeyEdit::Unchanged)
     );
     assert_eq!(read(&path), flipped);
+
+    // An authentication block with the operator's tokens in it is theirs.
+    let block = "id: mine\nauthentication:\n  tokens:\n    - id: caps\n";
+    std::fs::write(&path, block).unwrap();
+    assert_eq!(
+        set_read_only(dir.path(), true).unwrap(),
+        Some(KeyEdit::Kept)
+    );
+    assert_eq!(read(&path), block);
 }
 
 /// A trailing comment says why the value is what it is, so it survives.

@@ -162,7 +162,8 @@ fn the_plugin_directory_is_mounted_only_when_the_project_has_one() {
 #[test]
 fn ogs_gets_the_s3_variables_only_when_the_store_is_enabled() {
     let without = render_ogs(&ogs_spec());
-    assert!(!without.contains("S3_ENDPOINT"));
+    assert!(!without.contains("\n      S3_ACCESS_KEY:"));
+    assert!(!without.contains("depends_on"));
     // Dropping the block must not leave a blank line behind.
     assert!(!without.contains("\n\n    volumes:"));
 
@@ -171,15 +172,17 @@ fn ogs_gets_the_s3_variables_only_when_the_store_is_enabled() {
         ..ogs_spec()
     });
     assert_no_tokens(&with);
-    assert!(
-        with.contains("# Forward-looking: OGS does not read these yet."),
-        "{with}"
-    );
-    let env = &parse(&with)["services"]["ogs"]["environment"];
-    assert_eq!(env["S3_ENDPOINT"].as_str(), Some("http://s3:9000"));
+    let ogs = &parse(&with)["services"]["ogs"];
+    // The `storage` line in geoservice.yaml reads these two, and nothing else.
+    let env = &ogs["environment"];
     assert_eq!(env["S3_ACCESS_KEY"].as_str(), Some("${S3_ACCESS_KEY:-}"));
     assert_eq!(env["S3_SECRET_KEY"].as_str(), Some("${S3_SECRET_KEY:-}"));
-    assert_eq!(env["S3_BUCKET"].as_str(), Some("ogs"));
+    assert!(env.get("S3_ENDPOINT").is_none() && env.get("S3_BUCKET").is_none());
+    // OGS writes to the bucket from its first start, so it waits for it.
+    assert_eq!(
+        ogs["depends_on"]["s3-init"]["condition"].as_str(),
+        Some("service_completed_successfully")
+    );
 }
 
 #[test]
@@ -300,13 +303,13 @@ fn the_ogs_config_scaffold_says_when_it_is_the_example() {
     assert_eq!(doc["extent"]["bbox"][0].as_f64(), Some(100.0));
     assert_eq!(doc["extent"]["bbox"][3].as_f64(), Some(22.5));
     assert_eq!(doc["data_dir"].as_str(), Some("/app/data"));
-    // `components enable ogs --read-only` and the plugin mount edit the
-    // file later, so the header names the two keys chap-devops changes.
+    // `components enable ogs --read-only`, the `s3` component and the plugin
+    // mount edit the file later, so the header names the keys chap-devops changes.
     assert_eq!(
         example.lines().next(),
         Some(
             "# Written once by chap-devops when the ogs component was enabled; chap-devops changes only \
-             the read_only and plugins_dir keys."
+             the authentication, storage and plugins_dir keys."
         )
     );
 }

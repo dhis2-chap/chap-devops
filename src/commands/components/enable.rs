@@ -6,8 +6,8 @@ use crate::cli::{ComponentsEnableArgs, OgsConfigArgs};
 use crate::commands::Ctx;
 use crate::components::{
     Component, Components, DHIS2_COMPOSE, DHIS2_CONNECT_NOTE, DHIS2_FIRST_START_NOTE,
-    DHIS2_TAG_ENV_VAR, OGS_DATA_SOURCE_ENV_VARS, OGS_DATA_SOURCE_NOTE, S3_SOON_NOTE,
-    S3_WITHOUT_OGS_NOTE, dhis2_seed_note,
+    DHIS2_TAG_ENV_VAR, OGS_DATA_SOURCE_ENV_VARS, OGS_DATA_SOURCE_NOTE, S3_OPTION_NOTE,
+    S3_TAKES_OGS_NOTE, S3_WITHOUT_OGS_NOTE, dhis2_seed_note,
 };
 use crate::compose::spec::{Dhis2ConfigSpec, OgsConfigRequest};
 use crate::compose::sync::{KeyEdit, sync, write_dhis2_config, write_ogs_config};
@@ -102,11 +102,16 @@ pub fn enable(ctx: &Ctx, args: &ComponentsEnableArgs) -> Result<()> {
         }
         // And the read-only switch after it, so a component enabled and set
         // read-only in one command edits the file this run just scaffolded.
-        if let Some((edit, text)) = set_read_only(&mut project, args)? {
+        match set_read_only(&mut project, args)? {
+            // The flag did nothing, and the reader has to edit the block.
+            Some((KeyEdit::Kept, text)) => notes.push(Note::warning(text)),
             // A hint for now; the line is settled once the run knows whether
             // the read mode is all it changed.
-            read_edit = Some((edit, text.clone(), notes.len()));
-            notes.push(Note::hint(text));
+            Some((edit, text)) => {
+                read_edit = Some((edit, text.clone(), notes.len()));
+                notes.push(Note::hint(text));
+            }
+            None => {}
         }
     }
     // DHIS2's config is scaffolded the same way and for a harder reason: without
@@ -128,7 +133,7 @@ pub fn enable(ctx: &Ctx, args: &ComponentsEnableArgs) -> Result<()> {
         notes.push(Note::info(line));
     }
     if component == Component::Ogs && !after.s3.enabled {
-        notes.push(Note::hint(S3_SOON_NOTE));
+        notes.push(Note::hint(S3_OPTION_NOTE));
     }
     if component == Component::Dhis2 {
         // The pin first: it is the one line that asks the reader to stop and run
@@ -150,6 +155,11 @@ pub fn enable(ctx: &Ctx, args: &ComponentsEnableArgs) -> Result<()> {
     // in it is worth a line, because the operator may have meant to add OGS too.
     if component == Component::S3 && !after.ogs.enabled {
         notes.push(Note::hint(S3_WITHOUT_OGS_NOTE));
+    }
+    // The store taking over `catalog/` from a running OGS hides the datasets
+    // already in its data folder, so that is a warning.
+    if component == Component::S3 && !before.s3.enabled && before.ogs.enabled {
+        notes.push(Note::warning(S3_TAKES_OGS_NOTE));
     }
     // `components disable chap-core` gave each model a host port, and this
     // enable does not take it away: the reader may use it.
@@ -514,19 +524,30 @@ fn set_read_only(
         crate::components::OGS_DIR,
         crate::components::OGS_CONFIG_FILE
     );
+    let key = crate::components::OGS_AUTH_KEY;
     let Some(edit) = crate::compose::sync::set_read_only(&project.dir, wanted)? else {
         return Err(anyhow::anyhow!(
-            "there is no {config} to set {} in; run `chap-devops sync` to scaffold it first",
-            crate::components::OGS_READ_ONLY_KEY
+            "there is no {config} to set {key} in; run `chap-devops sync` to scaffold it first"
         ));
     };
-    project.state.components.ogs.read_only = wanted;
-    let key = crate::components::OGS_READ_ONLY_KEY;
+    let value = crate::compose::sync::read_only_value(wanted);
     let text = match edit {
-        KeyEdit::Unchanged => format!("{config} already has {key}: {wanted}"),
-        KeyEdit::Rewritten => format!("set {key}: {wanted} in {config}"),
-        KeyEdit::Appended => format!("added {key}: {wanted} to {config}"),
+        KeyEdit::Unchanged if wanted => format!("{config} already has {key}: {value}"),
+        KeyEdit::Unchanged => format!("{config} is already writable"),
+        KeyEdit::Rewritten => format!("set {key}: {value} in {config}"),
+        KeyEdit::Appended => format!("added {key}: {value} to {config}"),
+        // The operator's block decides, so the record stays as it was.
+        KeyEdit::Kept => {
+            return Ok(Some((
+                edit,
+                format!(
+                    "{config} has an {key} block of your own, so chap-devops did not change it; \
+                     set `enabled: {wanted}` in that block"
+                ),
+            )));
+        }
     };
+    project.state.components.ogs.read_only = wanted;
     Ok(Some((edit, text)))
 }
 
@@ -541,7 +562,7 @@ pub(super) fn only_the_read_mode(before: &Components, after: &Components) -> boo
 /// The [`ReadMode`] a run reports, from what it did to the instance config.
 pub(super) fn read_mode(edit: KeyEdit, read_only: bool) -> ReadMode {
     match edit {
-        KeyEdit::Unchanged => ReadMode::Unchanged { read_only },
+        KeyEdit::Unchanged | KeyEdit::Kept => ReadMode::Unchanged { read_only },
         KeyEdit::Rewritten | KeyEdit::Appended => ReadMode::Changed { read_only },
     }
 }

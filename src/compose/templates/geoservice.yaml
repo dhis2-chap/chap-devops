@@ -1,4 +1,4 @@
-# Written once by chap-devops when the ogs component was enabled; chap-devops changes only the read_only and plugins_dir keys.
+# Written once by chap-devops when the ogs component was enabled; chap-devops changes only the authentication, storage and plugins_dir keys.
 
 @EXAMPLE_NOTE@id: @ID@
 name: @NAME@

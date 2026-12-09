@@ -477,33 +477,28 @@ fn a_component_owns_its_own_service_and_the_siblings_beside_it() {
     }
 }
 
-/// Every note `ogs` and `s3` print names the command that acts on it,
-/// which is the project's message rule, and none of them overstates the S3
-/// contract OGS does not have yet.
+/// Every note `ogs` and `s3` print names the command that acts on it, which
+/// is the project's message rule, and each note that moves `catalog/` says
+/// that nothing is copied.
 #[test]
 fn the_component_notes_name_the_command_that_answers_them() {
+    assert!(S3_OPTION_NOTE.contains("`chap-devops components enable s3`"));
     assert!(S3_WITHOUT_OGS_NOTE.contains("`chap-devops components enable ogs`"));
     assert!(S3_LEAVES_OGS_NOTE.contains("`chap-devops components enable s3`"));
-    assert!(
-        S3_LEAVES_OGS_NOTE.contains("does not read them yet"),
-        "the S3_* block is forward-looking, and the note says so"
-    );
+    assert!(S3_LEAVES_OGS_NOTE.contains("the datasets in the bucket stay there"));
+    assert!(S3_TAKES_OGS_NOTE.contains("are not copied there"));
     assert!(OGS_DATA_SOURCE_NOTE.contains("`chap-devops auth show`"));
-    // The two ERA5-Land accounts are not alternatives, and the note must not
-    // read as though picking one were enough.
+    // Each ERA5-Land family has its own account, and the note names both.
     assert!(
-        OGS_DATA_SOURCE_NOTE
-            .contains("ERA5-Land needs one or both of ECMWF_DATASTORES_* and EDH_API_KEY"),
-        "{OGS_DATA_SOURCE_NOTE}"
-    );
-    assert!(
-        !OGS_DATA_SOURCE_NOTE.contains("needs one of"),
+        OGS_DATA_SOURCE_NOTE.contains("ERA5-Land daily needs CDS_API_KEY")
+            && OGS_DATA_SOURCE_NOTE.contains("ERA5-Land monthly needs EDH_API_KEY"),
         "{OGS_DATA_SOURCE_NOTE}"
     );
     for note in [
-        S3_SOON_NOTE,
+        S3_OPTION_NOTE,
         S3_WITHOUT_OGS_NOTE,
         S3_LEAVES_OGS_NOTE,
+        S3_TAKES_OGS_NOTE,
         OGS_DATA_SOURCE_NOTE,
     ] {
         assert!(!note.contains('\n'), "one line each: {note}");

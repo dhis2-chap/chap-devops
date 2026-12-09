@@ -14,7 +14,10 @@
 mod config;
 mod env;
 
-pub use config::{KeyEdit, dhis2_config_path, set_read_only, write_dhis2_config, write_ogs_config};
+pub use config::{
+    KeyEdit, dhis2_config_path, read_only_value, set_read_only, write_dhis2_config,
+    write_ogs_config,
+};
 pub(crate) use env::append_env_pins;
 pub use env::{EnvTag, refresh_env_pin, set_env_chap_tag};
 
@@ -34,7 +37,7 @@ use crate::project::{
     compose_files_for,
 };
 use crate::registry::Registry;
-use config::{ensure_dhis2_config, ensure_ogs_config, ensure_plugins_key};
+use config::{ensure_dhis2_config, ensure_ogs_config, ensure_plugins_key, ensure_storage_key};
 use serde::Serialize;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -367,6 +370,12 @@ pub fn sync(project: &mut Project, registry: &Registry, check: bool) -> Result<S
     // than the operator: a plugin directory that is mounted and not configured
     // is a mount OGS never looks in.
     if let Some(path) = ensure_plugins_key(project, check)?
+        && !report.written.contains(&path)
+    {
+        report.written.push(path);
+    }
+    // And where OGS keeps `catalog/`, which follows the `s3` component.
+    if let Some(path) = ensure_storage_key(project, check)?
         && !report.written.contains(&path)
     {
         report.written.push(path);
