@@ -22,14 +22,13 @@ both components are up
 ```
 
 You get OGS on `http://localhost:8790`, with the S3-compatible store beside it.
-OGS does not read the store yet: it keeps its data on its own `ogs_data` volume
-([The object store](../components.md#the-object-store) says why the store is
-there). Nothing Chap-specific is created: no `compose.yml`, and no chap-core
+OGS keeps its datasets in the store's bucket, and its state database on its own
+`ogs_data` volume ([The object store](../components.md#the-object-store)). Nothing Chap-specific is created: no `compose.yml`, and no chap-core
 release is looked up. It worked when `chap-devops status` shows `ogs` as `up` and
 `chap-devops open ogs` opens its web interface.
 
 To leave out the object store, use this `init` instead of the first one. OGS
-works the same, on the same volume:
+works the same, and keeps its datasets on its `ogs_data` volume:
 
 ```sh
 chap-devops init climate --only ogs
@@ -44,7 +43,7 @@ instance's extent:
 curl -X POST http://localhost:8790/ingestions \
   -H 'Content-Type: application/json' \
   -d '{"dataset_id": "chirps3_precipitation_daily", "start": "2024-01-01", "end": "2024-01-03", "publish": true}'
-curl http://localhost:8790/stac/collections/chirps3_precipitation_daily
+curl http://localhost:8790/stac/rasters/chirps3_precipitation_daily/collection.json
 ```
 
 The first command waits until the data is in, about 20 seconds. It worked when
@@ -75,8 +74,8 @@ lists every data source OGS knows, and `"ingestable": true` marks the ones
 | Dataset id | Period | Account |
 | --- | --- | --- |
 | `chirps3_precipitation_monthly`, `chirps3_precipitation_daily` | month, day | none |
-| `era5land_temperature_monthly`, `era5land_precipitation_monthly` | month | Copernicus Climate Data Store |
-| `era5land_temperature_daily`, `era5land_precipitation_daily` | day | Earth Data Hub |
+| `era5land_temperature_monthly`, `era5land_precipitation_monthly` | month | Earth Data Hub (`EDH_API_KEY`) |
+| `era5land_temperature_daily`, `era5land_precipitation_daily` | day | Copernicus Climate Data Store (`CDS_API_KEY`) |
 | `worldpop_population_global2_100m` | year | none |
 
 [Data source credentials](../components.md#data-source-credentials) says where

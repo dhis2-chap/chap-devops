@@ -44,7 +44,7 @@ created. Each one needs its component: a setting for something `--with` did not
 ask for is refused rather than quietly dropped. There is no `--ogs-read-write` to
 match,
 so a `--force` over a directory whose `ogs/geoservice.yaml` already says
-`read_only: true` has no init-side way back - `chap-devops components enable ogs
+`authentication: {enabled: true}` has no init-side way back - `chap-devops components enable ogs
 --read-write` is the route, and the file is the operator's either way. See
 [Read-only instances](#read-only-instances).
 
@@ -88,9 +88,9 @@ the first time is the noisiest of them:
 $ chap-devops -v components enable ogs
 enabled ogs on http://localhost:8790
 warning: port 8790 is already in use on this machine (needed by ogs); free it, or run `chap-devops components enable ogs --port 8791`
-hint: wrote ogs/geoservice.yaml; it is yours to edit, and chap-devops changes only its `read_only` and `plugins_dir` keys
-hint: OGS will soon need an S3-compatible object store; `chap-devops components enable s3` adds one, and the OGS service then gets the S3_* variables it will read
-hint: the OGS data source variables are now in `.env`, commented out: ERA5-Land needs one or both of ECMWF_DATASTORES_* and EDH_API_KEY, per dataset; WorldPop and CHIRPS3 need none. `chap-devops auth show` reports which are set
+hint: wrote ogs/geoservice.yaml; it is yours to edit, and chap-devops changes only its `authentication`, `storage` and `plugins_dir` keys
+hint: OGS keeps its datasets in its data folder; `chap-devops components enable s3` keeps them in an S3 bucket instead
+hint: the OGS data source variables are now in `.env`, commented out: ERA5-Land daily needs CDS_API_KEY, ERA5-Land monthly needs EDH_API_KEY, and WorldPop and CHIRPS3 need none. `chap-devops auth show` reports which are set
 hint: wrote compose.ogs.yml
 hint: wrote .env
 run `chap-devops up` to apply
@@ -118,11 +118,11 @@ else in a chap-devops deployment writes to it:
 hint: the object store is for OGS to keep its objects in, and this deployment has no OGS; `chap-devops components enable ogs` adds one, and nothing else here writes to the store
 ```
 
-and disabling `s3` while OGS is on says what the next sync takes off the OGS
-service, which is a change to a service you did not name:
+and turning `s3` on or off while OGS is on is a warning, because it changes where
+OGS keeps its datasets ([The object store](#the-object-store)):
 
 ```text
-hint: the OGS service loses its S3_* variables on this sync; OGS does not read them yet, and `chap-devops components enable s3` puts them back
+warning: OGS keeps its datasets in its data folder again from its next start; the datasets in the bucket stay there, and `chap-devops components enable s3` uses them again
 ```
 
 Neither is a refusal. A store with nothing to put in it and an OGS with no
@@ -267,7 +267,7 @@ Every field has a default, so a missing field, or a missing file, loads as
 "chap-core on, nothing else".
 
 Two keys in there are records rather than intent, and each is marked as such
-where it appears. `ogs.read_only` mirrors what `ogs/geoservice.yaml` says,
+where it appears. `ogs.read_only` mirrors the `authentication` line of `ogs/geoservice.yaml`,
 because OGS reads that file and not this one; `dhis2.connected_at` notes when
 `chap-devops dhis2 connect` last finished, and its only job is to stop `chap-devops up` and
 `chap-devops status` asking for a connect that has already happened. Neither is ever
@@ -454,7 +454,7 @@ services and either one is useful without the other.
 
 Each OGS instance is configured for one country or region. `chap-devops` scaffolds
 that file when the component is first enabled. From that moment it is yours:
-chap-devops changes only its `read_only` and `plugins_dir` keys, and leaves every
+chap-devops changes only its `authentication`, `storage` and `plugins_dir` keys, and leaves every
 other line as you wrote it. The first line of the file says the same. It is
 mounted read-only at
 `/app/geoservice.yaml`, which is where `GEOSERVICE_CONFIG` points.
@@ -528,83 +528,62 @@ On a machine with 8 GB of memory or less, set
 
 ### Data source credentials
 
-Two of the dataset families OGS can ingest need an account. WorldPop and CHIRPS3
-need nothing at all, so a deployment that only wants those needs none of this.
+Three of the data sources OGS can ingest need an account. WorldPop and CHIRPS3
+need nothing, so a deployment that only wants those needs none of this.
 
 | Source | Variables | Datasets |
 | --- | --- | --- |
-| [Copernicus Climate Data Store](https://cds.climate.copernicus.eu/) | `ECMWF_DATASTORES_URL`, `ECMWF_DATASTORES_KEY` | ERA5-Land monthly, and the recent tail of the daily ones |
-| [Earth Data Hub](https://earthdatahub.destine.eu/) | `EDH_API_KEY` | ERA5-Land daily, and the 1991-2020 day-of-year normals |
-| [Copernicus Data Space Ecosystem](https://dataspace.copernicus.eu/) | `CDSE_S3_ACCESS_KEY`, `CDSE_S3_SECRET_KEY` | the CLMS GPP dataset plugin |
+| [Copernicus Climate Data Store](https://cds.climate.copernicus.eu/) | `CDS_API_KEY` | ERA5-Land daily, ERA5-Heat, ESA CCI land cover |
+| [DestinE Earth Data Hub](https://earthdatahub.destine.eu/) | `EDH_API_KEY` | ERA5-Land monthly, the ERA5-Land daily normals, the Copernicus DEM |
+| [Copernicus Data Space Ecosystem](https://dataspace.copernicus.eu/) | `CDSE_S3_ACCESS_KEY`, `CDSE_S3_SECRET_KEY` | CLMS NDVI |
 | WorldPop, CHIRPS3 | none | population, precipitation |
 
-The two ERA5-Land rows are not alternatives. The monthly datasets come from the
-Climate Data Store alone and the day-of-year normals from the Earth Data Hub
-alone, but every daily dataset reads both, choosing per period: the Earth Data
-Hub store for the history, and the Climate Data Store for the roughly four weeks
-the hub has not published yet. So a daily ingestion that reaches into the present
-needs both accounts, while one that stops short of the hub's coverage needs only
-the hub.
+Each dataset reads one account. The OGS docs give the steps to get each key:
+[ERA5-Land datasets](https://github.com/dhis2/open-geo-service/blob/main/docs/era5_land_datasets.md)
+and [built-in datasets](https://github.com/dhis2/open-geo-service/blob/main/docs/built_in_datasets.md).
+For the Climate Data Store, also accept the licence of each dataset on its
+website before you ingest it.
 
-`chap-devops` writes the five as commented placeholders into `.env` when the `ogs`
-component is enabled, and appends the section to a `.env` that does not have it
-yet - it never rewrites the file, exactly as with the image pins:
+`chap-devops` writes the four variables as commented placeholders into `.env`
+when the `ogs` component is enabled. It appends the section to a `.env` that
+does not have it, and it never rewrites the file, as with the image pins:
 
 ```ini
-# OGS data sources (optional): ERA5-Land needs one or both of ECMWF_DATASTORES_*
-# and EDH_API_KEY, per dataset; WorldPop and CHIRPS3 need none.
-# ECMWF_DATASTORES_URL=https://cds.climate.copernicus.eu/api
-# ECMWF_DATASTORES_KEY=
+# OGS data sources (optional): ERA5-Land daily, ERA5-Heat and land cover need
+# CDS_API_KEY; ERA5-Land monthly and normals need EDH_API_KEY; CLMS NDVI
+# needs CDSE_S3_*. WorldPop and CHIRPS3 need none.
+# CDS_API_KEY=
 # EDH_API_KEY=
 # CDSE_S3_ACCESS_KEY=
 # CDSE_S3_SECRET_KEY=
 ```
 
-Uncomment the ones you have, fill them in, and run `chap-devops up`: a container
-reads `.env` when compose creates it, so a running OGS does not pick up a
-credential that was added after it started.
+Uncomment the ones you have, fill them in, and run `chap-devops up`. A container
+reads `.env` when compose creates it, so a running OGS does not see a credential
+that you added after it started.
 
-`compose.ogs.yml` passes all five unconditionally, as `${VAR:-}`. That is safe
-because each of them is read as `os.getenv(...) or <a credentials file>`, so a
-variable that arrives empty is one nothing has: a deployment that sets none of
-them behaves exactly as one whose compose file never mentioned them. Which code
-does the reading, and which file it falls back to, differs per source:
-
-| Variables | Read by | Falls back to |
-| --- | --- | --- |
-| `ECMWF_DATASTORES_URL`, `ECMWF_DATASTORES_KEY` | the `ecmwf-datastores-client` library OGS calls | `~/.ecmwfdatastoresrc` |
-| `EDH_API_KEY` | OGS itself | `~/.netrc`, for `api.earthdatahub.destine.eu` |
-| `CDSE_S3_ACCESS_KEY`, `CDSE_S3_SECRET_KEY` | the CLMS GPP dataset plugin, which is yours rather than part of OGS | the `[cdse]` profile in `~/.aws/credentials` |
-
-Nothing in OGS reads the `CDSE_S3_*` pair - the plugin that does is one you
-bring. That plugin reads two more variables of its own, `CDSE_S3_PROFILE` and
-`CDSE_S3_ENDPOINT`; `chap-devops` writes neither into `.env`, and `compose.ogs.yml`
-names only the five above, so neither reaches the container. A plugin that needs
-a profile or an endpoint other than its own default has to carry it itself.
-
-Without either the variables or the file, an ERA5-Land ingestion that reaches the
-Climate Data Store fails with
-`No such file or directory: '/home/ogs/.ecmwfdatastoresrc'` - that is the
-container looking for the file form of the same credential, in the home directory
-of the image's `ogs` user.
+`compose.ogs.yml` passes all four, as `${VAR:-}`. OGS reads each one from its
+variable only, and treats an empty value as unset. So a deployment that sets
+none of them behaves as one whose compose file does not name them. An ingestion
+that needs a key that is not set fails with OGS's own message, for example
+`CDS_API_KEY is not set. ... Then set CDS_API_KEY in .env and restart Open Geo Service.`
 
 `chap-devops auth show` reports which of them `.env` sets, never their values:
 
 ```text
 OGS data sources
-  ECMWF_DATASTORES_URL  set
-  ECMWF_DATASTORES_KEY  set
-  EDH_API_KEY           unset
-  CDSE_S3_ACCESS_KEY    unset
-  CDSE_S3_SECRET_KEY    unset
+  CDS_API_KEY         set
+  EDH_API_KEY         unset
+  CDSE_S3_ACCESS_KEY  unset
+  CDSE_S3_SECRET_KEY  unset
 ```
 
-No value is shown, whatever `--reveal` asks for: these are accounts with Copernicus and
-Earth Data Hub rather than this deployment's own secret, so there is nothing to
-paste into a client here - only the question of whether a dataset will ingest.
-`chap-devops doctor` says `ERA5-Land: credentials unset (WorldPop and CHIRPS3 work
-without them)` on its `components` line, as information. It is not a warning: a
-deployment with no credentials is a working deployment.
+No value is shown, whatever `--reveal` asks for. These are accounts with
+Copernicus and the Earth Data Hub, not this deployment's own secrets, so there is
+nothing to paste into a client here. `chap-devops doctor` says
+`ERA5-Land: credentials unset (WorldPop and CHIRPS3 work without them)` on its
+`components` line, as information. It is not a warning: a deployment with no
+credentials is a working deployment.
 
 ### Behind a reverse proxy
 
@@ -655,19 +634,18 @@ Point the proxy at the container on the compose network. Give it an
 **allowlist** of the open routes rather than a denylist, so a route added in a
 later OGS release is not permitted by default, and add request timeouts,
 body-size limits and per-IP rate limiting: read-only protects integrity, not
-availability, and `POST /result` is still an unbounded compute endpoint.
+availability.
 
 ### Read-only instances
 
-`read_only: true` in `ogs/geoservice.yaml` makes OGS refuse every write
-over HTTP: ingestion and sync under `/manage` - `POST /manage/ingest` and
-`POST /manage/sync`, which are what the data source and dataset pages post their
-forms to rather than a console of their own - plus stored process graphs, batch
-jobs and operator export delivery. `/manage`, `/jobs` and `/exports` are closed
-as whole trees, `GET` included, so nothing added under one of them in a later
-release is open by default. The catalogue, the data endpoints, the map viewer and
-synchronous `POST /result` stay open, and so do the pages themselves, which
-simply leave their forms out. This is how a public instance runs.
+A read-only OGS lets anyone browse the catalogue, the data and the map, and
+refuses every change and every computation. This is how a public instance runs.
+OGS does this when authentication is on and no token is configured, so
+`chap-devops` writes one line into `ogs/geoservice.yaml`:
+
+```yaml
+authentication: {enabled: true}
+```
 
 ```sh
 chap-devops components enable ogs --read-only
@@ -675,22 +653,35 @@ chap-devops restart ogs
 chap-devops components enable ogs --read-write   # and back again
 ```
 
-Both flags edit the one `read_only` key in `ogs/geoservice.yaml` and leave
-every other byte of it alone - your comments, your dataset list, your scheduler
-- adding the key at the end when the file does not have it. The value is also
-recorded in `components.yaml`, and `chap-devops status` prints `read-only` next to the
-OGS line:
+`--read-only` adds or changes that one `authentication` line, and leaves every
+other byte of the file alone: your comments, your extent and your scheduler.
+`--read-write` sets it to `{enabled: false}`. A file without the key is already
+writable, so `--read-write` adds nothing to it. The value is also recorded in
+`components.yaml`, and `chap-devops status` prints `read-only` next to the OGS
+line:
 
 ```text
 ogs  up  http://localhost:8790   read-only
 ```
 
-OGS reads the file and not the record, and it reads it once at startup, so the
-instance has to be recreated. The instance config is a bind mount, which compose
-does not compare, so `chap-devops restart` checks the file itself: written after the
+The old `read_only: true` key does not work any more: OGS refuses to start with
+it. `chap-devops doctor` fails its `components` line while the file has it,
+and names the command above.
+
+If you wrote an `authentication:` block of your own, with tokens or an OIDC
+provider, `chap-devops` does not change it. One line cannot replace a block
+without losing what is in it, so the command warns and names the setting:
+
+```text
+warning: ogs/geoservice.yaml has an authentication block of your own, so chap-devops did not change it; set `enabled: true` in that block
+```
+
+OGS reads the file once, when it starts, so the instance has to be recreated.
+The instance config is a bind mount, which compose does not compare, so
+`chap-devops restart` checks the file itself. If the file changed after the
 `ogs` container was created, it recreates that one service and leaves chap-core
-and the models alone. When `ogs` is already on, `chap-devops components enable` says
-so in its closing lines:
+and the models alone. When `ogs` is already on, `chap-devops components enable`
+says so in its closing lines:
 
 ```text
 ogs is now read-only
@@ -705,51 +696,57 @@ nothing. Until the restart, `chap-devops status` warns while
 warning: `ogs/geoservice.yaml` changed after the ogs container started, so ogs may still use the old settings; run `chap-devops restart ogs` to apply it
 ```
 
-Check it after every deploy. `read_only` is an ordinary config key, so a build
-of open-geo-service that predates read-only mode ignores it silently and
-serves a fully writable instance:
+Check it after every deploy. A write without a token must answer `401` or
+`403`:
 
 ```sh
-curl -s http://localhost:8790/info | grep read_only   # must be true
-curl -s -o /dev/null -w '%{http_code}\n' -X POST http://localhost:8790/ingestions -d '{}'   # 403
+curl -s -o /dev/null -w '%{http_code}\n' -X POST http://localhost:8790/ingestions \
+  -H 'Content-Type: application/json' -d '{"dataset_id": "chirps3_precipitation_daily"}'
 ```
 
-Read-only applies to HTTP, so ingestion becomes an operator task. Ingest through
-a throwaway container, which reads the credentials from your shell and never
-gives them to the running service:
+A read-only instance has no way to ingest without a credential. To ingest,
+give yourself an operator token: replace the line with a block of your own, put
+the secret in `.env`, and send it as `Authorization: Bearer <secret>`.
 
-```sh
-set -a; . ./.env; set +a
-chap-devops docker run -- run --rm --no-deps \
-  -e ECMWF_DATASTORES_URL -e ECMWF_DATASTORES_KEY \
-  ogs python -c "
-from open_geo_service.ingestions.processes import execute_ingestion
-execute_ingestion(dataset_id='era5land_temperature_monthly', start='2020-01', end='2024-12')
-"
+```yaml
+authentication:
+  tokens:
+    - id: operator
+      token_env: GEOSERVICE_OPERATOR_TOKEN
+      tier: operator
 ```
 
-Ingest a whole range in one call. Extending an existing dataset with a second,
-adjacent ingestion writes the new periods and then fails the coverage check,
-leaving the registry pointing at the old range.
-
-On a host that runs read-only, **keep the credentials out of `.env`**. Read-only
-makes them unusable there, so their only effect is to sit in the process
-environment of a service that cannot ingest; the throwaway container gets them
-from wherever you run it from instead.
+OGS refuses to start when the variable is unset or the secret is shorter than 32
+characters; `openssl rand -hex 32` makes one. Add `GEOSERVICE_OPERATOR_TOKEN` to
+the `environment` of the `ogs` service in a `compose.override.yml`, because
+`compose.ogs.yml` passes only the variables it names. From then on, `chap-devops`
+leaves the block alone. See
+[Authentication](https://github.com/dhis2/open-geo-service/blob/main/docs/instance_guide.md#authentication)
+in the OGS instance guide.
 
 ### Dataset plugins
 
-OGS loads extra datasets from a plugin directory. Put them in `ogs/plugins/`:
+OGS loads extra datasets, processes and workflows from a plugin directory. Put
+them in `ogs/plugins/`, in the folders OGS reads: `rasters/` and `vectors/` for
+dataset templates, `processes/` and `workflows/` for the rest.
 
 ```text
 mychap/
   ogs/
     geoservice.yaml
     plugins/
-      datasets/
-        clms_gpp.py
-        clms_gpp.yaml
+      rasters/
+        enacts_rainfall.yaml
+        enacts.py
 ```
+
+A `datasets/` or `features/` folder is the layout from before `rasters/` and
+`vectors/`, and OGS refuses to start with it. `chap-devops doctor` fails its
+`components` line while one of them is in `ogs/plugins/`. Move the templates and
+modules in `datasets/` to `rasters/`, and those in `features/` to `vectors/`.
+See
+[Adding custom datasets](https://github.com/dhis2/open-geo-service/blob/main/docs/adding_custom_datasets.md)
+for the template fields.
 
 The directory existing is the whole declaration. `chap-devops sync` then renders the
 mount
@@ -782,8 +779,8 @@ they are on disk. So on a deployment where `ogs` was enabled before
 happens at all - no error, no mount, no plugin.
 
 ```sh
-mkdir -p ogs/plugins/datasets
-cp clms_gpp.py clms_gpp.yaml ogs/plugins/datasets/
+mkdir -p ogs/plugins/rasters
+cp enacts_rainfall.yaml enacts.py ogs/plugins/rasters/
 chap-devops up      # syncs first, so the mount is rendered and then ogs is recreated
 ```
 
@@ -812,15 +809,33 @@ key in `ogs/geoservice.yaml` are rendered by the same sync.
 
 ## The object store
 
-OGS will soon require an S3-compatible object store. It does not read any `S3_*`
-variable yet, so `chap-devops` does not force one on a deployment: enabling `ogs`
-prints a one-line note that the store is coming and that
-`chap-devops components enable s3` adds it.
+OGS keeps `catalog/`, its datasets, in its data folder. With the `s3` component
+on, it keeps them in a bucket instead. `chap-devops sync` then writes one line
+into `ogs/geoservice.yaml`:
 
-When `s3` is on, the OGS service gets four forward-looking variables -
-`S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` and `S3_BUCKET` - with a comment
-in the file saying that OGS does not read them yet. The exact contract is not
-published, so those names may still change.
+```yaml
+storage: {backend: s3, bucket: ogs, endpoint: "http://s3:9000", region: us-east-1, access_key_id: "${S3_ACCESS_KEY}", secret_access_key: "${S3_SECRET_KEY}"}
+```
+
+OGS fills in the two `${...}` from its environment, and `compose.ogs.yml` passes
+`S3_ACCESS_KEY` and `S3_SECRET_KEY` to it. The OGS service also waits for
+`s3-init`, so the bucket is there before OGS writes to it. Only `catalog/` moves:
+the state database, `tmp/` and the download cache stay in the `ogs_data` volume.
+
+When `s3` is turned off, the next sync sets `storage: {backend: local}`, and OGS
+uses its data folder again. A `storage` value of your own, other than this one,
+is yours, and `chap-devops` does not change it.
+
+Nothing is copied in either direction. The datasets that OGS wrote before the
+change stay where they are, and OGS does not show them after the change. Both
+commands say so:
+
+```text
+warning: OGS keeps its datasets in the S3 bucket from its next start; the datasets already in its data folder are not copied there
+warning: OGS keeps its datasets in its data folder again from its next start; the datasets in the bucket stay there, and `chap-devops components enable s3` uses them again
+```
+
+So decide on the store before the first ingestion.
 
 The store itself is RustFS. `chap-devops` generates `S3_ACCESS_KEY` and
 `S3_SECRET_KEY` (32 hex characters each) into `.env` once, and never rewrites

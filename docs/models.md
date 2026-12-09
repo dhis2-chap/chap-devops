@@ -1594,7 +1594,7 @@ not edit:
 │ reach       http://localhost:8790                                                                           │
 │ compose     compose.ogs.yml · rendered from .chap-devops/components.yaml by `chap-devops sync`                          │
 │ volume      ogs_data · kept when the component is disabled                                                  │
-│ config      ogs/geoservice.yaml · yours to edit; chap-devops changes only its read_only and plugins_dir keys │
+│ config      ogs/geoservice.yaml · yours to edit; chap-devops changes only its authentication, storage and plugins_dir keys │
 │                                                                                                             │
 │ not on this page:                                                                                           │
 │   `chap-devops components enable ogs --base-url URL`                                                              │

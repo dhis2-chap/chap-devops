@@ -194,9 +194,11 @@ steps and its "It worked when" lines in the same commit.
 Checkouts on this machine that are the source of truth when something is
 unclear: `~/dev/chap-workspace/chap-core` (compose.ghcr.yml, the REST API),
 `~/dev/chap-workspace/chapkit` (model service framework, `chapkit test`, the
-sample-data route), `~/dev/dhis2/open-geo-service` (OGS: `read_only.py`
-for what read-only closes, `shared/urls.py` for `GEOSERVICE_BASE_URL`,
-`plugins/datasets/` for which dataset needs which credential),
+sample-data route), `~/dev/dhis2/open-geo-service` (OGS, formerly Open Climate Service:
+`config.py` for the keys of `geoservice.yaml`, `auth/` for what read-only
+closes, `storage/` for the S3 backend, `shared/urls.py` for
+`GEOSERVICE_BASE_URL`, `plugins/rasters/providers/` for which dataset needs
+which credential),
 `~/dev/chap-models/*` (every marketplace model), and the marketplace registry
 at github.com/dhis2-chap/chap-marketplace (YAML, vendored under
 `vendor/marketplace/`).

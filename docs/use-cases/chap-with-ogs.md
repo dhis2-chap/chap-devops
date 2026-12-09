@@ -62,9 +62,9 @@ fetch from OGS. chap-core has no setting for it: the two run side by side, and
 you connect them. See [OGS](../components.md#ogs).
 
 `init` writes `ogs/geoservice.yaml`, which is yours to edit. chap-devops changes
-only its `read_only` and `plugins_dir` keys. It also puts the data source credentials into `.env`, commented
-out. ERA5-Land needs one or both of a Copernicus Climate Data Store account
-and an Earth Data Hub account. WorldPop and CHIRPS3 need no account.
+only its `authentication`, `storage` and `plugins_dir` keys. It also puts the data source credentials into `.env`, commented
+out. ERA5-Land daily needs a Copernicus Climate Data Store account, and
+ERA5-Land monthly needs an Earth Data Hub account. WorldPop and CHIRPS3 need no account.
 
 It worked when `chap-devops status` shows chap-core, `ogs` and `s3` as `up` and each
 model as `registered`.

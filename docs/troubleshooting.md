@@ -1282,7 +1282,7 @@ See [Schedules](components.md#schedules).
 
 ## An OGS dataset plugin does not appear after a restart
 
-You put a plugin in `ogs/plugins/datasets/`, ran `chap-devops restart` - or
+You put a plugin in `ogs/plugins/rasters/`, ran `chap-devops restart` - or
 `chap-devops restart --all ogs` - and OGS still serves the datasets it served before.
 Nothing failed: the plugin directory was never mounted.
 
@@ -1294,7 +1294,7 @@ already matches and does nothing at all.
 
 ```sh
 chap-devops up                                          # syncs first, then recreates ogs
-chap-devops docker exec ogs ls /app/plugins/datasets    # the plugin is inside
+chap-devops docker exec ogs ls /app/plugins/rasters     # the plugin is inside
 ```
 
 `chap-devops doctor` finds this on its own, on the `compose files` line, which is
@@ -1317,6 +1317,45 @@ directory that did not exist when the compose file was rendered is the other
 case: the file itself is out of date, and recreating a container cannot mount
 what the file does not mention. See
 [Adding a plugin to a running deployment](./components.md#adding-a-plugin-to-a-running-deployment).
+
+## `read_only in GEOSERVICE_CONFIG was removed` in `chap-devops logs ogs`
+
+OGS stops at startup with:
+
+```text
+ValueError: read_only in GEOSERVICE_CONFIG was removed. For a server beside the writer, set role: reader. ...
+```
+
+`ogs/geoservice.yaml` still has the `read_only:` key of the Open Climate
+Service. Open Geo Service refuses that key, because it ignored the key before
+and then left every route open. `chap-devops doctor` fails its `components` line
+for the same reason.
+
+1. Delete the `read_only:` line from `ogs/geoservice.yaml`.
+2. If the instance must refuse changes, run
+   `chap-devops components enable ogs --read-only`.
+3. Run `chap-devops restart ogs`.
+
+See [Read-only instances](./components.md#read-only-instances).
+
+## `are from the layout before rasters/ and vectors/` in `chap-devops logs ogs`
+
+OGS stops at startup with:
+
+```text
+/app/plugins/datasets are from the layout before rasters/ and vectors/. Run `python -m open_geo_service.migrate_layout` ...
+```
+
+`ogs/plugins/` has a `datasets/` or `features/` folder, the plugin layout of
+the Open Climate Service. `chap-devops doctor` fails its `components` line
+while one of them is there.
+
+1. Move the templates and modules in `ogs/plugins/datasets/` to
+   `ogs/plugins/rasters/`.
+2. Move those in `ogs/plugins/features/` to `ogs/plugins/vectors/`.
+3. Run `chap-devops restart ogs`.
+
+See [Dataset plugins](./components.md#dataset-plugins).
 
 ## A DHIS2 that answers but 404s every API request
 

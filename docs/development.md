@@ -100,7 +100,7 @@ but its `admin` may not create the route `dhis2 connect` writes. Then:
 1. `chap-devops up`, and a wait until `chap-devops status` exits 0: every service up and
    every model registered;
 2. `chap-devops doctor`;
-3. OGS answering `/health` and listing `/stac/collections`, then ingesting
+3. OGS answering `/health` and serving `/stac/catalog.json`, then ingesting
    three days of CHIRPS3 (public, no credentials) and publishing it;
 4. `chap-devops dhis2 connect`: the route, the apps, analytics;
 5. `chap-devops models test --all`: every model trains and predicts;

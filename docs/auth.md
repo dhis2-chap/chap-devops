@@ -134,11 +134,10 @@ credentials, which live in the same `.env`:
 
 ```text
 OGS data sources
-  ECMWF_DATASTORES_URL  set
-  ECMWF_DATASTORES_KEY  set
-  EDH_API_KEY           unset
-  CDSE_S3_ACCESS_KEY    unset
-  CDSE_S3_SECRET_KEY    unset
+  CDS_API_KEY         set
+  EDH_API_KEY         unset
+  CDSE_S3_ACCESS_KEY  unset
+  CDSE_S3_SECRET_KEY  unset
 ```
 
 Those five are read and never written: they are accounts with Copernicus and

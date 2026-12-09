@@ -913,8 +913,8 @@ curl -X POST http://localhost:8790/ingestions -H 'Content-Type: application/json
 
 It worked when the answer contains `"status":"completed"`.
 `curl http://localhost:8790/data-sources` lists every other dataset;
-temperature (`era5land_temperature_monthly`) needs a Copernicus account, whose
-key goes in `.env`. To get the values out per province as the CSV Chap reads,
+temperature (`era5land_temperature_monthly`) needs an Earth Data Hub key, which
+goes in `.env` as `EDH_API_KEY`. To get the values out per province as the CSV Chap reads,
 or as a NetCDF file, follow
 [Getting it out](./use-cases/ogs-alone.md#getting-it-out) step by step.
 
