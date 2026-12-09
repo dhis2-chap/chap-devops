@@ -291,20 +291,6 @@ bug that is fixed leaves the file.
   elements to go to.
 - Fix: add monthly CHAP output elements to the demo database.
 
-## Open Climate Service (`main`)
-
-### A failed read from the CHIRPS3 server is a 500, with no retry
-
-- `POST /ingestions` answered 500 (`RasterioIOError: Read failed`,
-  `TIFFFillTile ... got 0 bytes`) once; the same request passed 4 seconds
-  later.
-- Seen again 2026-10-30, `sha256:9f454cbca239`: 1 run of 15 answered 500 with
-  `'/vsicurl/https://data.chc.ucsb.edu/.../chirps-v3.0.rnl.2024.01.03.cog' not
-  recognized as being in a supported file format`.
-- Seen again 2026-11-03, `sha256:37d445d46b4f`, with chap-core v2.6.0: the
-  e2e ingestion answered 500 with `TIFFFillTile:Read error ... got 0 bytes`.
-- Fix: retry a failed read of a remote tile before the request fails.
-
 ## chapkit (`main`)
 
 ### A deployment cannot set how many jobs a model service runs at the same time
@@ -395,6 +381,20 @@ bug that is fixed leaves the file.
 - Fix: run the backtest on a native amd64 host. If the scores still differ,
   find the step whose result depends on the architecture (for example the
   random seeds, or the float precision of the XLA CPU backend).
+
+### `deep_auto_regressive` refuses to predict from a history shorter than 36 periods
+
+- Seen: deep_auto_regressive 0.1.0 (`sha-89fe6a9`), `chap-devops models test`
+  (model level, `chapkit test` in the model's container), chap-core v2.9.0,
+  Apple silicon, 2026-12-09. The newest commit (`6976a7a`) has the same check.
+- Training passes, and prediction fails with `ValueError: each location's
+  history must have at least context_length=36 periods, got period counts
+  [30]`.
+- Training clamps `context_length` to the training data
+  (`_clamp_context_length` in `train.py`), but the history for prediction can
+  be shorter than the training data, and `core/model.py` then refuses it.
+- Fix: clamp `context_length` to the shortest history at prediction as well,
+  or pad a short history, as at training.
 
 - IMPA-TECH-SARIMA fails in chap itself (`NoPredictionsError`).
 - rwanda_random_forest fails at train when served with `mlproject run`.
