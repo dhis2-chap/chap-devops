@@ -20,7 +20,7 @@ fn the_file_list_is_what_init_writes() {
     // A component adds its own compose file, between the override and the
     // umbrella; chap-core off takes the base stack out of the list.
     let mut components = Components::default();
-    components.set_enabled(crate::components::Component::Ocs, true);
+    components.set_enabled(crate::components::Component::Ogs, true);
     assert_eq!(
         project_files(&components),
         vec![
@@ -30,7 +30,7 @@ fn the_file_list_is_what_init_writes() {
             ".env",
             "compose.yml",
             "compose.chap-devops.yml",
-            "compose.ocs.yml",
+            "compose.ogs.yml",
             "compose.marketplace.yml",
         ]
     );
@@ -42,7 +42,7 @@ fn the_file_list_is_what_init_writes() {
             ".chap-devops/models.yaml",
             ".chap-devops/components.yaml",
             ".env",
-            "compose.ocs.yml",
+            "compose.ogs.yml",
             "compose.marketplace.yml",
         ]
     );
@@ -72,12 +72,12 @@ fn the_files_line_names_the_component_directories_it_did_not_count() {
         "all 8 present; dhis2/ is on the `components` line"
     );
     assert_eq!(
-        files_verdict(9, &[], &["ocs", "dhis2"]).1,
-        "all 9 present; ocs/ and dhis2/ are on the `components` line"
+        files_verdict(9, &[], &["ogs", "dhis2"]).1,
+        "all 9 present; ogs/ and dhis2/ are on the `components` line"
     );
     assert_eq!(
-        files_verdict(9, &[], &["ocs", "s3", "dhis2"]).1,
-        "all 9 present; ocs/, s3/ and dhis2/ are on the `components` line"
+        files_verdict(9, &[], &["ogs", "s3", "dhis2"]).1,
+        "all 9 present; ogs/, s3/ and dhis2/ are on the `components` line"
     );
     // The fail has no room for it: the fix is the one thing to do.
     assert_eq!(
@@ -224,7 +224,7 @@ fn a_database_volume_older_than_the_deployment_is_a_warning() {
     assert_eq!(detail, "2 volumes named demo-1ab2c3_*");
     assert_eq!(fix, None);
 
-    // With a size for the OCS data volume, the line says how much data a
+    // With a size for the OGS data volume, the line says how much data a
     // `down --volumes` would destroy rather than only how many volumes.
     let (status, detail, _) = volume_verdict(
         prefix,
@@ -232,12 +232,12 @@ fn a_database_volume_older_than_the_deployment_is_a_warning() {
         &mine,
         Some(CREATED),
         &[],
-        Some(("demo-1ab2c3_ocs_data", 217_088 * 1024)),
+        Some(("demo-1ab2c3_ogs_data", 217_088 * 1024)),
     );
     assert_eq!(status, Status::Ok);
     assert_eq!(
         detail,
-        "2 volumes named demo-1ab2c3_*; demo-1ab2c3_ocs_data holds 212.0 MB"
+        "2 volumes named demo-1ab2c3_*; demo-1ab2c3_ogs_data holds 212.0 MB"
     );
 
     // A database volume that predates the directory it belongs to came
@@ -290,23 +290,23 @@ fn a_volume_of_something_no_longer_enabled_is_a_warning_naming_it() {
         db,
         &held,
         Some(CREATED),
-        &[ewars.to_string(), "demo-1ab2c3_ocs_data".to_string()],
+        &[ewars.to_string(), "demo-1ab2c3_ogs_data".to_string()],
         None,
     );
     assert_eq!(status, Status::Warn);
     assert_eq!(
         detail,
         "leftover volumes from disabled models or components: \
-             demo-1ab2c3_ck_chapkit_ewars_model_data, demo-1ab2c3_ocs_data"
+             demo-1ab2c3_ck_chapkit_ewars_model_data, demo-1ab2c3_ogs_data"
     );
-    // The OCS size stays off this line even when it was measured.
+    // The OGS size stays off this line even when it was measured.
     let (_, detail, _) = volume_verdict(
         prefix,
         db,
         &volumes(&[(ewars, CREATED + 60)]),
         Some(CREATED),
         &[ewars.to_string()],
-        Some(("demo-1ab2c3_ocs_data", 40 * 1024)),
+        Some(("demo-1ab2c3_ogs_data", 40 * 1024)),
     );
     assert!(!detail.contains("holds"), "{detail}");
     let fix = fix.expect("a leftover volume has something to do about it");
@@ -336,20 +336,20 @@ fn a_volume_of_something_no_longer_enabled_is_a_warning_naming_it() {
     assert_eq!(status, Status::Warn);
     assert!(detail.starts_with("the database volume"), "{detail}");
 
-    // A leftover OCS volume is measured too: it is data nothing will
+    // A leftover OGS volume is measured too: it is data nothing will
     // mount again, and its size is what decides whether to keep it.
     let (_, detail, _) = volume_verdict(
         prefix,
         db,
         &held,
         Some(CREATED),
-        &["demo-1ab2c3_ocs_data".to_string()],
-        Some(("demo-1ab2c3_ocs_data", 3 * 1024 * 1024 * 1024)),
+        &["demo-1ab2c3_ogs_data".to_string()],
+        Some(("demo-1ab2c3_ogs_data", 3 * 1024 * 1024 * 1024)),
     );
     assert_eq!(
         detail,
         "leftover volumes from disabled models or components: \
-             demo-1ab2c3_ocs_data; demo-1ab2c3_ocs_data holds 3.0 GB"
+             demo-1ab2c3_ogs_data; demo-1ab2c3_ogs_data holds 3.0 GB"
     );
 }
 
@@ -361,7 +361,7 @@ fn the_leftovers_are_the_volumes_of_disabled_models_and_components() {
         "demo-1ab2c3_chap-db",
         "demo-1ab2c3_ck_chapkit_ewars_model_data",
         "demo-1ab2c3_ck_auto_arima_chapkit_data",
-        "demo-1ab2c3_ocs_data",
+        "demo-1ab2c3_ogs_data",
         "demo-1ab2c3_s3_data",
         "otherdemo_ck_chapkit_ewars_model_data",
     ]
@@ -378,13 +378,13 @@ fn the_leftovers_are_the_volumes_of_disabled_models_and_components() {
         leftover_volumes(prefix, &names, &models, &components),
         [
             "demo-1ab2c3_ck_auto_arima_chapkit_data",
-            "demo-1ab2c3_ocs_data",
+            "demo-1ab2c3_ogs_data",
             "demo-1ab2c3_s3_data"
         ]
     );
 
     // Turning the components on leaves only the disabled model's.
-    components.set_enabled(Component::Ocs, true);
+    components.set_enabled(Component::Ogs, true);
     components.set_enabled(Component::S3, true);
     assert_eq!(
         leftover_volumes(prefix, &names, &models, &components),

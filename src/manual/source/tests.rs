@@ -168,7 +168,7 @@ fn an_id_and_a_service_id_are_checked_against_what_names_a_volume() {
 fn the_reserved_service_ids_cover_every_service_the_templates_define() {
     let templates = [
         include_str!("../../compose/templates/compose.base.yml"),
-        include_str!("../../compose/templates/compose.ocs.yml"),
+        include_str!("../../compose/templates/compose.ogs.yml"),
         include_str!("../../compose/templates/compose.s3.yml"),
         include_str!("../../compose/templates/compose.dhis2.yml"),
     ];

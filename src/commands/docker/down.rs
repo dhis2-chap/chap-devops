@@ -99,16 +99,16 @@ pub(super) fn confirm_volumes(
     if args.yes {
         return Ok(volumes);
     }
-    let ocs_data = prefix
+    let ogs_data = prefix
         .as_deref()
-        .and_then(|prefix| ocs_data_at_stake(prefix, &volumes));
+        .and_then(|prefix| ogs_data_at_stake(prefix, &volumes));
     note(
         ctx,
         &volumes_at_stake(
             &ctx.out,
             &volumes,
             prefix.as_deref(),
-            ocs_data
+            ogs_data
                 .as_ref()
                 .map(|(name, bytes)| (name.as_str(), *bytes)),
         ),
@@ -148,7 +148,7 @@ pub fn volumes_at_stake(
     out: &Out,
     volumes: &[String],
     prefix: Option<&str>,
-    ocs_data: Option<(&str, u64)>,
+    ogs_data: Option<(&str, u64)>,
 ) -> String {
     let under = match prefix {
         Some(prefix) => format!("under {prefix}*"),
@@ -166,7 +166,7 @@ pub fn volumes_at_stake(
         out.value(&volumes.join(", "))
     );
     // The names say what would go; the size says how much of it matters.
-    if let Some((name, bytes)) = ocs_data {
+    if let Some((name, bytes)) = ogs_data {
         line.push_str(&format!(
             " {}",
             out.dim(&format!(
@@ -178,15 +178,15 @@ pub fn volumes_at_stake(
     line
 }
 
-/// This deployment's OCS data volume and what it holds, when docker holds one.
+/// This deployment's OGS data volume and what it holds, when docker holds one.
 ///
-/// The size is the OCS one and no other because it is the one that grows: a
+/// The size is the OGS one and no other because it is the one that grows: a
 /// downloaded dataset store is gigabytes where the database and the model
 /// volumes are megabytes, and it is the number that decides whether a `down
 /// --volumes` is a keystroke or a mistake. `None` when there is no such
 /// volume, or when the `du` could not be had.
-pub(super) fn ocs_data_at_stake(prefix: &str, volumes: &[String]) -> Option<(String, u64)> {
-    let name = format!("{prefix}{}", crate::compose::render::OCS_VOLUME);
+pub(super) fn ogs_data_at_stake(prefix: &str, volumes: &[String]) -> Option<(String, u64)> {
+    let name = format!("{prefix}{}", crate::compose::render::OGS_VOLUME);
     if !volumes.contains(&name) {
         return None;
     }

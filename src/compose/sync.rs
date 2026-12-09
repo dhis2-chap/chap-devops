@@ -14,18 +14,18 @@
 mod config;
 mod env;
 
-pub use config::{KeyEdit, dhis2_config_path, set_read_only, write_dhis2_config, write_ocs_config};
+pub use config::{KeyEdit, dhis2_config_path, set_read_only, write_dhis2_config, write_ogs_config};
 pub(crate) use env::append_env_pins;
 pub use env::{EnvTag, refresh_env_pin, set_env_chap_tag};
 
-use crate::components::{DHIS2_COMPOSE, OCS_COMPOSE, S3_COMPOSE};
+use crate::components::{DHIS2_COMPOSE, OGS_COMPOSE, S3_COMPOSE};
 use crate::compose::overrides;
 use crate::compose::render::{
-    render_base, render_chap_devops_overlay, render_dhis2, render_ocs, render_overlay, render_s3,
+    render_base, render_chap_devops_overlay, render_dhis2, render_ogs, render_overlay, render_s3,
     render_umbrella,
 };
 use crate::compose::spec::{
-    BaseSpec, ChapDevopsOverlaySpec, Dhis2Spec, OcsSpec, OverlaySpec, S3Spec, UpstreamCompose,
+    BaseSpec, ChapDevopsOverlaySpec, Dhis2Spec, OgsSpec, OverlaySpec, S3Spec, UpstreamCompose,
     compose_services,
 };
 use crate::error::Result;
@@ -34,7 +34,7 @@ use crate::project::{
     compose_files_for,
 };
 use crate::registry::Registry;
-use config::{ensure_dhis2_config, ensure_ocs_config, ensure_plugins_key};
+use config::{ensure_dhis2_config, ensure_ogs_config, ensure_plugins_key};
 use serde::Serialize;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -156,12 +156,12 @@ pub fn sync(project: &mut Project, registry: &Registry, check: bool) -> Result<S
     }
     // The components sit between the base stack and the model overlays, in
     // the same order as the `-f` list.
-    if components.ocs.enabled {
+    if components.ogs.enabled {
         desired.push((
-            OCS_COMPOSE.to_string(),
-            render_ocs(&OcsSpec {
+            OGS_COMPOSE.to_string(),
+            render_ogs(&OgsSpec {
                 group: group.clone(),
-                ..OcsSpec::from_components(&components, project.ocs_plugins_path().is_dir())
+                ..OgsSpec::from_components(&components, project.ogs_plugins_path().is_dir())
             }),
         ));
     }
@@ -351,10 +351,10 @@ pub fn sync(project: &mut Project, registry: &Registry, check: bool) -> Result<S
     if let Some(env) = append_env_pins(project, check)? {
         report.written.push(env);
     }
-    // The OCS instance config is scaffolded, not rendered: it is the
+    // The OGS instance config is scaffolded, not rendered: it is the
     // operator's file the moment it exists, so sync only ever creates a
     // missing one.
-    if let Some(path) = ensure_ocs_config(project, check)? {
+    if let Some(path) = ensure_ogs_config(project, check)? {
         report.written.push(path);
     }
     // And DHIS2's, on exactly the same terms: DHIS2 will not start without
@@ -365,7 +365,7 @@ pub fn sync(project: &mut Project, registry: &Registry, check: bool) -> Result<S
     }
     // And once it is there, the one key that has to follow the project rather
     // than the operator: a plugin directory that is mounted and not configured
-    // is a mount OCS never looks in.
+    // is a mount OGS never looks in.
     if let Some(path) = ensure_plugins_key(project, check)?
         && !report.written.contains(&path)
     {

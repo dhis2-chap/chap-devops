@@ -168,30 +168,30 @@ fn component_info_lines<'a>(app: &App, width: usize, theme: &Theme) -> Vec<Line<
         &volume_field(component.volumes()),
         width,
     ));
-    if component == Component::Ocs {
+    if component == Component::Ogs {
         lines.extend(wrapped_field(
             theme,
             "config",
             &format!(
                 "{}/{} · yours to edit; chap-devops changes only its read_only and plugins_dir keys",
-                crate::components::OCS_DIR,
-                crate::components::OCS_CONFIG_FILE
+                crate::components::OGS_DIR,
+                crate::components::OGS_CONFIG_FILE
             ),
             width,
         ));
         lines.push(Line::raw(""));
-        // The two OCS settings the browser has no dialog for, named here so
+        // The two OGS settings the browser has no dialog for, named here so
         // this overlay is where someone learns they exist.
         lines.extend(not_on_this_page(
             theme,
             width,
             &[
                 (
-                    "`chap-devops components enable ocs --base-url URL`",
-                    "the public origin OCS builds its STAC and openEO links from",
+                    "`chap-devops components enable ogs --base-url URL`",
+                    "the public origin OGS builds its STAC and openEO links from",
                 ),
                 (
-                    "`chap-devops components enable ocs --read-only`",
+                    "`chap-devops components enable ogs --read-only`",
                     "refuse ingestion over HTTP (--read-write allows it again)",
                 ),
             ],

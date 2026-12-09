@@ -1,19 +1,19 @@
-//! The components line: which components are enabled, and what OCS and DHIS2 need.
+//! The components line: which components are enabled, and what OGS and DHIS2 need.
 
 use super::*;
 
 /// What the `components` line says about the enabled set and the files that go
 /// with it.
 ///
-/// Everything about the `ocs` component that is on disk rather than in
+/// Everything about the `ogs` component that is on disk rather than in
 /// `components.yaml`, gathered once so the verdict is a pure function of it.
 #[derive(Debug, Clone, Default)]
-pub struct OcsFacts<'a> {
-    /// The body of `ocs/climate-service.yaml`, or `None` when there is none.
+pub struct OgsFacts<'a> {
+    /// The body of `ogs/geoservice.yaml`, or `None` when there is none.
     pub config: Option<&'a str>,
     /// Whether `.env` sets any of the dataset credential variables.
     pub credentials: bool,
-    /// How many files `ocs/plugins/` holds, or `None` when the project has no
+    /// How many files `ogs/plugins/` holds, or `None` when the project has no
     /// plugin directory at all.
     pub plugins: Option<usize>,
     /// How many datasets the running instance holds, from its JSON API, or
@@ -41,9 +41,9 @@ pub struct Dhis2Facts {
 /// about it.
 ///
 /// A value rather than an early return, and deliberately so. The line carries
-/// every enabled component, so an `ocs` whose config file has gone must not be
+/// every enabled component, so an `ogs` whose config file has gone must not be
 /// able to swallow what the `dhis2` beside it had to say - which is the same
-/// mistake the OCS tail itself was fixed for, one level down, when the warning
+/// mistake the OGS tail itself was fixed for, one level down, when the warning
 /// arm returned before printing it.
 struct ComponentPart {
     status: Status,
@@ -68,13 +68,13 @@ fn severity(status: Status) -> u8 {
 /// because the other is worse is the one outcome this must not have.
 pub fn components_verdict(
     components: &Components,
-    ocs: &OcsFacts,
+    ogs: &OgsFacts,
     dhis2: &Dhis2Facts,
 ) -> (Status, String, Option<String>) {
     let mut detail = components.label();
     let mut status = Status::Ok;
     let mut fixes: Vec<String> = Vec::new();
-    for part in [ocs_part(components, ocs), dhis2_part(components, dhis2)]
+    for part in [ogs_part(components, ogs), dhis2_part(components, dhis2)]
         .into_iter()
         .flatten()
     {
@@ -89,7 +89,7 @@ pub fn components_verdict(
     (status, detail, fix)
 }
 
-/// `ocs.config` is what is on disk at `ocs/climate-service.yaml`: `None` when
+/// `ogs.config` is what is on disk at `ogs/geoservice.yaml`: `None` when
 /// there is none, which is a real fault (the container would start with no
 /// instance configuration), and a body that still carries the example marker,
 /// which is a warning - it deploys, it just deploys Laos.
@@ -99,9 +99,9 @@ pub fn components_verdict(
 /// CHIRPS3 need none, and an operator who only wants those should not be told
 /// once a day that something is unset on purpose.
 ///
-/// The tail those facts make ([`ocs_notes`]) rides on the warning as well, in
+/// The tail those facts make ([`ogs_notes`]) rides on the warning as well, in
 /// the same place it sits on the `ok` line. A deployment that has just enabled
-/// `ocs` still has the example config by definition, and that is exactly the
+/// `ogs` still has the example config by definition, and that is exactly the
 /// run in which the operator most needs to read that ERA5-Land has no key yet;
 /// a tail that waited for the file to be edited would be silent when it is
 /// worth most. The advice line stays the one thing to do, because none of the
@@ -112,11 +112,11 @@ pub fn components_verdict(
 /// one next step either way, and the dataset count and the data size are only
 /// ever read out of a running container, which a deployment in that state does
 /// not have.
-fn ocs_part(components: &Components, facts: &OcsFacts) -> Option<ComponentPart> {
-    if !components.ocs.enabled {
+fn ogs_part(components: &Components, facts: &OgsFacts) -> Option<ComponentPart> {
+    if !components.ogs.enabled {
         return None;
     }
-    let config = format!("{OCS_DIR}/{OCS_CONFIG_FILE}");
+    let config = format!("{OGS_DIR}/{OGS_CONFIG_FILE}");
     let Some(body) = facts.config else {
         return Some(ComponentPart {
             status: Status::Fail,
@@ -127,23 +127,23 @@ fn ocs_part(components: &Components, facts: &OcsFacts) -> Option<ComponentPart> 
             ),
         });
     };
-    if body.contains(OCS_EXAMPLE_MARKER) {
+    if body.contains(OGS_EXAMPLE_MARKER) {
         return Some(ComponentPart {
             status: Status::Warn,
             detail: format!(
-                "{config} still holds OCS's example values{}",
-                ocs_notes(facts)
+                "{config} still holds OGS's example values{}",
+                ogs_notes(facts)
             ),
             fix: Some(format!(
                 "edit {config} for your own country or region and delete the note at the top; \
-                 `chap-devops components enable ocs --ocs-name NAME --ocs-country CODE --ocs-bbox \
+                 `chap-devops components enable ogs --ogs-name NAME --ogs-country CODE --ogs-bbox \
                  xmin,ymin,xmax,ymax` writes it for a deployment that has none"
             )),
         });
     }
     Some(ComponentPart {
         status: Status::Ok,
-        detail: format!("{config} present{}", ocs_notes(facts)),
+        detail: format!("{config} present{}", ogs_notes(facts)),
         fix: None,
     })
 }
@@ -154,7 +154,7 @@ fn ocs_part(components: &Components, facts: &OcsFacts) -> Option<ComponentPart> 
 /// The missing file is the only thing here that is judged, and it is a fault
 /// with nothing arguable about it - DHIS2 throws on startup without
 /// `dhis2/dhis.conf` and there is no environment-only mode, so the container
-/// would come up and stop. The seed is the OCS credentials line's counterpart:
+/// would come up and stop. The seed is the OGS credentials line's counterpart:
 /// reported, never judged. An empty database is a deployment that brings its own
 /// data, not a deployment that is wrong.
 ///
@@ -238,18 +238,18 @@ fn dhis2_seed_note(components: &Components) -> String {
     }
 }
 
-/// The informational tail of the `components` line: what the OCS instance has
+/// The informational tail of the `components` line: what the OGS instance has
 /// beyond its config file. The same tail whether that file is the operator's
 /// own or still the example, so a reader who has seen one line recognises the
 /// other and `--json` carries the facts in `detail` either way.
-fn ocs_notes(facts: &OcsFacts) -> String {
+fn ogs_notes(facts: &OgsFacts) -> String {
     let mut notes = String::new();
     if !facts.credentials {
         notes.push_str("; ERA5-Land: credentials unset (WorldPop and CHIRPS3 work without them)");
     }
     if let Some(count) = facts.plugins {
         notes.push_str(&format!(
-            "; {OCS_PLUGINS_DIR}/: {count} file{}",
+            "; {OGS_PLUGINS_DIR}/: {count} file{}",
             if count == 1 { "" } else { "s" }
         ));
     }
@@ -272,21 +272,21 @@ fn ocs_notes(facts: &OcsFacts) -> String {
 /// size are read out of a container that is there, and neither is worth a
 /// timeout spent on one that is not.
 pub fn components_check(project: &Project, running: &BTreeSet<String>) -> Check {
-    let body = std::fs::read_to_string(project.ocs_config_path()).ok();
+    let body = std::fs::read_to_string(project.ogs_config_path()).ok();
     let env = std::fs::read_to_string(project.dir.join(ENV_FILE)).unwrap_or_default();
     let live =
-        project.state.components.ocs.enabled && running.contains(crate::compose::OCS_SERVICE);
-    let facts = OcsFacts {
+        project.state.components.ogs.enabled && running.contains(crate::compose::OGS_SERVICE);
+    let facts = OgsFacts {
         config: body.as_deref(),
-        credentials: crate::components::OCS_DATA_SOURCE_ENV_VARS
+        credentials: crate::components::OGS_DATA_SOURCE_ENV_VARS
             .iter()
             .any(|var| crate::dotenv::non_empty(&env, var).is_some()),
-        plugins: plugin_count(&project.ocs_plugins_path()),
+        plugins: plugin_count(&project.ogs_plugins_path()),
         datasets: live
-            .then(|| project.state.components.ocs_url())
+            .then(|| project.state.components.ogs_url())
             .flatten()
-            .and_then(|url| crate::status::ocs_datasets(&url)),
-        data_bytes: live.then(|| docker::ocs_data_bytes(project)).flatten(),
+            .and_then(|url| crate::status::ogs_datasets(&url)),
+        data_bytes: live.then(|| docker::ogs_data_bytes(project)).flatten(),
     };
     // Nothing is asked of a running DHIS2 here. What `chap-devops status` can learn
     // over HTTP it has already put on the `dhis2` line, and everything past that
@@ -303,7 +303,7 @@ pub fn components_check(project: &Project, running: &BTreeSet<String>) -> Check 
 
 /// How many files the plugin directory holds, or `None` when there is none.
 ///
-/// Files at any depth, because OCS's own layout is `plugins/datasets/*.py`: a
+/// Files at any depth, because OGS's own layout is `plugins/datasets/*.py`: a
 /// count of the top level would read `1` for a directory with a dozen datasets
 /// in it.
 fn plugin_count(dir: &Path) -> Option<usize> {

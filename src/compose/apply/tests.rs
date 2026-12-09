@@ -506,32 +506,32 @@ fn without_an_env_file_nothing_is_created() {
 fn a_selection_that_only_changes_a_component_renders_its_compose_file() {
     let registry = load_embedded().unwrap();
     let (dir, mut project) = project();
-    let sel = components(|wanted| wanted.set_enabled(Component::Ocs, true));
+    let sel = components(|wanted| wanted.set_enabled(Component::Ogs, true));
     assert!(!sel.is_empty(), "a wanted component set is a change");
 
     let report = apply(&mut project, &registry, &sel).unwrap();
     assert_eq!(
         report.components_enabled,
-        vec![("ocs".to_string(), Some(crate::components::OCS_DEFAULT_PORT))]
+        vec![("ogs".to_string(), Some(crate::components::OGS_DEFAULT_PORT))]
     );
     assert!(report.components_disabled.is_empty());
     assert!(report.enabled.is_empty() && report.disabled.is_empty());
-    assert!(project.state.components.ocs.enabled);
-    assert!(dir.path().join(crate::components::OCS_COMPOSE).is_file());
+    assert!(project.state.components.ogs.enabled);
+    assert!(dir.path().join(crate::components::OGS_COMPOSE).is_file());
     // And it is written, not just held in memory.
     let reloaded = Project::load(dir.path()).unwrap();
-    assert!(reloaded.state.components.ocs.enabled);
+    assert!(reloaded.state.components.ogs.enabled);
 
     // Turning it off again removes what was rendered for it, and says so.
     let report = apply(
         &mut project,
         &registry,
-        &components(|wanted| wanted.set_enabled(Component::Ocs, false)),
+        &components(|wanted| wanted.set_enabled(Component::Ogs, false)),
     )
     .unwrap();
-    assert_eq!(report.components_disabled, vec!["ocs".to_string()]);
+    assert_eq!(report.components_disabled, vec!["ogs".to_string()]);
     assert!(report.components_enabled.is_empty());
-    assert!(!dir.path().join(crate::components::OCS_COMPOSE).exists());
+    assert!(!dir.path().join(crate::components::OGS_COMPOSE).exists());
 
     // A set that matches what the project has changes nothing about it.
     let report = apply(&mut project, &registry, &components(|_| {})).unwrap();
@@ -623,8 +623,8 @@ fn a_component_port_something_is_listening_on_is_a_warning() {
     let registry = load_embedded().unwrap();
     let (_dir, mut project) = project();
     let sel = components(|wanted| {
-        wanted.set_enabled(Component::Ocs, true);
-        wanted.ocs.port = Some(18094);
+        wanted.set_enabled(Component::Ogs, true);
+        wanted.ogs.port = Some(18094);
     });
     let report = apply_with(
         &mut project,
@@ -640,7 +640,7 @@ fn a_component_port_something_is_listening_on_is_a_warning() {
         report.warnings
     );
     assert_eq!(
-        project.state.components.ocs.port,
+        project.state.components.ogs.port,
         Some(18094),
         "it went through anyway"
     );
@@ -650,8 +650,8 @@ fn a_component_port_something_is_listening_on_is_a_warning() {
         &mut project,
         &registry,
         &components(|wanted| {
-            wanted.set_enabled(Component::Ocs, true);
-            wanted.ocs.port = Some(18095);
+            wanted.set_enabled(Component::Ogs, true);
+            wanted.ogs.port = Some(18095);
         }),
     )
     .unwrap();

@@ -51,13 +51,13 @@ Usage: chap-devops init [OPTIONS] [DIR]
 | `--no-env` | Do not write a .env file. |
 | `--fresh-env` | Regenerate .env with a new database password. |
 | `--source <PATH>` | Build chap-core from the chap-core checkout at PATH. |
-| `--with <LIST>` | Components to add: ocs, s3, dhis2. |
-| `--without <LIST>` | Components to omit: chap-core, ocs, s3, dhis2. |
+| `--with <LIST>` | Components to add: ogs, s3, dhis2. |
+| `--without <LIST>` | Components to omit: chap-core, ogs, s3, dhis2. |
 | `--only <LIST>` | Exactly these components and nothing else; `none` for models alone. |
 | `--adopt <DIR>` | Take over the chap-admin deployment in DIR, with its database. |
 | `--chap-core-url <URL>` | Register the models with the chap-core at URL instead of running one. |
-| `--ocs-base-url <URL>` | Public URL OCS is reached at, for a proxied instance. |
-| `--ocs-port <PORT\|none>` | Host port to publish OCS on, or none to keep it internal. |
+| `--ogs-base-url <URL>` | Public URL OGS is reached at, for a proxied instance. |
+| `--ogs-port <PORT\|none>` | Host port to publish OGS on, or none to keep it internal. |
 | `--s3-port <PORT\|none>` | Host port to publish the object store on, or none. |
 | `--dhis2-port <PORT\|none>` | Host port to publish DHIS2 on, or none to keep it internal. |
 | `--dhis2-seed <SPEC>` | Dump to seed the DHIS2 database from: default, none, URL or path. |
@@ -65,10 +65,10 @@ Usage: chap-devops init [OPTIONS] [DIR]
 | `--modeling-app <WHICH>` | Modeling App to install: stable, unstable, or a version such as 7.5.0. |
 | `--dhis2-tag <TAG>` | DHIS2 version to run: an image tag such as 2.41, 2.42 or 2.43.1. |
 | `--dhis2-image <REPO>` | DHIS2 image repository, e.g. dhis2/core-dev for unreleased versions. |
-| `--ocs-read-only` | Refuse ingestion over HTTP on the new OCS instance. |
-| `--ocs-name <NAME>` | Country or region the OCS instance covers, e.g. Malawi. |
-| `--ocs-country <CODE>` | ISO 3166-1 alpha-3 country code for the OCS extent. |
-| `--ocs-bbox <BBOX>` | OCS extent as xmin,ymin,xmax,ymax in degrees. |
+| `--ogs-read-only` | Refuse ingestion over HTTP on the new OGS instance. |
+| `--ogs-name <NAME>` | Country or region the OGS instance covers, e.g. Malawi. |
+| `--ogs-country <CODE>` | ISO 3166-1 alpha-3 country code for the OGS extent. |
+| `--ogs-bbox <BBOX>` | OGS extent as xmin,ymin,xmax,ymax in degrees. |
 
 Registry options: `--registry-url <URL>`, `--offline`, `--cache-dir <DIR>` (see [chap-devops](#chap-devops)).
 
@@ -100,19 +100,19 @@ Usage: chap-devops components enable [OPTIONS] <NAME>
 
 | Argument | Description |
 | --- | --- |
-| `<NAME>` | Component name: ocs, s3, dhis2 or chap-core. |
+| `<NAME>` | Component name: ogs, s3, dhis2 or chap-core. |
 | `--port <PORT\|none>` | Host port to publish on, or none to keep it internal. |
-| `--base-url <URL>` | Public URL OCS is reached at, for a proxied instance. |
-| `--read-only` | Refuse ingestion over HTTP on this OCS instance. |
+| `--base-url <URL>` | Public URL OGS is reached at, for a proxied instance. |
+| `--read-only` | Refuse ingestion over HTTP on this OGS instance. |
 | `--read-write` | Allow ingestion over HTTP again. |
 | `--url <URL>` | chap-core only: use the chap-core at URL instead of running one. |
 | `--tag <TAG>` | dhis2 only: the DHIS2 version to run, an image tag such as 2.43. |
 | `--image <REPO>` | dhis2 only: the image repository, e.g. dhis2/core-dev. |
 | `--seed <SPEC>` | dhis2 only: dump for a new database: default, none, URL or path. |
 | `--models-host <HOST>` | With --url: the host that chap-core calls the models back at. |
-| `--ocs-name <NAME>` | Country or region the OCS instance covers, e.g. Malawi. |
-| `--ocs-country <CODE>` | ISO 3166-1 alpha-3 country code for the OCS extent. |
-| `--ocs-bbox <BBOX>` | OCS extent as xmin,ymin,xmax,ymax in degrees. |
+| `--ogs-name <NAME>` | Country or region the OGS instance covers, e.g. Malawi. |
+| `--ogs-country <CODE>` | ISO 3166-1 alpha-3 country code for the OGS extent. |
+| `--ogs-bbox <BBOX>` | OGS extent as xmin,ymin,xmax,ymax in degrees. |
 
 Registry options: `--registry-url <URL>`, `--offline`, `--cache-dir <DIR>` (see [chap-devops](#chap-devops)).
 
@@ -126,7 +126,7 @@ Usage: chap-devops components disable [OPTIONS] <NAME>
 
 | Argument | Description |
 | --- | --- |
-| `<NAME>` | Component name: ocs, s3, dhis2 or chap-core. |
+| `<NAME>` | Component name: ogs, s3, dhis2 or chap-core. |
 | `--purge` | Delete the component's data volume as well. |
 
 Registry options: `--registry-url <URL>`, `--offline`, `--cache-dir <DIR>` (see [chap-devops](#chap-devops)).
@@ -685,7 +685,7 @@ Usage: chap-devops up [OPTIONS] [EXTRA]...
 | `--pull` | Pull every image first (docker compose up --pull always). |
 | `--no-preflight` | Do not check the host ports first. |
 | `--replace` | First stop the other chap-devops deployments that hold these ports. |
-| `--wait` | Return only once chap-core, the models, OCS and DHIS2 answer. |
+| `--wait` | Return only once chap-core, the models, OGS and DHIS2 answer. |
 | `--timeout <SECONDS>` | How long --wait waits before it fails, in seconds. Default: `300`. |
 | `<EXTRA>...` | Extra arguments passed through to docker compose up. |
 
@@ -756,7 +756,7 @@ Usage: chap-devops open [OPTIONS] [NAME]
 
 | Argument | Description |
 | --- | --- |
-| `<NAME>` | Component to open (chap-core, ocs, dhis2), or an enabled model's id. |
+| `<NAME>` | Component to open (chap-core, ogs, dhis2), or an enabled model's id. |
 | `--no-browser` | Print the address instead of opening a browser. |
 
 ## chap-devops ui

@@ -3,7 +3,7 @@
 `chap-devops top` shows every chap-devops deployment on this machine as one tree that keeps
 itself up to date: the deployments made with `chap-devops init` and the
 [`chap-devops run` groups](./run.md) alike, each with its services under it -
-chap-core and its worker and databases, DHIS2, OCS, the object store and the
+chap-core and its worker and databases, DHIS2, OGS, the object store and the
 models - and what each container is doing.
 
 ```text

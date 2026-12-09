@@ -4,7 +4,7 @@
 use crate::components::{
     Components, DHIS2_DB_PASSWORD_ENV_VAR, DHIS2_DEFAULT_JAVA_OPTIONS,
     DHIS2_ENCRYPTION_PASSWORD_ENV_VAR, DHIS2_JAVA_ENV_VAR, DHIS2_SEED_ENV_VAR, DHIS2_TAG_ENV_VAR,
-    OCS_DATA_SOURCE_ENV_VARS, OCS_TAG_ENV_VAR, S3_ACCESS_KEY_ENV_VAR, S3_SECRET_KEY_ENV_VAR,
+    OGS_DATA_SOURCE_ENV_VARS, OGS_TAG_ENV_VAR, S3_ACCESS_KEY_ENV_VAR, S3_SECRET_KEY_ENV_VAR,
     S3_TAG_ENV_VAR,
 };
 use crate::compose::render::NO_TAG_PINS;
@@ -71,11 +71,11 @@ pub(crate) fn append_env_pins(project: &Project, check: bool) -> Result<Option<P
 /// password, the volume they created is stamped with them.
 fn component_env_sections(components: &Components, body: &str) -> Result<Vec<String>> {
     let mut sections = Vec::new();
-    if components.ocs.enabled && !mentions_var(body, OCS_TAG_ENV_VAR) {
+    if components.ogs.enabled && !mentions_var(body, OGS_TAG_ENV_VAR) {
         sections.push(format!(
-            "# OCS (component). Uncomment to pin a build; the default follows `main`.\n\
-             # {OCS_TAG_ENV_VAR}={}\n",
-            components.ocs.image_tag
+            "# OGS (component). Uncomment to pin a build; the default follows `main`.\n\
+             # {OGS_TAG_ENV_VAR}={}\n",
+            components.ogs.image_tag
         ));
     }
     // Placeholders only: a credential is the operator's to paste in, and an
@@ -90,18 +90,18 @@ fn component_env_sections(components: &Components, body: &str) -> Result<Vec<Str
     // that is `mentions_var` over the five variables below - so a deployment
     // whose `.env` carries the one-line heading this replaced is left alone
     // exactly as one carrying this heading is.
-    if components.ocs.enabled
-        && !OCS_DATA_SOURCE_ENV_VARS
+    if components.ogs.enabled
+        && !OGS_DATA_SOURCE_ENV_VARS
             .iter()
             .any(|var| mentions_var(body, var))
     {
         let mut section = String::from(
-            "# OCS data sources (optional): ERA5-Land needs one or both of ECMWF_DATASTORES_*\n\
+            "# OGS data sources (optional): ERA5-Land needs one or both of ECMWF_DATASTORES_*\n\
              # and EDH_API_KEY, per dataset; WorldPop and CHIRPS3 need none.\n",
         );
-        for var in OCS_DATA_SOURCE_ENV_VARS {
+        for var in OGS_DATA_SOURCE_ENV_VARS {
             let value = if *var == "ECMWF_DATASTORES_URL" {
-                crate::components::OCS_ECMWF_URL
+                crate::components::OGS_ECMWF_URL
             } else {
                 ""
             };

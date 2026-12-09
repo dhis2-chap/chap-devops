@@ -12,7 +12,7 @@ mod models;
 mod probe;
 mod time;
 
-pub use components::{ComponentState, ComponentStatus, ocs_datasets};
+pub use components::{ComponentState, ComponentStatus, ogs_datasets};
 pub use lines::{
     EMPTY, EXTERNAL_REGISTRATION_LOG, NOTHING_RUNNING, TEST_HINT, closing_line,
     external_registration_hints, hints, revision_line, standalone_closing_lines, standalone_hints,
@@ -48,7 +48,7 @@ pub const SERVICES_PATH: &str = "/v2/services";
 /// project pins.
 pub const INFO_PATH: &str = "/system/info";
 
-/// Path of the OCS dataset list. `f=json` because the same path serves the
+/// Path of the OGS dataset list. `f=json` because the same path serves the
 /// landing page as HTML, and the landing page is not something to count.
 pub const DATASETS_PATH: &str = "/datasets?f=json";
 
@@ -60,12 +60,12 @@ pub const DATASETS_PATH: &str = "/datasets?f=json";
 /// healthcheck out of, and judged the same way: the status code, not the body.
 pub const DHIS2_PING_PATH: &str = "/api/ping";
 
-/// How long the OCS dataset count may take.
+/// How long the OGS dataset count may take.
 ///
 /// Its own bound rather than `--timeout`: this is one extra fact on a line
 /// that is already complete without it, so it gets a short leash and gives up
 /// silently.
-pub const OCS_TIMEOUT: Duration = Duration::from_secs(3);
+pub const OGS_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// What `chap-devops status` reports.
 #[derive(Debug, Serialize)]
@@ -210,7 +210,7 @@ pub enum ApiHealth {
     },
     /// chap-core is not a component of this deployment, so there is no API to
     /// ask about. Not a failure: `chap-devops components disable chap-core` is how a
-    /// deployment becomes, say, OCS on its own.
+    /// deployment becomes, say, OGS on its own.
     Off,
 }
 /// The version `chap-devops status` puts next to the API URL.
@@ -553,7 +553,7 @@ pub fn answered_elsewhere(
 /// One rule for every deployment shape, because the command is a health gate
 /// for a script and a script cannot know which shape it is polling. Before
 /// this, a component was only ever consulted on a deployment without chap-core,
-/// and even there only while it was `starting` - so an `ocs` container that
+/// and even there only while it was `starting` - so an `ogs` container that
 /// died left `chap-devops status` exiting 0, which is the one answer a monitor must
 /// never get wrong.
 ///

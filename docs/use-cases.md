@@ -11,8 +11,8 @@ The same directory layout, the same commands and the same `chap-devops up` /
 | --- | --- | --- |
 | chap-core | Chap itself: the API, its worker, Valkey and PostgreSQL | on by default; `--without chap-core` or `--only` leaves it out |
 | model services | chapkit forecasting models from the marketplace, or your own | `--models ID,...`, later `chap-devops models enable ID` |
-| `ocs` | Open Climate Service: climate data over STAC and openEO | `--with ocs`, or `--only ocs` |
-| `s3` | an S3-compatible object store for OCS to keep objects in | `--with s3`, or `--only ocs,s3` |
+| `ogs` | Open Geo Service: climate data over STAC and openEO | `--with ogs`, or `--only ogs` |
+| `s3` | an S3-compatible object store for OGS to keep objects in | `--with s3`, or `--only ogs,s3` |
 | `dhis2` | a demo or development DHIS2 with its own database | `--with dhis2`, or `--only dhis2` |
 
 `--with` adds components to chap-core. `--only` names the whole set, and
@@ -27,7 +27,7 @@ enable` / `disable`. See [Growing a deployment](./use-cases/growing.md).
 | I want | Page | First command |
 | --- | --- | --- |
 | only DHIS2 (2.42, 2.43, 2.41 or the next one) | [A DHIS2 on its own](./use-cases/dhis2-alone.md) | `chap-devops init dhis --only dhis2` |
-| only OCS (with or without S3) | [An OCS server on its own](./use-cases/ocs-alone.md) | `chap-devops init climate --only ocs,s3` |
+| only OGS (with or without S3) | [An OGS server on its own](./use-cases/ogs-alone.md) | `chap-devops init climate --only ogs,s3` |
 | only one model service | [A chapkit model service on its own](./use-cases/model-alone.md) | `chap-devops run chapkit_simple_multistep_model` |
 | only some model services | [Several model services side by side](./use-cases/models-alone.md) | `chap-devops init models --only none --models ID,ID` |
 | any number of model services, no folder | [Any number of model services, no folder](./use-cases/models-with-run.md) | `chap-devops run ID`, once per model |
@@ -35,10 +35,10 @@ enable` / `disable`. See [Growing a deployment](./use-cases/growing.md).
 ## Chap
 
 - [Chap with forecasting models](./use-cases/chap-with-models.md): chap-core and the models it runs; the default, or every model in the marketplace.
-- [Chap with climate data from OCS](./use-cases/chap-with-ocs.md): chap-core with Open Climate Service beside it.
+- [Chap with climate data from OGS](./use-cases/chap-with-ogs.md): chap-core with Open Geo Service beside it.
 - [Chap with a local DHIS2 and the Modeling App](./use-cases/chap-with-local-dhis2.md): chap-core, models and a DHIS2 of the version you pick, connected.
 - [Chap for a DHIS2 that runs elsewhere](./use-cases/chap-for-external-dhis2.md): chap-core on a server, used by a DHIS2 someone else runs.
-- [Combinations](./use-cases/combinations.md): OCS and DHIS2 without Chap, a model beside OCS, everything at once.
+- [Combinations](./use-cases/combinations.md): OGS and DHIS2 without Chap, a model beside OGS, everything at once.
 
 ## Evaluating with the chap CLI
 
@@ -58,7 +58,7 @@ enable` / `disable`. See [Growing a deployment](./use-cases/growing.md).
 ## More than one, and changing your mind
 
 - [Several deployments on one machine](./use-cases/several-deployments.md): taking turns on the default ports, or giving each its own.
-- [Growing a deployment](./use-cases/growing.md): adding or removing chap-core, OCS, DHIS2 or models later.
+- [Growing a deployment](./use-cases/growing.md): adding or removing chap-core, OGS, DHIS2 or models later.
 - [Taking over a chap-admin deployment](./use-cases/from-chap-admin.md): moving a server that runs chap-core's compose files and `chap-admin` to chap-devops, with its database.
 
 ## Which commands work where

@@ -149,7 +149,7 @@ pub fn run(ctx: &Ctx, args: &RestoreArgs) -> Result<()> {
     if !report.plan.files.is_empty() {
         // Everything below works from the deployment the archive just made of
         // this directory: the `-f` list it renders may now hold
-        // compose.ocs.yml, and the credentials the database is reached with
+        // compose.ogs.yml, and the credentials the database is reached with
         // are the ones in the `.env` that arrived.
         project = restore_files(ctx, &project, &archive, &stage, args, &mut report)?;
     }

@@ -2,18 +2,18 @@
 
 use super::*;
 
-/// A project state with OCS enabled beside chap-core.
-fn state_with_ocs(port: Option<u16>) -> ProjectState {
+/// A project state with OGS enabled beside chap-core.
+fn state_with_ogs(port: Option<u16>) -> ProjectState {
     let mut state = ProjectState::default();
-    state.components.set_enabled(Component::Ocs, true);
-    state.components.ocs.port = port;
+    state.components.set_enabled(Component::Ogs, true);
+    state.components.ogs.port = port;
     state
 }
 
-/// A project state with OCS and DHIS2 enabled beside chap-core, DHIS2 on
+/// A project state with OGS and DHIS2 enabled beside chap-core, DHIS2 on
 /// its default port and its default seed.
 fn state_with_dhis2() -> ProjectState {
-    let mut state = state_with_ocs(Some(9000));
+    let mut state = state_with_ogs(Some(9000));
     state.components.set_enabled(Component::Dhis2, true);
     state
 }
@@ -32,7 +32,7 @@ fn on_components(app: &mut App, component: Component) {
 #[test]
 fn the_components_page_draws_the_columns_components_list_prints() {
     let registry = registry();
-    let mut app = App::new(&registry, &state_with_ocs(Some(9000)));
+    let mut app = App::new(&registry, &state_with_ogs(Some(9000)));
     let before = render(&app, 120, 40);
     assert!(before.contains("chap-devops · models"), "{before}");
 
@@ -63,10 +63,10 @@ fn the_components_page_draws_the_columns_components_list_prints() {
         column_of(core, "http://localhost:8700"),
         "chap-core is reached at the API port"
     );
-    let ocs = line_with(&screen, " ocs ");
-    assert!(ocs.contains("✓ ocs"), "{ocs}");
-    assert!(ocs.contains("http://localhost:9000"), "{ocs}");
-    assert!(ocs.contains("Open Climate Service"), "{ocs}");
+    let ogs = line_with(&screen, " ogs ");
+    assert!(ogs.contains("✓ ogs"), "{ogs}");
+    assert!(ogs.contains("http://localhost:9000"), "{ogs}");
+    assert!(ogs.contains("Open Geo Service"), "{ogs}");
     let s3 = line_with(&screen, " s3 ");
     assert!(s3.contains("off"), "{s3}");
     assert!(s3.contains("RustFS"), "{s3}");
@@ -94,7 +94,7 @@ fn the_components_page_draws_the_columns_components_list_prints() {
 #[test]
 fn a_pending_component_change_is_marked_and_listed() {
     let registry = registry();
-    let mut app = App::new(&registry, &state_with_ocs(Some(9000)));
+    let mut app = App::new(&registry, &state_with_ogs(Some(9000)));
     on_components(&mut app, Component::S3);
     app.reduce(Action::Toggle);
 
@@ -111,14 +111,14 @@ fn a_pending_component_change_is_marked_and_listed() {
     assert!(listed.contains("+ s3"), "{listed}");
 
     // Switching an enabled one off reads as a removal that keeps the data.
-    on_components(&mut app, Component::Ocs);
+    on_components(&mut app, Component::Ogs);
     app.reduce(Action::Toggle);
     let screen = render(&app, 120, 40);
-    let ocs = line_with(&screen, " ocs ");
-    assert!(ocs.contains("- ocs"), "{ocs}");
-    assert!(ocs.contains("removing"), "{ocs}");
+    let ogs = line_with(&screen, " ogs ");
+    assert!(ogs.contains("- ogs"), "{ogs}");
+    assert!(ogs.contains("removing"), "{ogs}");
     assert!(screen.contains("2 pending changes"), "{screen}");
-    assert!(screen.contains("the ocs_data volume is kept"), "{screen}");
+    assert!(screen.contains("the ogs_data volume is kept"), "{screen}");
     // And the header counts both pages' worth.
     assert!(screen.contains("2 pending"), "{screen}");
 
@@ -135,12 +135,12 @@ fn a_pending_component_change_is_marked_and_listed() {
 #[test]
 fn the_component_port_dialog_offers_a_number_or_none() {
     let registry = registry();
-    let mut app = App::new(&registry, &state_with_ocs(Some(9000)));
-    on_components(&mut app, Component::Ocs);
+    let mut app = App::new(&registry, &state_with_ogs(Some(9000)));
+    on_components(&mut app, Component::Ogs);
     app.reduce(Action::PortPrompt);
 
     let screen = render(&app, 120, 40);
-    assert!(screen.contains("Host port for ocs"), "{screen}");
+    assert!(screen.contains("Host port for ogs"), "{screen}");
     assert!(screen.contains("port  › 9000_"), "{screen}");
     assert!(
         screen.contains("now: http://localhost:9000 · api port 8700 is taken"),
@@ -161,35 +161,35 @@ fn the_component_port_dialog_offers_a_number_or_none() {
     app.reduce(Action::PortApply);
     let screen = render(&app, 120, 40);
     assert!(
-        screen.contains("Host port for ocs"),
+        screen.contains("Host port for ogs"),
         "still open:\n{screen}"
     );
     assert!(screen.contains("model port range"), "{screen}");
 }
 
 /// The overlay is where the rest of a component lives: the file `sync`
-/// renders, its data volume, the OCS config, and the two OCS settings this
+/// renders, its data volume, the OGS config, and the two OGS settings this
 /// page deliberately leaves to the CLI.
 #[test]
 fn the_component_overlay_names_the_files_and_the_settings_it_does_not_edit() {
     let registry = registry();
-    let mut app = App::new(&registry, &state_with_ocs(Some(9000)));
-    on_components(&mut app, Component::Ocs);
+    let mut app = App::new(&registry, &state_with_ogs(Some(9000)));
+    on_components(&mut app, Component::Ogs);
     app.reduce(Action::Info);
 
     let screen = render(&app, 120, 40);
     for needle in [
-        "ocs",
+        "ogs",
         "enabled here",
-        "Open Climate Service",
+        "Open Geo Service",
         "http://localhost:9000",
-        "compose.ocs.yml · rendered from .chap-devops/components.yaml by",
+        "compose.ogs.yml · rendered from .chap-devops/components.yaml by",
         "`chap-devops sync`",
-        "ocs_data · kept when the component is disabled",
-        "ocs/climate-service.yaml · yours to edit",
+        "ogs_data · kept when the component is disabled",
+        "ogs/geoservice.yaml · yours to edit",
         "not on this page:",
-        "`chap-devops components enable ocs --base-url URL`",
-        "`chap-devops components enable ocs --read-only`",
+        "`chap-devops components enable ogs --base-url URL`",
+        "`chap-devops components enable ogs --read-only`",
     ] {
         assert!(screen.contains(needle), "{needle} is missing:\n{screen}");
     }
@@ -213,7 +213,7 @@ fn the_component_overlay_names_the_files_and_the_settings_it_does_not_edit() {
     assert!(screen.contains("host port is the API port"), "{screen}");
     assert!(
         !screen.contains("--base-url"),
-        "an OCS-only setting:\n{screen}"
+        "an OGS-only setting:\n{screen}"
     );
 }
 
@@ -249,19 +249,19 @@ fn the_dhis2_overlay_names_its_config_its_cache_and_the_keys_no_flag_moves() {
     ] {
         assert!(screen.contains(needle), "{needle} is missing:\n{screen}");
     }
-    // The OCS block is OCS's alone, and DHIS2's is DHIS2's.
+    // The OGS block is OGS's alone, and DHIS2's is DHIS2's.
     assert!(
         !screen.contains("--base-url"),
-        "an OCS-only setting:\n{screen}"
+        "an OGS-only setting:\n{screen}"
     );
-    assert!(!screen.contains("climate-service.yaml"), "{screen}");
+    assert!(!screen.contains("geoservice.yaml"), "{screen}");
 
     app.reduce(Action::Info);
-    on_components(&mut app, Component::Ocs);
+    on_components(&mut app, Component::Ogs);
     app.reduce(Action::Info);
-    let ocs = render(&app, 120, 40);
-    assert!(!ocs.contains("dhis.conf"), "{ocs}");
-    assert!(!ocs.contains("first start"), "{ocs}");
+    let ogs = render(&app, 120, 40);
+    assert!(!ogs.contains("dhis.conf"), "{ogs}");
+    assert!(!ogs.contains("first start"), "{ogs}");
 }
 
 /// The `seed` field's four answers: a dump, `none`, and a `default` on a
@@ -300,10 +300,10 @@ fn the_seed_field_says_which_of_the_four_answers_this_deployment_gave() {
     );
 }
 
-/// `p` on the DHIS2 row behaves as it does on OCS: a number or `none`, no
+/// `p` on the DHIS2 row behaves as it does on OGS: a number or `none`, no
 /// `auto`, and the dialog names where the component answers today.
 #[test]
-fn the_port_dialog_treats_dhis2_as_it_treats_ocs() {
+fn the_port_dialog_treats_dhis2_as_it_treats_ogs() {
     let registry = registry();
     let mut app = App::new(&registry, &state_with_dhis2());
     on_components(&mut app, Component::Dhis2);
@@ -340,8 +340,8 @@ fn the_port_dialog_treats_dhis2_as_it_treats_ocs() {
 #[test]
 fn the_volume_field_lists_every_volume_a_component_keeps() {
     assert_eq!(
-        volume_field(&["ocs_data"]),
-        "ocs_data · kept when the component is disabled"
+        volume_field(&["ogs_data"]),
+        "ogs_data · kept when the component is disabled"
     );
     assert_eq!(
         volume_field(&["a_data", "b_data"]),
@@ -358,7 +358,7 @@ fn the_volume_field_lists_every_volume_a_component_keeps() {
 #[test]
 fn the_components_page_holds_from_a_tiny_terminal_to_a_huge_one() {
     let registry = registry();
-    let mut app = App::new(&registry, &state_with_ocs(Some(9000)));
+    let mut app = App::new(&registry, &state_with_ogs(Some(9000)));
     app.reduce(Action::NextPage);
     for (width, height) in [(1, 1), (8, 3), (20, 5), (60, 16), (80, 24), (200, 60)] {
         let screen = render(&app, width, height);
@@ -383,8 +383,8 @@ fn the_components_page_holds_from_a_tiny_terminal_to_a_huge_one() {
         Action::Help,
         Action::Palette,
     ] {
-        let mut app = App::new(&registry, &state_with_ocs(Some(9000)));
-        on_components(&mut app, Component::Ocs);
+        let mut app = App::new(&registry, &state_with_ogs(Some(9000)));
+        on_components(&mut app, Component::Ogs);
         app.reduce(action.clone());
         assert_ne!(app.mode, Mode::Browse, "{action:?} opened nothing");
         for (width, height) in [(1, 1), (10, 4), (30, 6), (60, 16), (80, 24)] {
@@ -427,7 +427,7 @@ fn narrow_component_tables_drop_columns_instead_of_wrapping() {
 #[test]
 fn zz_dump_components_page() {
     let registry = registry();
-    let mut app = App::new(&registry, &state_with_ocs(Some(9000)));
+    let mut app = App::new(&registry, &state_with_ogs(Some(9000)));
     app.reduce(Action::NextPage);
     eprintln!("=== COMPONENTS 120x15 ===");
     eprintln!("{}", render(&app, 120, 15));
@@ -439,9 +439,9 @@ fn zz_dump_components_page() {
     eprintln!("=== COMPONENT OVERLAY 120x30 ===");
     eprintln!("{}", render(&app, 120, 30));
     app.reduce(Action::Info);
-    on_components(&mut app, Component::Ocs);
+    on_components(&mut app, Component::Ogs);
     app.reduce(Action::Info);
-    eprintln!("=== OCS OVERLAY 120x30 ===");
+    eprintln!("=== OGS OVERLAY 120x30 ===");
     eprintln!("{}", render(&app, 120, 30));
 
     // The DHIS2 row and its overlay, on a deployment that has one: the

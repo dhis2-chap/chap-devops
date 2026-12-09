@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# End-to-end run against real images: OCS, chap-core and DHIS2 in one
+# End-to-end run against real images: OGS, chap-core and DHIS2 in one
 # deployment, one marketplace model beside them, and every check chap-devops has.
 #
 #   scripts/e2e.sh                       # chap-core latest and master, DHIS2 2.41 2.42 2.43 dev
 #   scripts/e2e.sh --tags "v2.3.1"       # one tag
 #   scripts/e2e.sh --keep                # leave the deployments running
-#   scripts/e2e.sh --no-dhis2            # OCS and chap-core only
+#   scripts/e2e.sh --no-dhis2            # OGS and chap-core only
 #   scripts/e2e.sh --models all          # every marketplace model, not only the one
 #   scripts/e2e.sh --dhis2 2.42          # one DHIS2 version (dev: dhis2/core-dev:master)
 #   scripts/e2e.sh --chap-admin          # the chap-admin commands, and a takeover, per tag
@@ -13,7 +13,7 @@
 # For each chap-core tag and DHIS2 version it creates a deployment under the
 # work directory,
 # starts it, waits until every service answers, and then runs, in order:
-# doctor, an OCS check, an OCS ingestion of a few days of CHIRPS3 (public, no
+# doctor, an OGS check, an OGS ingestion of a few days of CHIRPS3 (public, no
 # credentials), dhis2 connect, models test (every model trains and predicts),
 # models test --backtest (a dataset, a backtest and its scores through
 # chap-core) and the chap CLI through `chap-devops chap` (an evaluation and its
@@ -137,8 +137,8 @@ wait_up() {
   "$CHAP_DEVOPS" -C "$dir" status
 }
 
-# ocs_url DIR: OCS's base URL, as chap-devops status reports its health endpoint.
-ocs_url() {
+# ogs_url DIR: OGS's base URL, as chap-devops status reports its health endpoint.
+ogs_url() {
   local url
   url="$("$CHAP_DEVOPS" -C "$1" status --json | sed -n 's/.*"health_url": *"\([^"]*\)".*/\1/p' | head -1)"
   [ -n "$url" ] || return 1
@@ -153,18 +153,18 @@ get() {
   printf '%s\n' "${body:0:1500}"
 }
 
-# ocs_check DIR: OCS answers its health endpoint and serves its STAC catalog.
-ocs_check() {
+# ogs_check DIR: OGS answers its health endpoint and serves its STAC catalog.
+ogs_check() {
   local base
-  base="$(ocs_url "$1")" || { echo "no OCS health_url in chap-devops status --json"; return 1; }
+  base="$(ogs_url "$1")" || { echo "no OGS health_url in chap-devops status --json"; return 1; }
   get "$base/health" && get "$base/stac/catalog.json"
 }
 
-# ocs_ingest DIR: three days of CHIRPS3 over the instance's extent, published,
+# ogs_ingest DIR: three days of CHIRPS3 over the instance's extent, published,
 # and the collection then listed by STAC.
-ocs_ingest() {
+ogs_ingest() {
   local base
-  base="$(ocs_url "$1")" || { echo "no OCS health_url in chap-devops status --json"; return 1; }
+  base="$(ogs_url "$1")" || { echo "no OGS health_url in chap-devops status --json"; return 1; }
   echo "POST $base/ingestions"
   curl -fsS --max-time 1800 -X POST "$base/ingestions" \
     -H 'Content-Type: application/json' \
@@ -306,7 +306,7 @@ steps() {
   local label="$1" dir="$2" logs="$3"
   run "$label" init "$logs/init.log" \
     "$CHAP_DEVOPS" init "$dir" --force --chap-tag "${run_id%%/*}" --models "$MODELS" --with "$with" \
-    --api-port "$api" --ocs-port "$ocs" --port-base "$base" "${extra[@]}" || return
+    --api-port "$api" --ogs-port "$ogs" --port-base "$base" "${extra[@]}" || return
   run "$label" up "$logs/up.log" "$CHAP_DEVOPS" -C "$dir" up || {
     "$CHAP_DEVOPS" -C "$dir" logs >"$logs/compose.log" 2>&1
     return
@@ -315,8 +315,8 @@ steps() {
     "$CHAP_DEVOPS" -C "$dir" logs >"$logs/compose.log" 2>&1
   fi
   run "$label" doctor "$logs/doctor.log" "$CHAP_DEVOPS" -C "$dir" doctor
-  run "$label" ocs "$logs/ocs.log" ocs_check "$dir"
-  run "$label" "ocs ingest" "$logs/ocs-ingest.log" ocs_ingest "$dir"
+  run "$label" ogs "$logs/ogs.log" ogs_check "$dir"
+  run "$label" "ogs ingest" "$logs/ogs-ingest.log" ogs_ingest "$dir"
   if [ "$version" != - ]; then
     run "$label" "dhis2 connect" "$logs/dhis2-connect.log" "$CHAP_DEVOPS" -C "$dir" dhis2 connect
   fi
@@ -357,7 +357,7 @@ for run_id in "${runs[@]}"; do
   api=$((18000 + offset))
   dhis=$((18080 + offset))
   base=$((18100 + offset))
-  ocs=$((20000 + offset))
+  ogs=$((20000 + offset))
   offset=$((offset + 300))
 
   if [ "$version" = admin ]; then
@@ -369,10 +369,10 @@ for run_id in "${runs[@]}"; do
     continue
   fi
   echo "== chap-core ${run_id%%/*}, DHIS2 ${version/-/off}  ($dir)"
-  with="ocs,s3"
+  with="ogs,s3"
   extra=()
   if [ "$version" != - ]; then
-    with="ocs,s3,dhis2"
+    with="ogs,s3,dhis2"
     if [ "$version" = dev ]; then
       extra=(--dhis2-port "$dhis" --dhis2-image dhis2/core-dev --dhis2-tag master --dhis2-seed none)
     else

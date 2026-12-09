@@ -7,8 +7,8 @@ component like the others and is on unless you turn it off; the rest are opt-in.
 | Component | What it is | On by default |
 | --- | --- | --- |
 | `chap-core` | Chap itself: chap-core, its worker, Valkey and PostgreSQL, plus the model overlays on top. | yes |
-| `ocs` | [Open Climate Service](https://github.com/dhis2/open-climate-service), beside chap-core, reachable inside the deployment at `http://ocs:9000`. | no |
-| `s3` | [RustFS](https://github.com/rustfs/rustfs), an S3-compatible object store for OCS to keep its objects in. | no |
+| `ogs` | [Open Geo Service](https://github.com/dhis2/open-geo-service), beside chap-core, reachable inside the deployment at `http://ogs:9000`. | no |
+| `s3` | [RustFS](https://github.com/rustfs/rustfs), an S3-compatible object store for OGS to keep its objects in. | no |
 | `dhis2` | A demo or development [DHIS2](https://dhis2.org) and its own PostgreSQL, for a deployment that wants one beside Chap. See [DHIS2](./dhis2.md). | no |
 
 ```sh
@@ -18,8 +18,8 @@ chap-devops components list
 ```text
 COMPONENT  STATE    REACH                  WHAT IT IS
 chap-core  enabled  http://localhost:8700  Chap itself: chap-core, its worker, Valkey and PostgreSQL
-ocs        enabled  http://localhost:8790  Open Climate Service: climate data, reachable at http://ocs:9000
-s3         off      -                      RustFS, an S3-compatible object store OCS will keep objects in
+ogs        enabled  http://localhost:8790  Open Geo Service: climate data, reachable at http://ogs:9000
+s3         off      -                      RustFS, an S3-compatible object store OGS will keep objects in
 dhis2      enabled  http://localhost:8780  DHIS2 and its own database, for a deployment that wants one
 ```
 
@@ -28,37 +28,37 @@ dhis2      enabled  http://localhost:8780  DHIS2 and its own database, for a dep
 At creation time:
 
 ```sh
-chap-devops init mychap --with ocs          # chap-core and OCS
-chap-devops init mychap --with ocs,s3       # both, plus the object store
-chap-devops init mychap --with ocs,s3 --ocs-port 9010 --s3-port 9002
-chap-devops init mychap --with ocs --ocs-port none --ocs-read-only
+chap-devops init mychap --with ogs          # chap-core and OGS
+chap-devops init mychap --with ogs,s3       # both, plus the object store
+chap-devops init mychap --with ogs,s3 --ogs-port 9010 --s3-port 9002
+chap-devops init mychap --with ogs --ogs-port none --ogs-read-only
 chap-devops init mychap --with dhis2 --dhis2-port 18080 --dhis2-seed none
 chap-devops init mychap --with dhis2 --dhis2-tag 2.41   # another DHIS2 version
 chap-devops init mychap --with dhis2 --dhis2-image dhis2/core-dev --dhis2-tag master   # the next, unreleased
 ```
 
-`--ocs-port`, `--s3-port` and `--dhis2-port` take a port number or `none`,
-`--ocs-read-only` starts the instance refusing every write over HTTP, and
+`--ogs-port`, `--s3-port` and `--dhis2-port` take a port number or `none`,
+`--ogs-read-only` starts the instance refusing every write over HTTP, and
 `--dhis2-seed` says what the DHIS2 database is restored from the first time it is
 created. Each one needs its component: a setting for something `--with` did not
-ask for is refused rather than quietly dropped. There is no `--ocs-read-write` to
+ask for is refused rather than quietly dropped. There is no `--ogs-read-write` to
 match,
-so a `--force` over a directory whose `ocs/climate-service.yaml` already says
-`read_only: true` has no init-side way back - `chap-devops components enable ocs
+so a `--force` over a directory whose `ogs/geoservice.yaml` already says
+`read_only: true` has no init-side way back - `chap-devops components enable ogs
 --read-write` is the route, and the file is the operator's either way. See
 [Read-only instances](#read-only-instances).
 
 Afterwards, in the deployment directory:
 
 ```sh
-chap-devops components enable ocs           # publishes it on 8790
-chap-devops components enable ocs --port 9010
-chap-devops components enable ocs --port none  # no host port; see below
+chap-devops components enable ogs           # publishes it on 8790
+chap-devops components enable ogs --port 9010
+chap-devops components enable ogs --port none  # no host port; see below
 chap-devops components enable s3            # internal only
 chap-devops components enable dhis2         # publishes it on 8780
 chap-devops components enable dhis2 --tag 2.43   # and picks its version
-chap-devops components disable ocs
-chap-devops components disable ocs --purge  # and its data
+chap-devops components disable ogs
+chap-devops components disable ogs --purge  # and its data
 ```
 
 Both commands edit `.chap-devops/components.yaml` and then run `chap-devops sync`, so the
@@ -81,17 +81,17 @@ new `dhis2_db` (see [The seed](./dhis2.md#the-seed)).
 
 Every run says what it did and what to do next. A problem comes as a
 `warning:` line on stderr. With `-v`, the files it wrote and the background
-come as `hint:` lines (see [Levels](./status.md#levels)). Turning OCS on for
+come as `hint:` lines (see [Levels](./status.md#levels)). Turning OGS on for
 the first time is the noisiest of them:
 
 ```text
-$ chap-devops -v components enable ocs
-enabled ocs on http://localhost:8790
-warning: port 8790 is already in use on this machine (needed by ocs); free it, or run `chap-devops components enable ocs --port 8791`
-hint: wrote ocs/climate-service.yaml; it is yours to edit, and chap-devops changes only its `read_only` and `plugins_dir` keys
-hint: OCS will soon need an S3-compatible object store; `chap-devops components enable s3` adds one, and the OCS service then gets the S3_* variables it will read
-hint: the OCS data source variables are now in `.env`, commented out: ERA5-Land needs one or both of ECMWF_DATASTORES_* and EDH_API_KEY, per dataset; WorldPop and CHIRPS3 need none. `chap-devops auth show` reports which are set
-hint: wrote compose.ocs.yml
+$ chap-devops -v components enable ogs
+enabled ogs on http://localhost:8790
+warning: port 8790 is already in use on this machine (needed by ogs); free it, or run `chap-devops components enable ogs --port 8791`
+hint: wrote ogs/geoservice.yaml; it is yours to edit, and chap-devops changes only its `read_only` and `plugins_dir` keys
+hint: OGS will soon need an S3-compatible object store; `chap-devops components enable s3` adds one, and the OGS service then gets the S3_* variables it will read
+hint: the OGS data source variables are now in `.env`, commented out: ERA5-Land needs one or both of ECMWF_DATASTORES_* and EDH_API_KEY, per dataset; WorldPop and CHIRPS3 need none. `chap-devops auth show` reports which are set
+hint: wrote compose.ogs.yml
 hint: wrote .env
 run `chap-devops up` to apply
 ```
@@ -110,22 +110,22 @@ The data source line appears on the run that appends the credential block to
 dataset needs which key is the one thing the variable names do not say. See
 [Data source credentials](#data-source-credentials).
 
-The other two are the soft dependency between OCS and the store, in both
-directions. Enabling `s3` on a deployment with no OCS says so, because nothing
+The other two are the soft dependency between OGS and the store, in both
+directions. Enabling `s3` on a deployment with no OGS says so, because nothing
 else in a chap-devops deployment writes to it:
 
 ```text
-hint: the object store is for OCS to keep its objects in, and this deployment has no OCS; `chap-devops components enable ocs` adds one, and nothing else here writes to the store
+hint: the object store is for OGS to keep its objects in, and this deployment has no OGS; `chap-devops components enable ogs` adds one, and nothing else here writes to the store
 ```
 
-and disabling `s3` while OCS is on says what the next sync takes off the OCS
+and disabling `s3` while OGS is on says what the next sync takes off the OGS
 service, which is a change to a service you did not name:
 
 ```text
-hint: the OCS service loses its S3_* variables on this sync; OCS does not read them yet, and `chap-devops components enable s3` puts them back
+hint: the OGS service loses its S3_* variables on this sync; OGS does not read them yet, and `chap-devops components enable s3` puts them back
 ```
 
-Neither is a refusal. A store with nothing to put in it and an OCS with no
+Neither is a refusal. A store with nothing to put in it and an OGS with no
 store are both states an operator may well be passing through on purpose.
 
 Turning `dhis2` on says three more things, because none of them is visible
@@ -158,15 +158,15 @@ See [DHIS2](./dhis2.md).
 and names the volume it kept:
 
 ```text
-$ chap-devops -v components disable ocs
-disabled ocs
-kept volume mychap-1ab2c3_ocs_data; remove it with `chap-devops components disable ocs --purge` or `docker volume rm mychap-1ab2c3_ocs_data`
-hint: the ocs/ directory is left alone; it is yours
-hint: removed compose.ocs.yml
+$ chap-devops -v components disable ogs
+disabled ogs
+kept volume mychap-1ab2c3_ogs_data; remove it with `chap-devops components disable ogs --purge` or `docker volume rm mychap-1ab2c3_ogs_data`
+hint: the ogs/ directory is left alone; it is yours
+hint: removed compose.ogs.yml
 hint: `chap-devops status` shows what runs now
 ```
 
-`ocs` keeps `ocs_data`, `s3` keeps `s3_data`, and `dhis2` keeps `dhis2_home`,
+`ogs` keeps `ogs_data`, `s3` keeps `s3_data`, and `dhis2` keeps `dhis2_home`,
 `dhis2_db` and `dhis2_dump`, each prefixed with the compose project name. A
 component is not limited to one volume, so every one it declares is named on a
 line of its own - `dhis2_dump` included, which is a download cache rather than
@@ -200,12 +200,12 @@ to keep a component across a `--force` is to name it again.
 Each one that goes gets its own warning before anything is written:
 
 ```text
-warning: this directory had the ocs component and this run does not ask for it, so compose.ocs.yml is removed and its data volume is left behind; re-run with `--with ocs` to keep it
+warning: this directory had the ogs component and this run does not ask for it, so compose.ogs.yml is removed and its data volume is left behind; re-run with `--with ogs` to keep it
 warning: this directory had the s3 component and this run does not ask for it, so compose.s3.yml is removed and its data volume is left behind; re-run with `--with s3` to keep it
 ```
 
-So `chap-devops init . --force --with ocs` keeps OCS and drops the store, and
-`chap-devops init . --force --with ocs,s3` keeps both. A component named in
+So `chap-devops init . --force --with ogs` keeps OGS and drops the store, and
+`chap-devops init . --force --with ogs,s3` keeps both. A component named in
 `--without` is not warned about: you said so.
 
 What a dropped component loses is its compose file and its containers, which
@@ -215,11 +215,11 @@ afterwards, and one left running would hold its host port against a deployment
 that no longer asks for it. What it keeps is its data volume, on the same terms
 [`disable` keeps one](#the-data-volume): nothing declares it any more, so
 `chap-devops down --volumes` no longer reaches it and `docker volume rm <name>` or
-`chap-devops components disable <name> --purge` is what removes it. The `ocs/`
+`chap-devops components disable <name> --purge` is what removes it. The `ogs/`
 directory is yours and is never touched.
 
 `.env` is kept as it always is, so the database password, the API token and any
-OCS credentials survive a `--force` whatever happens to the components.
+OGS credentials survive a `--force` whatever happens to the components.
 
 ## The files
 
@@ -227,13 +227,13 @@ OCS credentials survive a `--force` whatever happens to the components.
 mychap/
   .chap-devops/
     components.yaml      intent: which components are on, and their settings
-  compose.ocs.yml        artifact: the ocs service and its data volume
+  compose.ogs.yml        artifact: the ogs service and its data volume
   compose.s3.yml         artifact: the object store, its health check and the
                          one-shot that creates the bucket
   compose.dhis2.yml      artifact: DHIS2, its own PostgreSQL, two one-shots and
                          three volumes
-  ocs/
-    climate-service.yaml the OCS instance configuration - yours, written once
+  ogs/
+    geoservice.yaml the OGS instance configuration - yours, written once
     plugins/             optional dataset plugins - yours, mounted if present
   dhis2/
     dhis.conf            the DHIS2 instance configuration - yours, written once,
@@ -245,7 +245,7 @@ mychap/
 ```yaml
 chap-core:
   enabled: true
-ocs:
+ogs:
   enabled: true
   port: 8790
   base_url: null
@@ -267,8 +267,8 @@ Every field has a default, so a missing field, or a missing file, loads as
 "chap-core on, nothing else".
 
 Two keys in there are records rather than intent, and each is marked as such
-where it appears. `ocs.read_only` mirrors what `ocs/climate-service.yaml` says,
-because OCS reads that file and not this one; `dhis2.connected_at` notes when
+where it appears. `ogs.read_only` mirrors what `ogs/geoservice.yaml` says,
+because OGS reads that file and not this one; `dhis2.connected_at` notes when
 `chap-devops dhis2 connect` last finished, and its only job is to stop `chap-devops up` and
 `chap-devops status` asking for a connect that has already happened. Neither is ever
 read as evidence - see [`connected_at`, and what it is
@@ -279,7 +279,7 @@ The component compose files sit in the `-f` list between `compose.chap-devops.ym
 and `compose.marketplace.yml`:
 
 ```sh
-docker compose -f compose.yml -f compose.chap-devops.yml -f compose.ocs.yml \
+docker compose -f compose.yml -f compose.chap-devops.yml -f compose.ogs.yml \
   -f compose.s3.yml -f compose.dhis2.yml -f compose.marketplace.yml up -d
 ```
 
@@ -290,7 +290,7 @@ takes you there:
 
 ```sh
 chap-devops open dhis2
-chap-devops open ocs
+chap-devops open ogs
 chap-devops open chap-core
 chap-devops open              # what is there to open, and at which address
 ```
@@ -316,7 +316,7 @@ always the useful page:
 | Component | What `chap-devops open` opens | Why |
 | --- | --- | --- |
 | `chap-core` | `/docs` on the API port | The API answers JSON everywhere else; `/docs` is its interactive documentation, and the one page on that port a person reads. |
-| `ocs` | the root of its host port | OCS serves a web interface there as well as its API. |
+| `ogs` | the root of its host port | OGS serves a web interface there as well as its API. |
 | `dhis2` | the root of its host port | That is the DHIS2 login page, and the whole of its UI hangs off it. |
 | `s3` | nothing | The object store speaks the S3 API and serves no web interface; a browser aimed at it gets an XML error document. |
 
@@ -336,7 +336,7 @@ each enabled model that publishes a host port:
 ```text
 COMPONENT  OPENS                       WHAT IT IS
 chap-core  http://localhost:8700/docs  chap-core's API documentation
-ocs        http://localhost:8790       the OCS web interface
+ogs        http://localhost:8790       the OGS web interface
 s3         -                           an S3 API; no web interface to open
 dhis2      -                           not a component of this deployment
 
@@ -351,16 +351,16 @@ chapkit_simple_multistep_model  http://localhost:5001/docs  the model's API docu
 Three answers open nothing, and each names what is true instead:
 
 ```text
-error: ocs is not a component of this deployment, so there is nothing to open; run `chap-devops components enable ocs` to add it
-error: ocs publishes no host port, so there is nothing to open from this machine: it is reached at http://ocs:9000 inside the deployment; run `chap-devops components enable ocs --port N` to publish one
+error: ogs is not a component of this deployment, so there is nothing to open; run `chap-devops components enable ogs` to add it
+error: ogs publishes no host port, so there is nothing to open from this machine: it is reached at http://ogs:9000 inside the deployment; run `chap-devops components enable ogs --port N` to publish one
 error: the object store speaks the S3 API and serves no web interface, so there is nothing a browser can open; run `chap-devops components enable s3 --port N` to publish it for an S3 client of your own, and `chap-devops status` says whether it is running
 ```
 
 A component with no host port is reached somewhere else rather than nowhere: see
-[Component ports](./ports.md#component-ports). The one exception is an OCS
+[Component ports](./ports.md#component-ports). The one exception is an OGS
 instance with no host port and a recorded `--base-url` - the public origin it
 builds its links from - which *is* an address a browser can be pointed at, so
-that is what `chap-devops open ocs` opens, with a line saying it is the proxy and not a
+that is what `chap-devops open ogs` opens, with a line saying it is the proxy and not a
 port on this machine. See
 [Behind a reverse proxy](#behind-a-reverse-proxy).
 
@@ -411,8 +411,8 @@ for someone at another screen wants this, because a window appearing on the
 machine the command runs on helps nobody:
 
 ```text
-$ chap-devops open ocs --no-browser
-the OCS web interface is at http://localhost:8790
+$ chap-devops open ogs --no-browser
+the OGS web interface is at http://localhost:8790
 ```
 
 `chap-devops open NAME --json` carries `url`, `page`, `opened`, `no_browser`, `running`
@@ -431,33 +431,33 @@ opened: nothing is running behind an address `chap-devops sync` has not written 
 The browser reads no `.env`, so `CHAP_ROOT_PATH` is `chap-devops open`'s to honour and
 not the page's. See [The components page](./models.md#the-components-page).
 
-## OCS
+## OGS
 
-The `ocs` component runs `ghcr.io/dhis2/open-climate-service`. OCS publishes no
-release tags yet, so the pin follows the moving `main` tag; `OCS_IMAGE_TAG` in
+The `ogs` component runs `ghcr.io/dhis2/open-geo-service`. OGS publishes no
+release tags yet, so the pin follows the moving `main` tag; `OGS_IMAGE_TAG` in
 `.env` pins a build of your own, and `chap-devops update` reports which of the two is
 in force. The image is multi-arch, so no `platform:` pin is needed and an arm64
 host runs it natively - unlike chap-core and the model images, which are amd64
 only. It ships its own `HEALTHCHECK`, so the compose file declares none.
 
-OCS serves a web interface as well as an API, so it is published on a host port
+OGS serves a web interface as well as an API, so it is published on a host port
 by default (8790). chap-core reaches it inside the deployment at
-`http://ocs:9000`, on the compose default network, which is what makes OCS
-usable as a data source for Chap: OCS's own example configuration carries a
+`http://ogs:9000`, on the compose default network, which is what makes OGS
+usable as a data source for Chap: OGS's own example configuration carries a
 commented-out `chirps-to-chap` workflow trigger for exactly that, and the file
 scaffolded here leaves it out, so adding it is yours.
 
-There is no `depends_on` between OCS and chap-core. They are independent
+There is no `depends_on` between OGS and chap-core. They are independent
 services and either one is useful without the other.
 
-### `ocs/climate-service.yaml`
+### `ogs/geoservice.yaml`
 
-Each OCS instance is configured for one country or region. `chap-devops` scaffolds
+Each OGS instance is configured for one country or region. `chap-devops` scaffolds
 that file when the component is first enabled. From that moment it is yours:
 chap-devops changes only its `read_only` and `plugins_dir` keys, and leaves every
 other line as you wrote it. The first line of the file says the same. It is
 mounted read-only at
-`/app/climate-service.yaml`, which is where `CLIMATE_SERVICE_CONFIG` points.
+`/app/geoservice.yaml`, which is where `GEOSERVICE_CONFIG` points.
 
 Without any flags it holds example values for Laos, the country of the DHIS2
 demo database, and a note saying so. `chap-devops doctor` warns while that note is there, so an instance is
@@ -467,13 +467,13 @@ note.
 The three flags fill it in directly, on `init` and on `components enable` alike:
 
 ```sh
-chap-devops init mychap --with ocs \
-  --ocs-name Malawi --ocs-country MWI --ocs-bbox 32.6,-17.2,35.9,-9.3
+chap-devops init mychap --with ogs \
+  --ogs-name Malawi --ogs-country MWI --ogs-bbox 32.6,-17.2,35.9,-9.3
 ```
 
 ```yaml
-id: malawi-climate-service
-name: Malawi Climate Service
+id: malawi-geoservice
+name: Malawi Geo Service
 
 extent:
   name: Malawi
@@ -483,20 +483,20 @@ extent:
 data_dir: /app/data
 ```
 
-A western or southern extent starts with a minus sign, and `--ocs-bbox` takes
+A western or southern extent starts with a minus sign, and `--ogs-bbox` takes
 it without the `=`:
 
 ```sh
-chap-devops components enable ocs --ocs-bbox -13.5,6.9,-10.1,10.0
+chap-devops components enable ogs --ogs-bbox -13.5,6.9,-10.1,10.0
 ```
 
-OCS's own documentation describes every other field, including the scheduler
+OGS's own documentation describes every other field, including the scheduler
 and the workflow triggers: see the
-[instance guide](https://dhis2.github.io/open-climate-service/instance_guide/).
+[instance guide](https://dhis2.github.io/open-geo-service/instance_guide/).
 
 ### Schedules
 
-OCS can sync a dataset again on a schedule. The file only turns the scheduler
+OGS can sync a dataset again on a schedule. The file only turns the scheduler
 on:
 
 ```yaml
@@ -504,31 +504,31 @@ scheduler:
   enabled: true
 ```
 
-Make the schedules in the Schedule tab of a dataset in the OCS web UI, or with
-`POST /schedules/sync`. OCS keeps them in `schedules.json` in its data volume,
+Make the schedules in the Schedule tab of a dataset in the OGS web UI, or with
+`POST /schedules/sync`. OGS keeps them in `schedules.json` in its data volume,
 so `chap-devops backup` keeps them too. A read-only instance refuses changes to them.
 
-An older OCS read a `dataset_sync:` list under `scheduler:`. The current OCS
+An older OGS read a `dataset_sync:` list under `scheduler:`. The current OGS
 refuses that list, and does not start; see
 [`scheduler.dataset_sync is no longer supported`](troubleshooting.md#schedulerdataset_sync-is-no-longer-supported).
 
 ### Compute limits
 
-Three variables in `.env` limit what OCS does at the same time. chap-devops passes
-each one only when `.env` sets it; else OCS uses its own default:
+Three variables in `.env` limit what OGS does at the same time. chap-devops passes
+each one only when `.env` sets it; else OGS uses its own default:
 
 | Variable | Default | What it limits |
 | --- | --- | --- |
-| `CLIMATE_SERVICE_MAX_CONCURRENT_JOBS` | 2 | Ingestion, sync, export and openEO jobs that run at the same time. The others wait in the queue. |
+| `GEOSERVICE_MAX_CONCURRENT_JOBS` | 2 | Ingestion, sync, export and openEO jobs that run at the same time. The others wait in the queue. |
 | `DASK_NUM_WORKERS` | half the cores | The threads of every dask computation. |
 | `TOKIO_WORKER_THREADS` | one per core | The threads that read and write the data store. |
 
 On a machine with 8 GB of memory or less, set
-`CLIMATE_SERVICE_MAX_CONCURRENT_JOBS=1`. Then run `chap-devops restart ocs`.
+`GEOSERVICE_MAX_CONCURRENT_JOBS=1`. Then run `chap-devops restart ogs`.
 
 ### Data source credentials
 
-Two of the dataset families OCS can ingest need an account. WorldPop and CHIRPS3
+Two of the dataset families OGS can ingest need an account. WorldPop and CHIRPS3
 need nothing at all, so a deployment that only wants those needs none of this.
 
 | Source | Variables | Datasets |
@@ -546,12 +546,12 @@ the hub has not published yet. So a daily ingestion that reaches into the presen
 needs both accounts, while one that stops short of the hub's coverage needs only
 the hub.
 
-`chap-devops` writes the five as commented placeholders into `.env` when the `ocs`
+`chap-devops` writes the five as commented placeholders into `.env` when the `ogs`
 component is enabled, and appends the section to a `.env` that does not have it
 yet - it never rewrites the file, exactly as with the image pins:
 
 ```ini
-# OCS data sources (optional): ERA5-Land needs one or both of ECMWF_DATASTORES_*
+# OGS data sources (optional): ERA5-Land needs one or both of ECMWF_DATASTORES_*
 # and EDH_API_KEY, per dataset; WorldPop and CHIRPS3 need none.
 # ECMWF_DATASTORES_URL=https://cds.climate.copernicus.eu/api
 # ECMWF_DATASTORES_KEY=
@@ -561,10 +561,10 @@ yet - it never rewrites the file, exactly as with the image pins:
 ```
 
 Uncomment the ones you have, fill them in, and run `chap-devops up`: a container
-reads `.env` when compose creates it, so a running OCS does not pick up a
+reads `.env` when compose creates it, so a running OGS does not pick up a
 credential that was added after it started.
 
-`compose.ocs.yml` passes all five unconditionally, as `${VAR:-}`. That is safe
+`compose.ogs.yml` passes all five unconditionally, as `${VAR:-}`. That is safe
 because each of them is read as `os.getenv(...) or <a credentials file>`, so a
 variable that arrives empty is one nothing has: a deployment that sets none of
 them behaves exactly as one whose compose file never mentioned them. Which code
@@ -572,26 +572,26 @@ does the reading, and which file it falls back to, differs per source:
 
 | Variables | Read by | Falls back to |
 | --- | --- | --- |
-| `ECMWF_DATASTORES_URL`, `ECMWF_DATASTORES_KEY` | the `ecmwf-datastores-client` library OCS calls | `~/.ecmwfdatastoresrc` |
-| `EDH_API_KEY` | OCS itself | `~/.netrc`, for `api.earthdatahub.destine.eu` |
-| `CDSE_S3_ACCESS_KEY`, `CDSE_S3_SECRET_KEY` | the CLMS GPP dataset plugin, which is yours rather than part of OCS | the `[cdse]` profile in `~/.aws/credentials` |
+| `ECMWF_DATASTORES_URL`, `ECMWF_DATASTORES_KEY` | the `ecmwf-datastores-client` library OGS calls | `~/.ecmwfdatastoresrc` |
+| `EDH_API_KEY` | OGS itself | `~/.netrc`, for `api.earthdatahub.destine.eu` |
+| `CDSE_S3_ACCESS_KEY`, `CDSE_S3_SECRET_KEY` | the CLMS GPP dataset plugin, which is yours rather than part of OGS | the `[cdse]` profile in `~/.aws/credentials` |
 
-Nothing in OCS reads the `CDSE_S3_*` pair - the plugin that does is one you
+Nothing in OGS reads the `CDSE_S3_*` pair - the plugin that does is one you
 bring. That plugin reads two more variables of its own, `CDSE_S3_PROFILE` and
-`CDSE_S3_ENDPOINT`; `chap-devops` writes neither into `.env`, and `compose.ocs.yml`
+`CDSE_S3_ENDPOINT`; `chap-devops` writes neither into `.env`, and `compose.ogs.yml`
 names only the five above, so neither reaches the container. A plugin that needs
 a profile or an endpoint other than its own default has to carry it itself.
 
 Without either the variables or the file, an ERA5-Land ingestion that reaches the
 Climate Data Store fails with
-`No such file or directory: '/home/ocs/.ecmwfdatastoresrc'` - that is the
+`No such file or directory: '/home/ogs/.ecmwfdatastoresrc'` - that is the
 container looking for the file form of the same credential, in the home directory
-of the image's `ocs` user.
+of the image's `ogs` user.
 
 `chap-devops auth show` reports which of them `.env` sets, never their values:
 
 ```text
-OCS data sources
+OGS data sources
   ECMWF_DATASTORES_URL  set
   ECMWF_DATASTORES_KEY  set
   EDH_API_KEY           unset
@@ -610,56 +610,56 @@ deployment with no credentials is a working deployment.
 
 A public instance normally sits behind a proxy that terminates TLS, and then two
 things change. The host port should not be published at all, so the proxy is the
-only way in, and OCS has to be told its public origin - otherwise it builds its
+only way in, and OGS has to be told its public origin - otherwise it builds its
 STAC and openEO links from the request it received, which names the internal
 address:
 
 ```sh
-chap-devops components enable ocs --port none --base-url https://ocs.example.org
-chap-devops init mychap --with ocs --ocs-base-url https://ocs.example.org   # at creation
+chap-devops components enable ogs --port none --base-url https://ogs.example.org
+chap-devops init mychap --with ogs --ogs-base-url https://ogs.example.org   # at creation
 ```
 
 The overlay then `expose`s the container port and publishes nothing:
 
 ```yaml
 services:
-  ocs:
+  ogs:
     expose:
       - "9000"
     environment:
-      CLIMATE_SERVICE_BASE_URL: ${CLIMATE_SERVICE_BASE_URL:-https://ocs.example.org}
+      GEOSERVICE_BASE_URL: ${GEOSERVICE_BASE_URL:-https://ogs.example.org}
 ```
 
 It is rendered as a `${VAR:-default}`, like the image pin, so the recorded value
-is the default and a `CLIMATE_SERVICE_BASE_URL` line in `.env` still moves it
-without a sync. The URL has to be absolute, with a scheme: OCS refuses a
+is the default and a `GEOSERVICE_BASE_URL` line in `.env` still moves it
+without a sync. The URL has to be absolute, with a scheme: OGS refuses a
 schemeless value, logs a warning and goes back to composing links from the
 request, which is the setting quietly not working.
 
 `chap-devops status` then shows where the instance actually is:
 
 ```text
-ocs  up  internal (proxy: https://ocs.example.org)
+ogs  up  internal (proxy: https://ogs.example.org)
 ```
 
 `--port 9010` publishes it again, and the address is then the address: it is
 where this machine reaches it, whatever the proxy is called. `--base-url ""`
 clears the setting.
 
-The command names the change on its own line: `set the ocs base URL to URL`,
-or `removed the ocs base URL`. A run that gives the value that is already
-recorded changes nothing, and says so: `ocs was already enabled on
+The command names the change on its own line: `set the ogs base URL to URL`,
+or `removed the ogs base URL`. A run that gives the value that is already
+recorded changes nothing, and says so: `ogs was already enabled on
 http://localhost:8790; nothing changed`.
 
 Point the proxy at the container on the compose network. Give it an
 **allowlist** of the open routes rather than a denylist, so a route added in a
-later OCS release is not permitted by default, and add request timeouts,
+later OGS release is not permitted by default, and add request timeouts,
 body-size limits and per-IP rate limiting: read-only protects integrity, not
 availability, and `POST /result` is still an unbounded compute endpoint.
 
 ### Read-only instances
 
-`read_only: true` in `ocs/climate-service.yaml` makes OCS refuse every write
+`read_only: true` in `ogs/geoservice.yaml` makes OGS refuse every write
 over HTTP: ingestion and sync under `/manage` - `POST /manage/ingest` and
 `POST /manage/sync`, which are what the data source and dataset pages post their
 forms to rather than a console of their own - plus stored process graphs, batch
@@ -670,43 +670,43 @@ synchronous `POST /result` stay open, and so do the pages themselves, which
 simply leave their forms out. This is how a public instance runs.
 
 ```sh
-chap-devops components enable ocs --read-only
-chap-devops restart ocs
-chap-devops components enable ocs --read-write   # and back again
+chap-devops components enable ogs --read-only
+chap-devops restart ogs
+chap-devops components enable ogs --read-write   # and back again
 ```
 
-Both flags edit the one `read_only` key in `ocs/climate-service.yaml` and leave
+Both flags edit the one `read_only` key in `ogs/geoservice.yaml` and leave
 every other byte of it alone - your comments, your dataset list, your scheduler
 - adding the key at the end when the file does not have it. The value is also
 recorded in `components.yaml`, and `chap-devops status` prints `read-only` next to the
-OCS line:
+OGS line:
 
 ```text
-ocs  up  http://localhost:8790   read-only
+ogs  up  http://localhost:8790   read-only
 ```
 
-OCS reads the file and not the record, and it reads it once at startup, so the
+OGS reads the file and not the record, and it reads it once at startup, so the
 instance has to be recreated. The instance config is a bind mount, which compose
 does not compare, so `chap-devops restart` checks the file itself: written after the
-`ocs` container was created, it recreates that one service and leaves chap-core
-and the models alone. When `ocs` is already on, `chap-devops components enable` says
+`ogs` container was created, it recreates that one service and leaves chap-core
+and the models alone. When `ogs` is already on, `chap-devops components enable` says
 so in its closing lines:
 
 ```text
-ocs is now read-only
-run `chap-devops restart ocs` to apply
+ogs is now read-only
+run `chap-devops restart ogs` to apply
 ```
 
-A second run with the same flag says `ocs is already read-only` and changes
+A second run with the same flag says `ogs is already read-only` and changes
 nothing. Until the restart, `chap-devops status` warns while
-`ocs/climate-service.yaml` is newer than the `ocs` container:
+`ogs/geoservice.yaml` is newer than the `ogs` container:
 
 ```text
-warning: `ocs/climate-service.yaml` changed after the ocs container started, so ocs may still use the old settings; run `chap-devops restart ocs` to apply it
+warning: `ogs/geoservice.yaml` changed after the ogs container started, so ogs may still use the old settings; run `chap-devops restart ogs` to apply it
 ```
 
 Check it after every deploy. `read_only` is an ordinary config key, so a build
-of open-climate-service that predates read-only mode ignores it silently and
+of open-geo-service that predates read-only mode ignores it silently and
 serves a fully writable instance:
 
 ```sh
@@ -722,8 +722,8 @@ gives them to the running service:
 set -a; . ./.env; set +a
 chap-devops docker run -- run --rm --no-deps \
   -e ECMWF_DATASTORES_URL -e ECMWF_DATASTORES_KEY \
-  ocs python -c "
-from open_climate_service.ingestions.processes import execute_ingestion
+  ogs python -c "
+from open_geo_service.ingestions.processes import execute_ingestion
 execute_ingestion(dataset_id='era5land_temperature_monthly', start='2020-01', end='2024-12')
 "
 ```
@@ -739,12 +739,12 @@ from wherever you run it from instead.
 
 ### Dataset plugins
 
-OCS loads extra datasets from a plugin directory. Put them in `ocs/plugins/`:
+OGS loads extra datasets from a plugin directory. Put them in `ogs/plugins/`:
 
 ```text
 mychap/
-  ocs/
-    climate-service.yaml
+  ogs/
+    geoservice.yaml
     plugins/
       datasets/
         clms_gpp.py
@@ -756,12 +756,12 @@ mount
 
 ```yaml
     volumes:
-      - ./ocs/climate-service.yaml:/app/climate-service.yaml:ro
-      - ./ocs/plugins:/app/plugins:ro
+      - ./ogs/geoservice.yaml:/app/geoservice.yaml:ro
+      - ./ogs/plugins:/app/plugins:ro
 ```
 
-and adds `plugins_dir: /app/plugins` to `ocs/climate-service.yaml` if the file
-does not already name one - a mount OCS is not pointed at is a mount it never
+and adds `plugins_dir: /app/plugins` to `ogs/geoservice.yaml` if the file
+does not already name one - a mount OGS is not pointed at is a mount it never
 looks in. A `plugins_dir` you set yourself is never moved. `chap-devops doctor`
 reports the file count on its `components` line, as information.
 
@@ -776,26 +776,26 @@ an image of its own.
 Run `chap-devops up`, not `chap-devops restart`. `chap-devops up` is the only wrapper that
 re-renders the compose files before it calls Docker; `chap-devops restart`,
 `chap-devops logs`, `chap-devops docker ps` and the rest run against the files exactly as
-they are on disk. So on a deployment where `ocs` was enabled before
-`ocs/plugins/` existed, `compose.ocs.yml` carries no plugin mount, and a
+they are on disk. So on a deployment where `ogs` was enabled before
+`ogs/plugins/` existed, `compose.ogs.yml` carries no plugin mount, and a
 `chap-devops restart` finds a container that already matches that file: nothing
 happens at all - no error, no mount, no plugin.
 
 ```sh
-mkdir -p ocs/plugins/datasets
-cp clms_gpp.py clms_gpp.yaml ocs/plugins/datasets/
-chap-devops up      # syncs first, so the mount is rendered and then ocs is recreated
+mkdir -p ogs/plugins/datasets
+cp clms_gpp.py clms_gpp.yaml ogs/plugins/datasets/
+chap-devops up      # syncs first, so the mount is rendered and then ogs is recreated
 ```
 
 `chap-devops sync` followed by `chap-devops restart` is the same thing in two steps: once
 the mount is in the file, the running container no longer matches it and compose
 recreates it.
 
-**This is the one place where `chap-devops restart ocs` is the wrong reach.** That
-belongs to [`ocs/climate-service.yaml`](#read-only-instances), and for the
+**This is the one place where `chap-devops restart ogs` is the wrong reach.** That
+belongs to [`ogs/geoservice.yaml`](#read-only-instances), and for the
 opposite reason: that file is a bind mount, so an edit to it is already visible
 inside the container and there is nothing to re-render - the only problem is
-that OCS read the old text at startup, which recreating that one service fixes. A directory that did not exist at render time is the
+that OGS read the old text at startup, which recreating that one service fixes. A directory that did not exist at render time is the
 other case entirely: the compose file itself is out of date, and no amount of
 recreating mounts a directory it does not mention.
 
@@ -807,19 +807,19 @@ warn  compose files   out of date with .chap-devops/ (2 to write, 5 unchanged, 0
       run `chap-devops sync`, or `chap-devops up`, which syncs first
 ```
 
-Two files to write, because the mount in `compose.ocs.yml` and the `plugins_dir`
-key in `ocs/climate-service.yaml` are rendered by the same sync.
+Two files to write, because the mount in `compose.ogs.yml` and the `plugins_dir`
+key in `ogs/geoservice.yaml` are rendered by the same sync.
 
 ## The object store
 
-OCS will soon require an S3-compatible object store. It does not read any `S3_*`
-variable yet, so `chap-devops` does not force one on a deployment: enabling `ocs`
+OGS will soon require an S3-compatible object store. It does not read any `S3_*`
+variable yet, so `chap-devops` does not force one on a deployment: enabling `ogs`
 prints a one-line note that the store is coming and that
 `chap-devops components enable s3` adds it.
 
-When `s3` is on, the OCS service gets four forward-looking variables -
+When `s3` is on, the OGS service gets four forward-looking variables -
 `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` and `S3_BUCKET` - with a comment
-in the file saying that OCS does not read them yet. The exact contract is not
+in the file saying that OGS does not read them yet. The exact contract is not
 published, so those names may still change.
 
 The store itself is RustFS. `chap-devops` generates `S3_ACCESS_KEY` and
@@ -829,14 +829,14 @@ store's own contents away. The compose file substitutes them into the image's
 own `RUSTFS_ACCESS_KEY` and `RUSTFS_SECRET_KEY`, so the credentials live in
 `.env` and nowhere else.
 
-A one-shot `s3-init` service creates the `ocs` bucket once the store is healthy.
+A one-shot `s3-init` service creates the `ogs` bucket once the store is healthy.
 It runs the same RustFS image and signs the request with `curl --aws-sigv4`, so
 nothing extra is pulled: the image is Alpine-based and ships both curl and wget,
 which is what the `s3` health check uses on `GET /health` as well. Creating a
 bucket that already exists answers 200, so every later `chap-devops up` runs the
 one-shot again and changes nothing.
 
-The store publishes no host port: OCS reaches it at `http://s3:9000` on the
+The store publishes no host port: OGS reaches it at `http://s3:9000` on the
 compose default network. `chap-devops components enable s3 --port 9002` publishes one
 for an S3 client of your own. A published port is for a client and not for a
 browser: RustFS serves no web interface, so `chap-devops open s3` says that rather than
@@ -868,23 +868,23 @@ is a step of its own. The app reaches chap-core through a DHIS2 Route with
 looks configured and is not. `chap-devops dhis2 connect` is the command that settles
 all of it.
 
-## Standalone OCS
+## Standalone OGS
 
 `--only` names the whole component set, and chap-core is in it only when you
 name it:
 
 ```sh
-chap-devops init climate --only ocs,s3      # OCS and its object store, no Chap
+chap-devops init climate --only ogs,s3      # OGS and its object store, no Chap
 chap-devops init dhis --only dhis2          # a DHIS2 on its own
 ```
 
-`--only ocs,s3` is `--with ocs,s3 --without chap-core` in one flag, and it
+`--only ogs,s3` is `--with ogs,s3 --without chap-core` in one flag, and it
 cannot be combined with either of them. `--only none` is no component at all:
 a directory to add components to later, or, with `--models`, model services on
 their own. The same set spelled out:
 
 ```sh
-chap-devops init climate --with ocs,s3 --without chap-core
+chap-devops init climate --with ogs,s3 --without chap-core
 ```
 
 Neither `compose.yml` nor `compose.chap-devops.yml` is rendered, and the `-f` list is
@@ -1009,14 +1009,14 @@ chap-devops's own again, and `components disable chap-core` forgets it too.
 - **`chap-devops status`** prints one line per enabled component under the chap-core
   line, each judged by its container first, exactly as `chap-devops doctor` does: a
   component with no container reads `not running`, and one that has a container
-  is then asked whatever it answers - OCS its `/health` endpoint, and only while
-  that container is up. That gate is what keeps a stopped OCS from being reported `up` because
-  another process answered on its host port: OCS defaults to 8790, so two
+  is then asked whatever it answers - OGS its `/health` endpoint, and only while
+  that container is up. That gate is what keeps a stopped OGS from being reported `up` because
+  another process answered on its host port: OGS defaults to 8790, so two
   deployments on one machine collide there, which is the clash the `up`
-  preflight and `chap-devops doctor` already warn about. An OCS instance with no host
+  preflight and `chap-devops doctor` already warn about. An OGS instance with no host
   port cannot be asked from out here at all, so its container is the whole
   answer, and the line says `internal (proxy: <base_url>)` and `read-only`
-  where those apply. An OCS
+  where those apply. An OGS
   instance that answered also reports what it holds, `3 datasets` and
   `212.0 MB data`. The rows come from `.chap-devops/components.yaml` rather than from
   docker, so they are printed with nothing running too, each reading
@@ -1029,11 +1029,11 @@ chap-devops's own again, and `components disable chap-core` forgets it too.
   because no component row does and DHIS2 gives its own only to a logged-in
   session. See [`chap-devops status`](./status.md).
 - **`chap-devops doctor`** adds a `components` line - which components are on, whether
-  the OCS config is present and still the example, whether any data source
+  the OGS config is present and still the example, whether any data source
   credential is set, how many plugin files there are and, while the instance is
   up, what it holds - plus a port line per published component and an image line
   per component image. Those last facts ride on the warning about an unedited
-  config as much as on an `ok` line: a deployment that has just enabled `ocs`
+  config as much as on an `ok` line: a deployment that has just enabled `ogs`
   still has the example config, and that is the run in which a missing ERA5-Land
   key is most worth reading. For `dhis2` the same line reports whether
   `dhis2/dhis.conf` is there - a `fail` when it is not, because DHIS2 throws on
@@ -1044,13 +1044,13 @@ chap-devops's own again, and `components disable chap-core` forgets it too.
   the machine checks, measured as what docker says it can give a container
   rather than as the host's memory. The `deployment files` line names the component
   directories it does not count, since these facts are what covers them.
-- **`chap-devops auth show`** adds an `OCS data sources` block, set or unset, never the values. The two DHIS2
+- **`chap-devops auth show`** adds an `OGS data sources` block, set or unset, never the values. The two DHIS2
   secrets are not in it: they are this deployment's own, in `.env`, and
   `DHIS2_ENCRYPTION_PASSWORD` is one the database was created with rather than
   something to paste anywhere.
-- **`chap-devops update`** reports each component's image. `ocs` and `s3` follow moving
+- **`chap-devops update`** reports each component's image. `ogs` and `s3` follow moving
   tags, so there is no pin to move, only a pull: `docker compose pull` takes
-  whatever the tag points at today. An active `OCS_IMAGE_TAG` or `S3_IMAGE_TAG`
+  whatever the tag points at today. An active `OGS_IMAGE_TAG` or `S3_IMAGE_TAG`
   line in `.env` is your own pin, and is reported as such. `dhis2` is pinned to a
   minor line, which means the same tag is a newer patch release tomorrow: a pull
   moves it without anything on the screen changing, and a newer DHIS2 migrates
@@ -1060,7 +1060,7 @@ chap-devops's own again, and `components disable chap-core` forgets it too.
   [Changing the DHIS2 version](./dhis2.md#changing-the-dhis2-version). When the
   pull brings an image the machine did not have, the closing line names the
   component and `chap-devops restart` is what puts it in service.
-- **`chap-devops backup`** archives each component volume that holds state: `ocs_data`,
+- **`chap-devops backup`** archives each component volume that holds state: `ogs_data`,
   `s3_data` and `dhis2_home`. The DHIS2 database is a `pg_dump` without the
   analytics tables, not a copy of `dhis2_db`; see
   [Backing it up](./dhis2.md#backing-it-up). `dhis2_dump` is left
@@ -1071,8 +1071,8 @@ chap-devops's own again, and `components disable chap-core` forgets it too.
   `space`, `p` and `P` do there what they do for a model. `o` opens the row's web
   interface, the same page `chap-devops open` opens, and says in the footer when there
   is none. One `s` saves both pages. The settings it deliberately does not edit are named in each
-  component's `i` overlay rather than hidden: OCS's `--base-url` and
-  `--read-only`, because they write to `ocs/climate-service.yaml`, which is
+  component's `i` overlay rather than hidden: OGS's `--base-url` and
+  `--read-only`, because they write to `ogs/geoservice.yaml`, which is
   yours; and DHIS2's seed, which `chap-devops components enable dhis2 --seed SPEC`
   changes. `v` on the `dhis2` row
   picks the DHIS2 version. See

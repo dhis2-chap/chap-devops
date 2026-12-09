@@ -6,7 +6,7 @@ than change it, read `docs/ai.md` instead and follow it.
 chap-devops is a Rust CLI (crate and binary `chap-devops`) that deploys and
 manages Chap (climate-informed disease forecasting) and the services around
 it, all through docker compose: chap-core, model services from the Chap model
-marketplace, the Open Climate Service (OCS) with an S3 store, and DHIS2. They
+marketplace, the Open Geo Service (OGS) with an S3 store, and DHIS2. They
 deploy together or any of them on its own; chap-core is one component among
 the others, and a deployment without it is a first-class shape, not a
 degraded one. `chap-devops init` writes a self-contained deployment directory;
@@ -137,17 +137,17 @@ the full one:
 - chap-core with marketplace models, and with the built-in baselines;
 - chap-core with chapkit: `chapkit mlproject run`, `migrate` and `export`, and
   `chap eval` with `--run-config.as-chapkit`;
-- OCS on its own, with S3, read-only and behind `--base-url`;
+- OGS on its own, with S3, read-only and behind `--base-url`;
 - DHIS2 on its own, at every supported version, and connected to Chap with
   the Modeling App;
 - the combinations, and the development options in `docs/ai.md`.
 
-Test the newest images: OCS publishes `main` and no releases, so pull it
+Test the newest images: OGS publishes `main` and no releases, so pull it
 first. Write down the versions and the image digests that you tested.
 
 Record each bug in a deployed system in `BUGS.md` as you find it, not at the
 end: the Modeling App, DHIS2 and its demo databases, chap-core, chapkit and
-servicekit, OCS, and the chap-models. Each entry says where it was seen (the
+servicekit, OGS, and the chap-models. Each entry says where it was seen (the
 versions), what happens (the exact message), and what would fix it. A bug
 that is fixed upstream leaves the file; do not keep "fixed" entries. A bug in
 chap-devops itself is not a `BUGS.md` entry: fix it, with a test.
@@ -194,8 +194,8 @@ steps and its "It worked when" lines in the same commit.
 Checkouts on this machine that are the source of truth when something is
 unclear: `~/dev/chap-workspace/chap-core` (compose.ghcr.yml, the REST API),
 `~/dev/chap-workspace/chapkit` (model service framework, `chapkit test`, the
-sample-data route), `~/dev/dhis2/open-climate-service` (OCS: `read_only.py`
-for what read-only closes, `shared/urls.py` for `CLIMATE_SERVICE_BASE_URL`,
+sample-data route), `~/dev/dhis2/open-geo-service` (OGS: `read_only.py`
+for what read-only closes, `shared/urls.py` for `GEOSERVICE_BASE_URL`,
 `plugins/datasets/` for which dataset needs which credential),
 `~/dev/chap-models/*` (every marketplace model), and the marketplace registry
 at github.com/dhis2-chap/chap-marketplace (YAML, vendored under

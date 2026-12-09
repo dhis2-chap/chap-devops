@@ -354,7 +354,7 @@ fn a_port_is_a_number_or_auto_and_nothing_else() {
     assert!(Cli::try_parse_from(["chap", "models", "enable", "x", "--port", "nope"]).is_err());
 }
 
-/// Both spellings, because `--ocs-bbox -13.5,...` is the one anyone types
+/// Both spellings, because `--ogs-bbox -13.5,...` is the one anyone types
 /// first and a western or southern extent starts with a minus sign.
 #[test]
 fn a_negative_bbox_parses_with_and_without_the_equals_sign() {
@@ -363,32 +363,32 @@ fn a_negative_bbox_parses_with_and_without_the_equals_sign() {
     for argv in [
         vec![
             "--with".to_string(),
-            "ocs".into(),
-            "--ocs-bbox".into(),
+            "ogs".into(),
+            "--ogs-bbox".into(),
             BBOX.into(),
         ],
         vec![
             "--with".to_string(),
-            "ocs".into(),
-            format!("--ocs-bbox={BBOX}"),
+            "ogs".into(),
+            format!("--ogs-bbox={BBOX}"),
         ],
     ] {
         let args = init_args(&argv.iter().map(String::as_str).collect::<Vec<_>>());
-        assert_eq!(args.ocs.ocs_bbox.as_deref(), Some(BBOX), "{argv:?}");
+        assert_eq!(args.ogs.ogs_bbox.as_deref(), Some(BBOX), "{argv:?}");
     }
 
     // The same on `components enable`, which shares the flag group.
     for argv in [
         vec![
             "enable".to_string(),
-            "ocs".into(),
-            "--ocs-bbox".into(),
+            "ogs".into(),
+            "--ogs-bbox".into(),
             BBOX.into(),
         ],
         vec![
             "enable".to_string(),
-            "ocs".into(),
-            format!("--ocs-bbox={BBOX}"),
+            "ogs".into(),
+            format!("--ogs-bbox={BBOX}"),
         ],
     ] {
         let ComponentsCmd::Enable(args) =
@@ -396,43 +396,43 @@ fn a_negative_bbox_parses_with_and_without_the_equals_sign() {
         else {
             panic!("expected enable");
         };
-        assert_eq!(args.ocs.ocs_bbox.as_deref(), Some(BBOX), "{argv:?}");
+        assert_eq!(args.ogs.ogs_bbox.as_deref(), Some(BBOX), "{argv:?}");
     }
 
     // The flag still needs a value: `allow_hyphen_values` does not let it
     // swallow the next flag.
     assert!(
-        Cli::try_parse_from(["chap", "init", "x", "--ocs-bbox"]).is_err(),
+        Cli::try_parse_from(["chap", "init", "x", "--ogs-bbox"]).is_err(),
         "a value is required"
     );
 }
 
-/// `init` settles the component ports too, so a deployment whose OCS port is
+/// `init` settles the component ports too, so a deployment whose OGS port is
 /// taken is one command rather than two. The value parser is the one
 /// `components enable --port` uses, so `none` means the same thing in both.
 #[test]
 fn init_takes_the_component_ports_and_the_read_only_switch() {
     let plain = init_args(&["x"]);
-    assert_eq!(plain.ocs_port, None, "the flag was absent");
+    assert_eq!(plain.ogs_port, None, "the flag was absent");
     assert_eq!(plain.s3_port, None);
-    assert!(!plain.ocs_read_only);
+    assert!(!plain.ogs_read_only);
 
     let given = init_args(&[
         "x",
         "--with",
-        "ocs,s3",
-        "--ocs-port",
+        "ogs,s3",
+        "--ogs-port",
         "9010",
         "--s3-port",
         "none",
-        "--ocs-read-only",
+        "--ogs-read-only",
     ]);
-    assert_eq!(given.ocs_port, Some(ComponentPortArg(Some(9010))));
+    assert_eq!(given.ogs_port, Some(ComponentPortArg(Some(9010))));
     assert_eq!(given.s3_port, Some(ComponentPortArg(None)));
-    assert!(given.ocs_read_only);
+    assert!(given.ogs_read_only);
 
     // The same refusals the shared parser gives everywhere else.
-    assert!(Cli::try_parse_from(["chap", "init", "x", "--ocs-port", "auto"]).is_err());
+    assert!(Cli::try_parse_from(["chap", "init", "x", "--ogs-port", "auto"]).is_err());
     assert!(Cli::try_parse_from(["chap", "init", "x", "--s3-port"]).is_err());
 }
 
@@ -460,7 +460,7 @@ fn a_component_port_is_a_number_or_none() {
         );
     }
 
-    let ComponentsCmd::Enable(args) = components_cmd(&["enable", "ocs"]) else {
+    let ComponentsCmd::Enable(args) = components_cmd(&["enable", "ogs"]) else {
         panic!("expected enable");
     };
     assert_eq!(args.port, None, "the flag was absent: the record stands");
@@ -468,17 +468,17 @@ fn a_component_port_is_a_number_or_none() {
 
     let ComponentsCmd::Enable(args) = components_cmd(&[
         "enable",
-        "ocs",
+        "ogs",
         "--port",
         "none",
         "--base-url",
-        "https://ocs.example.org",
+        "https://ogs.example.org",
         "--read-only",
     ]) else {
         panic!("expected enable");
     };
     assert_eq!(args.port, Some(ComponentPortArg(None)));
-    assert_eq!(args.base_url.as_deref(), Some("https://ocs.example.org"));
+    assert_eq!(args.base_url.as_deref(), Some("https://ogs.example.org"));
     assert!(args.read_only);
 
     // The two switches are opposites, so asking for both is a clap error.
@@ -487,7 +487,7 @@ fn a_component_port_is_a_number_or_none() {
             "chap",
             "components",
             "enable",
-            "ocs",
+            "ogs",
             "--read-only",
             "--read-write"
         ])
@@ -886,7 +886,7 @@ fn open_takes_one_optional_component_name() {
     assert_eq!(args.name, None, "a listing, not a usage error");
 
     // One name, not a list: opening two pages at once is not what this is.
-    assert!(Cli::try_parse_from(["chap", "open", "ocs", "dhis2"]).is_err());
+    assert!(Cli::try_parse_from(["chap", "open", "ogs", "dhis2"]).is_err());
 }
 
 #[test]

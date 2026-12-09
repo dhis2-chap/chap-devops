@@ -79,7 +79,7 @@ fn a_model_volume_name_reads_back_as_the_id_that_made_it() {
     }
     // Every other volume of a deployment belongs to someone else.
     assert_eq!(volume_model_id("chap-db"), None);
-    assert_eq!(volume_model_id("ocs_data"), None);
+    assert_eq!(volume_model_id("ogs_data"), None);
     assert_eq!(volume_model_id("ck__data"), None);
     assert_eq!(volume_model_id("ck_ewars"), None);
 }

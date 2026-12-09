@@ -261,7 +261,7 @@ pub(crate) fn is_free(port: u16) -> bool {
 
 /// A port the kernel handed out, and that nothing is listening on.
 ///
-/// A test that names a fixed port - 8000 for the API, 9000 for OCS - is asking
+/// A test that names a fixed port - 8000 for the API, 9000 for OGS - is asking
 /// about whatever the developer happens to be running, not about the
 /// deployment it wrote. The listener here is bound only long enough to learn
 /// which port is free and is dropped before the number is handed out, so a

@@ -60,7 +60,7 @@ fn tab_walks_the_pages_and_the_model_page_is_untouched() {
 fn the_component_rows_say_what_each_one_is_and_where_it_is_reached() {
     let registry = registry();
     let mut state = empty_state();
-    state.components.set_enabled(Component::Ocs, true);
+    state.components.set_enabled(Component::Ogs, true);
     let app = App::new(&registry, &state);
 
     let lines = app.component_lines();
@@ -78,18 +78,18 @@ fn the_component_rows_say_what_each_one_is_and_where_it_is_reached() {
     );
     assert!(lines[0].enabled && lines[0].recorded);
     assert_eq!(lines[1].reach, "http://localhost:8790");
-    assert_eq!(lines[1].summary, Component::Ocs.summary());
+    assert_eq!(lines[1].summary, Component::Ogs.summary());
     assert_eq!(lines[2].reach, "-", "a component this deployment has not");
     assert!(!lines[2].enabled);
 
-    // An OCS instance behind a proxy names the proxy where the address
-    // would be, which is what `Components::ocs_reach` does for the CLI.
+    // An OGS instance behind a proxy names the proxy where the address
+    // would be, which is what `Components::ogs_reach` does for the CLI.
     let mut app = App::new(&registry, &state);
-    app.components.ocs.port = None;
-    app.components.ocs.base_url = Some("https://ocs.example.org".to_string());
+    app.components.ogs.port = None;
+    app.components.ogs.base_url = Some("https://ogs.example.org".to_string());
     assert_eq!(
         app.component_lines()[1].reach,
-        "internal (proxy: https://ocs.example.org)"
+        "internal (proxy: https://ogs.example.org)"
     );
     // And the object store says where it is reached from inside.
     app.components.set_enabled(Component::S3, true);
@@ -101,19 +101,19 @@ fn the_component_rows_say_what_each_one_is_and_where_it_is_reached() {
 /// `space` on a component is the whole of adding one: the selection carries
 /// the wanted set, and the models beside it are untouched.
 #[test]
-fn space_on_ocs_selects_the_component_set_that_has_it() {
+fn space_on_ogs_selects_the_component_set_that_has_it() {
     let registry = registry();
     let mut app = App::new(&registry, &empty_state());
-    focus_component(&mut app, Component::Ocs);
+    focus_component(&mut app, Component::Ogs);
 
     assert!(app.reduce(Action::Toggle).is_none());
     assert!(app.dirty);
-    assert!(app.components.ocs.enabled);
+    assert!(app.components.ogs.enabled);
 
     let selection = app.selection();
     assert!(selection.enable.is_empty() && selection.disable.is_empty());
     let wanted = selection.components.expect("the component set is selected");
-    assert!(wanted.ocs.enabled);
+    assert!(wanted.ogs.enabled);
     assert!(wanted.chap_core.enabled, "chap-core is left where it was");
     assert!(!wanted.s3.enabled);
     assert_eq!(app.counts().pending, 1);
@@ -122,7 +122,7 @@ fn space_on_ocs_selects_the_component_set_that_has_it() {
     let changes = app.changes();
     assert_eq!(changes.len(), 1);
     assert_eq!(changes[0].kind, ChangeKind::Add);
-    assert_eq!(changes[0].name, "ocs");
+    assert_eq!(changes[0].name, "ogs");
     assert_eq!(changes[0].detail, "enable on port 8790");
 
     // Off again is back where the project had it, so there is nothing to
@@ -138,19 +138,19 @@ fn space_on_ocs_selects_the_component_set_that_has_it() {
 fn switching_a_component_off_is_a_removal_that_keeps_the_volume() {
     let registry = registry();
     let mut state = empty_state();
-    state.components.set_enabled(Component::Ocs, true);
+    state.components.set_enabled(Component::Ogs, true);
     let mut app = App::new(&registry, &state);
-    focus_component(&mut app, Component::Ocs);
+    focus_component(&mut app, Component::Ogs);
 
     app.reduce(Action::Toggle);
     let changes = app.changes();
     assert_eq!(changes.len(), 1);
     assert_eq!(changes[0].kind, ChangeKind::Remove);
-    assert_eq!(changes[0].detail, "disable · the ocs_data volume is kept");
+    assert_eq!(changes[0].detail, "disable · the ogs_data volume is kept");
     let wanted = app.selection().components.expect("a set is selected");
-    assert!(!wanted.ocs.enabled);
+    assert!(!wanted.ogs.enabled);
     assert_eq!(
-        wanted.ocs.port,
+        wanted.ogs.port,
         Some(8790),
         "its port is left alone, so switching it back on restores it"
     );
@@ -167,8 +167,8 @@ fn the_removal_detail_names_every_volume_that_stays() {
         "chap-core's are upstream's"
     );
     assert_eq!(
-        disable_detail(&["ocs_data"]),
-        "disable · the ocs_data volume is kept"
+        disable_detail(&["ogs_data"]),
+        "disable · the ogs_data volume is kept"
     );
     assert_eq!(
         disable_detail(&["a_data", "b_data", "c_data"]),
@@ -198,9 +198,9 @@ fn chap_core_can_be_switched_off_while_a_model_is_enabled() {
 fn the_component_port_prompt_takes_a_number_or_none() {
     let registry = registry();
     let mut state = empty_state();
-    state.components.set_enabled(Component::Ocs, true);
+    state.components.set_enabled(Component::Ogs, true);
     let mut app = App::new(&registry, &state);
-    focus_component(&mut app, Component::Ocs);
+    focus_component(&mut app, Component::Ogs);
 
     app.reduce(Action::PortPrompt);
     assert_eq!(app.mode, Mode::Port);
@@ -208,10 +208,10 @@ fn the_component_port_prompt_takes_a_number_or_none() {
 
     ask_for_port(&mut app, "none");
     assert_eq!(app.mode, Mode::Browse);
-    assert_eq!(app.components.ocs.port, None);
+    assert_eq!(app.components.ogs.port, None);
     let wanted = app.selection().components.expect("a set is selected");
-    assert_eq!(wanted.ocs.port, None, "no host port survives the save");
-    assert!(wanted.ocs.enabled, "and it is still enabled");
+    assert_eq!(wanted.ogs.port, None, "no host port survives the save");
+    assert!(wanted.ogs.enabled, "and it is still enabled");
     let changes = app.changes();
     assert_eq!(changes.len(), 1);
     assert_eq!(changes[0].kind, ChangeKind::Update);
@@ -220,25 +220,25 @@ fn the_component_port_prompt_takes_a_number_or_none() {
     // A number is taken as it is: a component is not in the model range,
     // so the range is not checked.
     ask_for_port(&mut app, "18090");
-    assert_eq!(app.components.ocs.port, Some(18090));
+    assert_eq!(app.components.ogs.port, Some(18090));
     assert_eq!(app.changes()[0].detail, "publish port 18090");
 
     // And `auto` is refused with what to type instead.
     ask_for_port(&mut app, "auto");
     assert_eq!(app.mode, Mode::Port);
     assert_eq!(app.port_error.as_deref(), Some(COMPONENT_HAS_NO_AUTO_PORT));
-    assert_eq!(app.components.ocs.port, Some(18090), "nothing was taken");
+    assert_eq!(app.components.ogs.port, Some(18090), "nothing was taken");
     app.reduce(Action::FilterCancel);
 
     // `P` takes the port away without a prompt, as it does for a model.
     app.reduce(Action::RemovePort);
-    assert_eq!(app.components.ocs.port, None);
+    assert_eq!(app.components.ogs.port, None);
 }
 
-/// The DHIS2 row goes through the same three accessors OCS does, so `p`,
+/// The DHIS2 row goes through the same three accessors OGS does, so `p`,
 /// `P` and the REACH cell read its own `port:` and nothing else.
 #[test]
-fn the_dhis2_row_publishes_and_unpublishes_like_the_ocs_one() {
+fn the_dhis2_row_publishes_and_unpublishes_like_the_ogs_one() {
     let registry = registry();
     let mut state = empty_state();
     state.components.set_enabled(Component::Dhis2, true);
@@ -326,7 +326,7 @@ fn the_component_port_prompt_parses_a_number_and_nothing_else() {
 fn a_component_port_another_row_asks_for_is_refused() {
     let registry = registry();
     let mut state = empty_state();
-    state.components.set_enabled(Component::Ocs, true);
+    state.components.set_enabled(Component::Ogs, true);
     state.components.set_enabled(Component::S3, true);
     let mut app = App::new(&registry, &state);
 
@@ -337,7 +337,7 @@ fn a_component_port_another_row_asks_for_is_refused() {
         app.port_error
             .as_deref()
             .unwrap_or_default()
-            .contains("already taken by the ocs component"),
+            .contains("already taken by the ogs component"),
         "{:?}",
         app.port_error
     );
@@ -369,7 +369,7 @@ fn discarding_and_quitting_account_for_both_pages() {
     let mut app = App::new(&registry, &empty_state());
     focus(&mut app, EWARS);
     app.reduce(Action::Toggle);
-    focus_component(&mut app, Component::Ocs);
+    focus_component(&mut app, Component::Ogs);
     app.reduce(Action::Toggle);
     assert_eq!(app.counts().pending, 2);
 
@@ -384,7 +384,7 @@ fn discarding_and_quitting_account_for_both_pages() {
     app.reduce(Action::Discard);
     assert_eq!(app.message.as_deref(), Some(DISCARDED_HINT));
     assert!(!app.has_changes());
-    assert!(!app.components.ocs.enabled);
+    assert!(!app.components.ogs.enabled);
     assert!(app.selection().components.is_none());
 }
 
@@ -414,7 +414,7 @@ fn the_palette_reaches_the_other_page_and_every_component() {
 
     // Every component by name, from either page.
     for (query, component) in [
-        ("turn the ocs", Component::Ocs),
+        ("turn the ogs", Component::Ogs),
         ("turn the s3", Component::S3),
         ("turn the dhis2", Component::Dhis2),
     ] {
@@ -454,14 +454,14 @@ fn the_palette_reaches_the_other_page_and_every_component() {
 fn the_palette_follows_the_page_it_was_opened_from() {
     let registry = registry();
     let mut app = App::new(&registry, &empty_state());
-    focus_component(&mut app, Component::Ocs);
+    focus_component(&mut app, Component::Ogs);
     let labels: Vec<String> = app.commands().iter().map(|c| c.label.clone()).collect();
     assert!(
-        labels.contains(&"Enable or disable the ocs component".to_string()),
+        labels.contains(&"Enable or disable the ogs component".to_string()),
         "{labels:?}"
     );
     assert!(
-        labels.contains(&"Set a host port for the ocs component".to_string()),
+        labels.contains(&"Set a host port for the ogs component".to_string()),
         "{labels:?}"
     );
     for gone in [
@@ -521,7 +521,7 @@ fn o_opens_a_published_component_and_says_why_when_it_cannot() {
 
     // A component this deployment does not have: nothing is opened, and the
     // footer names the key that adds it.
-    focus_component(&mut app, Component::Ocs);
+    focus_component(&mut app, Component::Ogs);
     app.reduce(Action::Open);
     assert!(app.take_effect().is_none());
     assert_eq!(app.message.as_deref(), Some(OPEN_NEEDS_COMPONENT));
@@ -539,15 +539,15 @@ fn o_opens_a_published_component_and_says_why_when_it_cannot() {
 fn o_on_a_component_with_no_host_port_names_the_internal_address() {
     let registry = registry();
     let mut state = empty_state();
-    state.components.set_enabled(Component::Ocs, true);
-    state.components.ocs.port = None;
+    state.components.set_enabled(Component::Ogs, true);
+    state.components.ogs.port = None;
     let mut app = App::new(&registry, &state);
-    focus_component(&mut app, Component::Ocs);
+    focus_component(&mut app, Component::Ogs);
 
     app.reduce(Action::Open);
     assert!(app.take_effect().is_none(), "nothing is opened");
     let message = app.message.clone().expect("a footer note");
-    assert!(message.contains("http://ocs:9000"), "{message}");
+    assert!(message.contains("http://ogs:9000"), "{message}");
     assert!(message.contains("p publishes one"), "{message}");
 }
 
@@ -573,11 +573,11 @@ fn o_on_a_pending_component_asks_for_the_save_first() {
 fn o_opens_the_port_this_deployment_publishes_not_the_pending_one() {
     let registry = registry();
     let mut state = empty_state();
-    state.components.set_enabled(Component::Ocs, true);
-    state.components.ocs.port = Some(9000);
+    state.components.set_enabled(Component::Ogs, true);
+    state.components.ogs.port = Some(9000);
     let mut app = App::new(&registry, &state);
-    focus_component(&mut app, Component::Ocs);
-    app.components.ocs.port = Some(9010);
+    focus_component(&mut app, Component::Ogs);
+    app.components.ogs.port = Some(9010);
 
     app.reduce(Action::Open);
     assert_eq!(
@@ -707,7 +707,7 @@ fn a_dhis2_that_is_off_says_so_instead_of_offering_versions() {
 fn the_model_only_keys_are_inert_on_the_components_page() {
     let registry = registry();
     let mut app = App::new(&registry, &empty_state());
-    focus_component(&mut app, Component::Ocs);
+    focus_component(&mut app, Component::Ogs);
     for action in [
         Action::ChannelPrompt,
         Action::StartFilter,

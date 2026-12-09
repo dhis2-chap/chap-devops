@@ -2,15 +2,15 @@
 //! one that already is, or point the deployment at a chap-core elsewhere.
 
 use super::{ChangeReport, Note, NoteLevel, ReadMode, change_summary, label, notes_of};
-use crate::cli::{ComponentsEnableArgs, OcsConfigArgs};
+use crate::cli::{ComponentsEnableArgs, OgsConfigArgs};
 use crate::commands::Ctx;
 use crate::components::{
     Component, Components, DHIS2_COMPOSE, DHIS2_CONNECT_NOTE, DHIS2_FIRST_START_NOTE,
-    DHIS2_TAG_ENV_VAR, OCS_DATA_SOURCE_ENV_VARS, OCS_DATA_SOURCE_NOTE, S3_SOON_NOTE,
-    S3_WITHOUT_OCS_NOTE, dhis2_seed_note,
+    DHIS2_TAG_ENV_VAR, OGS_DATA_SOURCE_ENV_VARS, OGS_DATA_SOURCE_NOTE, S3_SOON_NOTE,
+    S3_WITHOUT_OGS_NOTE, dhis2_seed_note,
 };
-use crate::compose::spec::{Dhis2ConfigSpec, OcsConfigRequest};
-use crate::compose::sync::{KeyEdit, sync, write_dhis2_config, write_ocs_config};
+use crate::compose::spec::{Dhis2ConfigSpec, OgsConfigRequest};
+use crate::compose::sync::{KeyEdit, sync, write_dhis2_config, write_ogs_config};
 use crate::error::Result;
 use crate::project::{ENV_FILE, Project};
 
@@ -44,13 +44,13 @@ pub fn enable(ctx: &Ctx, args: &ComponentsEnableArgs) -> Result<()> {
         set_port(&mut project.state.components, component, port.0)?;
     }
     if let Some(base_url) = base_url(args)? {
-        if component != Component::Ocs {
+        if component != Component::Ogs {
             return Err(anyhow::anyhow!(
-                "--base-url is an OCS setting: it names the public origin OCS builds its \
+                "--base-url is an OGS setting: it names the public origin OGS builds its \
                  links from, and no other component composes any"
             ));
         }
-        project.state.components.ocs.base_url = base_url;
+        project.state.components.ogs.base_url = base_url;
     }
     if (args.tag.is_some() || args.image.is_some()) && component != Component::Dhis2 {
         return Err(anyhow::anyhow!(
@@ -68,11 +68,11 @@ pub fn enable(ctx: &Ctx, args: &ComponentsEnableArgs) -> Result<()> {
     if let Some(given) = &args.seed {
         project.state.components.dhis2.seed = seed_arg(component, given, ctx.registry.offline)?;
     }
-    if (args.read_only || args.read_write) && component != Component::Ocs {
+    if (args.read_only || args.read_write) && component != Component::Ogs {
         return Err(anyhow::anyhow!(
-            "--read-only and --read-write are OCS settings: they turn ingestion over HTTP \
-             off and on in ocs/{}",
-            crate::components::OCS_CONFIG_FILE
+            "--read-only and --read-write are OGS settings: they turn ingestion over HTTP \
+             off and on in ogs/{}",
+            crate::components::OGS_CONFIG_FILE
         ));
     }
     project.state.components.set_enabled(component, true);
@@ -80,12 +80,12 @@ pub fn enable(ctx: &Ctx, args: &ComponentsEnableArgs) -> Result<()> {
     let mut notes = Vec::new();
     let mut read_edit = None;
     notes.extend(port_warning.map(Note::warning));
-    // The scaffold goes in before the sync, so the `--ocs-*` values reach the
+    // The scaffold goes in before the sync, so the `--ogs-*` values reach the
     // file rather than the example ones sync would fall back to.
-    if component == Component::Ocs {
-        let wanted = request(&args.ocs);
+    if component == Component::Ogs {
+        let wanted = request(&args.ogs);
         let asked_for = !wanted.is_empty();
-        match write_ocs_config(&project.dir, &wanted.into_spec())? {
+        match write_ogs_config(&project.dir, &wanted.into_spec())? {
             Some(path) => notes.push(Note::hint(format!(
                 "wrote {}; it is yours to edit, and chap-devops changes only its `read_only` and \
                  `plugins_dir` keys",
@@ -94,9 +94,9 @@ pub fn enable(ctx: &Ctx, args: &ComponentsEnableArgs) -> Result<()> {
             // Values were given for a file that is already there. Silently
             // discarding them would be the worst of the three answers.
             None if asked_for => notes.push(Note::warning(format!(
-                "{} is already there, so the --ocs-* values were not used; edit that file \
-                 instead, or delete it and enable ocs again",
-                label(&project, &project.ocs_config_path())
+                "{} is already there, so the --ogs-* values were not used; edit that file \
+                 instead, or delete it and enable ogs again",
+                label(&project, &project.ogs_config_path())
             ))),
             None => {}
         }
@@ -122,12 +122,12 @@ pub fn enable(ctx: &Ctx, args: &ComponentsEnableArgs) -> Result<()> {
         )));
     }
     let after = project.state.components.clone();
-    if component == Component::Ocs
-        && let Some(line) = base_url_line(&before.ocs.base_url, &after.ocs.base_url)
+    if component == Component::Ogs
+        && let Some(line) = base_url_line(&before.ogs.base_url, &after.ogs.base_url)
     {
         notes.push(Note::info(line));
     }
-    if component == Component::Ocs && !after.s3.enabled {
+    if component == Component::Ogs && !after.s3.enabled {
         notes.push(Note::hint(S3_SOON_NOTE));
     }
     if component == Component::Dhis2 {
@@ -147,9 +147,9 @@ pub fn enable(ctx: &Ctx, args: &ComponentsEnableArgs) -> Result<()> {
         }
     }
     // The other half of the same soft dependency: a store with nothing to put
-    // in it is worth a line, because the operator may have meant to add OCS too.
-    if component == Component::S3 && !after.ocs.enabled {
-        notes.push(Note::hint(S3_WITHOUT_OCS_NOTE));
+    // in it is worth a line, because the operator may have meant to add OGS too.
+    if component == Component::S3 && !after.ogs.enabled {
+        notes.push(Note::hint(S3_WITHOUT_OGS_NOTE));
     }
     // `components disable chap-core` gave each model a host port, and this
     // enable does not take it away: the reader may use it.
@@ -172,7 +172,7 @@ pub fn enable(ctx: &Ctx, args: &ComponentsEnableArgs) -> Result<()> {
         )));
     }
 
-    // `sync` appends the OCS `.env` sections on the run that first needs them,
+    // `sync` appends the OGS `.env` sections on the run that first needs them,
     // and its report only says the file was written - which it also says when it
     // appended a model's tag pin. The text before and after is what tells the
     // two apart, and the credentials are the one thing in there an operator has
@@ -181,18 +181,18 @@ pub fn enable(ctx: &Ctx, args: &ComponentsEnableArgs) -> Result<()> {
     let registry = crate::commands::registry_for(ctx, Some(&project))?;
     let synced = sync(&mut project, &registry, false)?;
     notes.extend(notes_of(NoteLevel::Warning, synced.warnings));
-    if component == Component::Ocs && data_sources_appended(&env_before, &env_text(&project)) {
-        notes.push(Note::hint(OCS_DATA_SOURCE_NOTE));
+    if component == Component::Ogs && data_sources_appended(&env_before, &env_text(&project)) {
+        notes.push(Note::hint(OGS_DATA_SOURCE_NOTE));
     }
 
-    let only_the_mode = component == Component::Ocs
+    let only_the_mode = component == Component::Ogs
         && synced.written.is_empty()
         && synced.removed.is_empty()
         && only_the_read_mode(&before, &after);
     // A running instance reads the file again only when it is recreated. When
     // the read mode is all that changed, the closing line names the restart.
     if let Some((KeyEdit::Rewritten | KeyEdit::Appended, text, at)) = &read_edit
-        && before.ocs.enabled
+        && before.ogs.enabled
         && !only_the_mode
     {
         notes[*at] = Note::info(format!("{text}; {READ_ONLY_APPLY}"));
@@ -205,8 +205,8 @@ pub fn enable(ctx: &Ctx, args: &ComponentsEnableArgs) -> Result<()> {
             Component::ChapCore => Some(project.api_port_in_effect().0),
             _ => after.port_of(component),
         },
-        base_url: ocs_only(component, after.ocs.base_url.clone()),
-        read_only: ocs_only(component, Some(after.ocs.read_only)),
+        base_url: ogs_only(component, after.ogs.base_url.clone()),
+        read_only: ogs_only(component, Some(after.ogs.read_only)),
         unchanged: before == after,
         written: synced.written,
         removed: synced.removed,
@@ -215,7 +215,7 @@ pub fn enable(ctx: &Ctx, args: &ComponentsEnableArgs) -> Result<()> {
         kept_volumes: Vec::new(),
         read_mode: read_edit
             .filter(|_| only_the_mode)
-            .map(|(edit, ..)| read_mode(edit, after.ocs.read_only)),
+            .map(|(edit, ..)| read_mode(edit, after.ogs.read_only)),
     };
     ctx.out
         .report(&report, |lines| change_summary(&report, &project, lines))
@@ -303,7 +303,7 @@ pub(super) fn wanted_port(
     match args.port {
         Some(given) => given.0,
         None => match component {
-            Component::Ocs => components.ocs.port,
+            Component::Ogs => components.ogs.port,
             Component::S3 => components.s3.port,
             Component::Dhis2 => components.dhis2.port,
             Component::ChapCore => None,
@@ -358,7 +358,7 @@ fn env_text(project: &Project) -> String {
 }
 
 /// Whether the sync between these two readings of `.env` is the one that put the
-/// OCS data source variables in it.
+/// OGS data source variables in it.
 ///
 /// [`crate::compose::sync()`] appends them once, commented out, and says only
 /// that it wrote `.env`; re-enabling a component that is already on writes the
@@ -366,18 +366,18 @@ fn env_text(project: &Project) -> String {
 /// note on the run that earned it.
 pub(super) fn data_sources_appended(before: &str, after: &str) -> bool {
     let mentions = |body: &str| {
-        OCS_DATA_SOURCE_ENV_VARS
+        OGS_DATA_SOURCE_ENV_VARS
             .iter()
             .any(|var| body.contains(*var))
     };
     !mentions(before) && mentions(after)
 }
 
-/// An OCS-only field of the change report, `None` for any other component: the
+/// An OGS-only field of the change report, `None` for any other component: the
 /// report is one shape for all three, and a base URL on the `s3` line would
 /// read as a setting the object store has.
-fn ocs_only<T>(component: Component, value: Option<T>) -> Option<T> {
-    value.filter(|_| component == Component::Ocs)
+fn ogs_only<T>(component: Component, value: Option<T>) -> Option<T> {
+    value.filter(|_| component == Component::Ogs)
 }
 
 /// The seed `--seed` names, with the same words and the same `--offline`
@@ -408,12 +408,12 @@ pub(super) fn seed_arg(
     Ok(seed)
 }
 
-/// The scaffold values the `--ocs-*` flags carry.
-pub fn request(args: &OcsConfigArgs) -> OcsConfigRequest {
-    OcsConfigRequest {
-        name: args.ocs_name.clone(),
-        country_code: args.ocs_country.clone(),
-        bbox: args.ocs_bbox.clone(),
+/// The scaffold values the `--ogs-*` flags carry.
+pub fn request(args: &OgsConfigArgs) -> OgsConfigRequest {
+    OgsConfigRequest {
+        name: args.ogs_name.clone(),
+        country_code: args.ogs_country.clone(),
+        bbox: args.ogs_bbox.clone(),
     }
 }
 
@@ -425,7 +425,7 @@ pub(super) fn set_port(
     port: Option<u16>,
 ) -> Result<()> {
     match component {
-        Component::Ocs => components.ocs.port = port,
+        Component::Ogs => components.ogs.port = port,
         Component::S3 => components.s3.port = port,
         Component::Dhis2 => components.dhis2.port = port,
         Component::ChapCore => {
@@ -451,11 +451,11 @@ pub(super) fn base_url(args: &ComponentsEnableArgs) -> Result<Option<Option<Stri
     if given.is_empty() {
         return Ok(Some(None));
     }
-    // A value with no scheme would make OCS log a warning and go on building
+    // A value with no scheme would make OGS log a warning and go on building
     // links from the request, which is the setting silently not working.
     if !given.starts_with("http://") && !given.starts_with("https://") {
         return Err(anyhow::anyhow!(
-            "--base-url has to be an absolute URL, so `{given}` will not do: OCS builds its \
+            "--base-url has to be an absolute URL, so `{given}` will not do: OGS builds its \
              STAC and openEO links by appending a path to this value"
         ));
     }
@@ -484,21 +484,21 @@ pub(super) fn kept_ports_line(project: &Project) -> Option<String> {
     ))
 }
 
-/// The line for a run that changed the OCS base URL, `None` when it did not.
+/// The line for a run that changed the OGS base URL, `None` when it did not.
 pub(super) fn base_url_line(before: &Option<String>, after: &Option<String>) -> Option<String> {
     if before == after {
         return None;
     }
     Some(match after {
-        Some(url) => format!("set the ocs base URL to {url}"),
-        None => "removed the ocs base URL".to_string(),
+        Some(url) => format!("set the ogs base URL to {url}"),
+        None => "removed the ogs base URL".to_string(),
     })
 }
 
-/// Apply `--read-only` or `--read-write` to `ocs/climate-service.yaml` and to
+/// Apply `--read-only` or `--read-write` to `ogs/geoservice.yaml` and to
 /// the component record, and say what changed.
 ///
-/// The file is what OCS reads and the record is only a record of it, so the
+/// The file is what OGS reads and the record is only a record of it, so the
 /// file is edited first and the record follows. `None` when neither flag was
 /// given; otherwise what happened to the file, and the line that says it.
 fn set_read_only(
@@ -511,17 +511,17 @@ fn set_read_only(
     let wanted = args.read_only;
     let config = format!(
         "{}/{}",
-        crate::components::OCS_DIR,
-        crate::components::OCS_CONFIG_FILE
+        crate::components::OGS_DIR,
+        crate::components::OGS_CONFIG_FILE
     );
     let Some(edit) = crate::compose::sync::set_read_only(&project.dir, wanted)? else {
         return Err(anyhow::anyhow!(
             "there is no {config} to set {} in; run `chap-devops sync` to scaffold it first",
-            crate::components::OCS_READ_ONLY_KEY
+            crate::components::OGS_READ_ONLY_KEY
         ));
     };
-    project.state.components.ocs.read_only = wanted;
-    let key = crate::components::OCS_READ_ONLY_KEY;
+    project.state.components.ogs.read_only = wanted;
+    let key = crate::components::OGS_READ_ONLY_KEY;
     let text = match edit {
         KeyEdit::Unchanged => format!("{config} already has {key}: {wanted}"),
         KeyEdit::Rewritten => format!("set {key}: {wanted} in {config}"),
@@ -530,12 +530,12 @@ fn set_read_only(
     Ok(Some((edit, text)))
 }
 
-/// Whether OCS was on before the run and nothing but its read mode differs
+/// Whether OGS was on before the run and nothing but its read mode differs
 /// after it.
 pub(super) fn only_the_read_mode(before: &Components, after: &Components) -> bool {
     let mut same = before.clone();
-    same.ocs.read_only = after.ocs.read_only;
-    before.ocs.enabled && same == *after
+    same.ogs.read_only = after.ogs.read_only;
+    before.ogs.enabled && same == *after
 }
 
 /// The [`ReadMode`] a run reports, from what it did to the instance config.
@@ -546,11 +546,11 @@ pub(super) fn read_mode(edit: KeyEdit, read_only: bool) -> ReadMode {
     }
 }
 
-/// How a change to `ocs/climate-service.yaml` reaches the running instance.
+/// How a change to `ogs/geoservice.yaml` reaches the running instance.
 ///
 /// The instance config is a bind mount, which compose does not compare, so
 /// `chap-devops restart` recreates a service whose mounted config is newer than its
-/// container (see [`crate::commands::docker::edited_configs`]). Naming `ocs`
+/// container (see [`crate::commands::docker::edited_configs`]). Naming `ogs`
 /// leaves chap-core and the models alone.
 const READ_ONLY_APPLY: &str =
-    "`chap-devops restart ocs` applies it, recreating the instance so it reads the file again";
+    "`chap-devops restart ogs` applies it, recreating the instance so it reads the file again";

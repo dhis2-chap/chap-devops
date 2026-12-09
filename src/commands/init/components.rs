@@ -13,8 +13,8 @@ pub(super) struct ComponentFlags<'a> {
     pub(super) without: Option<&'a str>,
     /// `--only`: the whole set, chap-core included only when it is named.
     pub(super) only: Option<&'a str>,
-    pub(super) ocs_base_url: Option<&'a str>,
-    pub(super) ocs_port: Option<ComponentPortArg>,
+    pub(super) ogs_base_url: Option<&'a str>,
+    pub(super) ogs_port: Option<ComponentPortArg>,
     pub(super) s3_port: Option<ComponentPortArg>,
     pub(super) dhis2_port: Option<ComponentPortArg>,
     pub(super) dhis2_seed: Option<&'a str>,
@@ -22,7 +22,7 @@ pub(super) struct ComponentFlags<'a> {
     pub(super) modeling_app: Option<&'a crate::components::ModelingApp>,
     pub(super) dhis2_tag: Option<&'a str>,
     pub(super) dhis2_image: Option<&'a str>,
-    pub(super) ocs_read_only: bool,
+    pub(super) ogs_read_only: bool,
     /// The global `--offline`, which is not a component flag but decides one
     /// thing here: a seed that has to be downloaded cannot be asked for by a run
     /// that was told not to touch the network.
@@ -35,8 +35,8 @@ impl<'a> ComponentFlags<'a> {
             with: args.with.as_deref(),
             without: args.without.as_deref(),
             only: args.only.as_deref(),
-            ocs_base_url: args.ocs_base_url.as_deref(),
-            ocs_port: args.ocs_port,
+            ogs_base_url: args.ogs_base_url.as_deref(),
+            ogs_port: args.ogs_port,
             s3_port: args.s3_port,
             dhis2_port: args.dhis2_port,
             dhis2_seed: args.dhis2_seed.as_deref(),
@@ -44,20 +44,20 @@ impl<'a> ComponentFlags<'a> {
             modeling_app: args.modeling_app.as_ref(),
             dhis2_tag: args.dhis2_tag.as_deref(),
             dhis2_image: args.dhis2_image.as_deref(),
-            ocs_read_only: args.ocs_read_only,
+            ogs_read_only: args.ogs_read_only,
             offline,
         }
     }
 }
 
-/// Expand `--with`, `--without` and the per-component `--ocs-*` / `--s3-*`
+/// Expand `--with`, `--without` and the per-component `--ogs-*` / `--s3-*`
 /// flags into a component set.
 ///
 /// chap-core is on unless `--without chap-core` says otherwise; everything
 /// else is off until `--with` names it. A name in both lists is a
 /// contradiction rather than a silent winner, and so is a setting for a
-/// component this deployment is not getting: an `--ocs-port` that quietly did
-/// nothing would leave the operator waiting for OCS on a port no file mentions.
+/// component this deployment is not getting: an `--ogs-port` that quietly did
+/// nothing would leave the operator waiting for OGS on a port no file mentions.
 pub(super) fn parse_components(flags: &ComponentFlags) -> Result<Components> {
     let (on, off) = match flags.only {
         Some(only) => only_lists(only)?,
@@ -80,30 +80,30 @@ pub(super) fn parse_components(flags: &ComponentFlags) -> Result<Components> {
         components.set_enabled(component, false);
     }
     if let Some(base_url) = flags
-        .ocs_base_url
+        .ogs_base_url
         .map(str::trim)
         .filter(|url| !url.is_empty())
     {
-        if !components.ocs.enabled {
+        if !components.ogs.enabled {
             return Err(anyhow::anyhow!(
-                "--ocs-base-url needs the ocs component; add `--with ocs`"
+                "--ogs-base-url needs the ogs component; add `--with ogs`"
             ));
         }
         if !base_url.starts_with("http://") && !base_url.starts_with("https://") {
             return Err(anyhow::anyhow!(
-                "--ocs-base-url has to be an absolute URL, so `{base_url}` will not do: OCS \
+                "--ogs-base-url has to be an absolute URL, so `{base_url}` will not do: OGS \
                  builds its STAC and openEO links by appending a path to this value"
             ));
         }
-        components.ocs.base_url = Some(base_url.trim_end_matches('/').to_string());
+        components.ogs.base_url = Some(base_url.trim_end_matches('/').to_string());
     }
-    if let Some(port) = flags.ocs_port {
-        if !components.ocs.enabled {
+    if let Some(port) = flags.ogs_port {
+        if !components.ogs.enabled {
             return Err(anyhow::anyhow!(
-                "--ocs-port needs the ocs component; add `--with ocs`"
+                "--ogs-port needs the ogs component; add `--with ogs`"
             ));
         }
-        components.ocs.port = port.0;
+        components.ogs.port = port.0;
     }
     if let Some(port) = flags.s3_port {
         if !components.s3.enabled {
@@ -194,15 +194,15 @@ pub(super) fn parse_components(flags: &ComponentFlags) -> Result<Components> {
         }
         components.dhis2.modeling_app = which.clone();
     }
-    if flags.ocs_read_only {
-        if !components.ocs.enabled {
+    if flags.ogs_read_only {
+        if !components.ogs.enabled {
             return Err(anyhow::anyhow!(
-                "--ocs-read-only needs the ocs component; add `--with ocs`"
+                "--ogs-read-only needs the ogs component; add `--with ogs`"
             ));
         }
         // The record only; the file it records is settled once the scaffold is
         // on disk, by the one function that edits it.
-        components.ocs.read_only = true;
+        components.ogs.read_only = true;
     }
     Ok(components)
 }
@@ -218,7 +218,7 @@ pub(super) fn only_lists(spec: &str) -> Result<(Vec<Component>, Vec<Component>)>
         let on = parse_component_list(Some(spec))?;
         if on.is_empty() {
             return Err(anyhow::anyhow!(
-                "--only needs a component list, such as `--only ocs,s3`, or `--only none` \
+                "--only needs a component list, such as `--only ogs,s3`, or `--only none` \
                  for model services alone"
             ));
         }

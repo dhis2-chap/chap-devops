@@ -69,7 +69,7 @@ pub const DEFAULT_PORT_RANGE: (u16, u16) = (5001, 5999);
 ///
 /// Not the container's 8000: that, 8080 and 9000 are the ports every other
 /// development server defaults to, so chap-devops's services start one block away
-/// from them (8700 chap-core, 8780 DHIS2, 8790 OCS).
+/// from them (8700 chap-core, 8780 DHIS2, 8790 OGS).
 pub const DEFAULT_API_PORT: u16 = 8700;
 
 /// The `-f` list a project written by this CLI has.
@@ -80,7 +80,7 @@ pub fn default_compose_files() -> Vec<String> {
 /// The `-f` list a project with these components has.
 ///
 /// The base stack and the chap-devops-owned override only appear when chap-core is
-/// one of the components; a deployment that is only OCS has neither. Component
+/// one of the components; a deployment that is only OGS has neither. Component
 /// files sit between the override and the marketplace umbrella, so a component
 /// can add to the base stack and still be added to by a model overlay.
 pub fn compose_files_for(components: &Components) -> Vec<String> {
@@ -485,22 +485,22 @@ impl Project {
         ports
     }
 
-    /// Absolute path of the OCS instance config this project scaffolds.
-    pub fn ocs_config_path(&self) -> PathBuf {
+    /// Absolute path of the OGS instance config this project scaffolds.
+    pub fn ogs_config_path(&self) -> PathBuf {
         self.dir
-            .join(crate::components::OCS_DIR)
-            .join(crate::components::OCS_CONFIG_FILE)
+            .join(crate::components::OGS_DIR)
+            .join(crate::components::OGS_CONFIG_FILE)
     }
 
-    /// Absolute path of the OCS dataset plugin directory.
+    /// Absolute path of the OGS dataset plugin directory.
     ///
     /// Never created by this CLI: the directory existing is how a deployment
     /// says it has plugins, so creating an empty one would turn the mount on
     /// for every project.
-    pub fn ocs_plugins_path(&self) -> PathBuf {
+    pub fn ogs_plugins_path(&self) -> PathBuf {
         self.dir
-            .join(crate::components::OCS_DIR)
-            .join(crate::components::OCS_PLUGINS_DIR)
+            .join(crate::components::OGS_DIR)
+            .join(crate::components::OGS_PLUGINS_DIR)
     }
 
     /// The host port chap-core's API is actually published on, and which file

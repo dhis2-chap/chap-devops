@@ -54,8 +54,8 @@ line. That route accepts only GET (and HEAD) requests, for example
 `/api/v1/info`. For anything else, `chap-devops models expose ID` publishes a port of
 the model's own (step 5).
 
-`chap-devops init mychap --with ocs` adds Open Climate Service beside chap-core, and
-`--with ocs,s3` adds the object store with it. `--with dhis2` adds a demo or
+`chap-devops init mychap --with ogs` adds Open Geo Service beside chap-core, and
+`--with ogs,s3` adds the object store with it. `--with dhis2` adds a demo or
 development DHIS2 and a PostgreSQL of its own; its first start takes minutes
 rather than seconds, and [DHIS2](./dhis2.md) says why and what else to know
 first. See [Components](./components.md).
@@ -105,7 +105,7 @@ recreated container counts as started. With `-v`, a hint also names the
 services it left alone.
 
 `up` returns when compose has started the containers, not when chap-core
-answers. `chap-devops up --wait` returns only once chap-core, every model, OCS and
+answers. `chap-devops up --wait` returns only once chap-core, every model, OGS and
 DHIS2 answer. It also gives the models their configured models (step 3).
 
 Every command that operates on a deployment finds its directory the way git

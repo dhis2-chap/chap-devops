@@ -30,7 +30,7 @@ pub fn updated_phrase(
     }
     let pins = (!parts.is_empty()).then(|| parts.join(", "));
     // The images are a clause of their own, with its own verb: a pull is not
-    // an update of anything, and "updated new image for ocs" is not English.
+    // an update of anything, and "updated new image for ogs" is not English.
     let images = (!pulled_new.is_empty()).then(|| match pulled_new {
         [one] => format!("pulled a new image for {one}"),
         many => format!("pulled new images for {}", many.join(", ")),

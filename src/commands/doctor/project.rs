@@ -44,7 +44,7 @@ pub fn project_files(components: &Components) -> Vec<String> {
 /// cannot start without, which is a line stating something untrue while the
 /// `components` line right under it fails.
 ///
-/// The `fail` carries none of it, for the reason the one in `ocs_part` (`components.rs`) does not: the
+/// The `fail` carries none of it, for the reason the one in `ogs_part` (`components.rs`) does not: the
 /// one thing to do is the fix, and a deployment missing its rendered files is
 /// told to render them again whatever else is also gone.
 pub fn files_verdict(
@@ -71,7 +71,7 @@ pub fn files_verdict(
 }
 
 /// The tail that keeps `all N present` from claiming the component directories
-/// it did not count: `; ocs/ and dhis2/ are on the `components` line`.
+/// it did not count: `; ogs/ and dhis2/ are on the `components` line`.
 ///
 /// Empty for a deployment that has no such component, where there is nothing
 /// left out and a tail would be noise.
@@ -190,7 +190,7 @@ pub fn project_check(project: &Project, daemon: bool) -> Check {
 /// Both times are optional: a filesystem that does not record a creation time,
 /// and a docker that did not say, each cost the comparison and nothing else.
 ///
-/// `ocs_data` is the OCS data volume and what it holds, when that could be
+/// `ogs_data` is the OGS data volume and what it holds, when that could be
 /// measured: the one volume under this prefix whose size is usually worth
 /// knowing, because it is what a `chap-devops down --volumes` would destroy.
 pub fn volume_verdict(
@@ -199,7 +199,7 @@ pub fn volume_verdict(
     volumes: &[(String, Option<u64>)],
     created: Option<u64>,
     leftover: &[String],
-    ocs_data: Option<(&str, u64)>,
+    ogs_data: Option<(&str, u64)>,
 ) -> (Status, String, Option<String>) {
     if volumes.is_empty() {
         return (
@@ -208,7 +208,7 @@ pub fn volume_verdict(
             None,
         );
     }
-    let held = match ocs_data {
+    let held = match ogs_data {
         Some((name, bytes)) => format!("; {name} holds {}", crate::backup::human_size(bytes)),
         None => String::new(),
     };
@@ -245,10 +245,10 @@ pub fn volume_verdict(
             format!(
                 "leftover volumes from disabled models or components: {}{}",
                 leftover.join(", "),
-                // The OCS size only when that volume is one of them: after
+                // The OGS size only when that volume is one of them: after
                 // this list, the size of one still in use reads as another
                 // leftover.
-                match ocs_data {
+                match ogs_data {
                     Some((name, _)) if leftover.iter().any(|l| l == name) => held.as_str(),
                     _ => "",
                 }
@@ -309,7 +309,7 @@ pub fn leftover_volumes(
 
 /// The `volumes` line: what docker holds under this deployment's name.
 ///
-/// `running` decides whether the OCS data volume is measured here: while its
+/// `running` decides whether the OGS data volume is measured here: while its
 /// container is up, the `components` line has the size from inside it, and
 /// starting a second container to measure what the first is writing to would
 /// be both slower and less true. While it is down, this is the line that says
@@ -328,11 +328,11 @@ pub(super) fn volumes_check(project: &Project, running: &BTreeSet<String>) -> Ch
     let names: Vec<String> = volumes.iter().map(|(name, _)| name.clone()).collect();
     let models: Vec<String> = project.state.models.keys().cloned().collect();
     let leftover = leftover_volumes(&prefix, &names, &models, &project.state.components);
-    let ocs_volume = format!("{prefix}{}", crate::compose::render::OCS_VOLUME);
-    let ocs_data = (!running.contains(crate::compose::OCS_SERVICE) && names.contains(&ocs_volume))
-        .then(|| docker::volume_size_bytes(&ocs_volume))
+    let ogs_volume = format!("{prefix}{}", crate::compose::render::OGS_VOLUME);
+    let ogs_data = (!running.contains(crate::compose::OGS_SERVICE) && names.contains(&ogs_volume))
+        .then(|| docker::volume_size_bytes(&ogs_volume))
         .flatten()
-        .map(|bytes| (ocs_volume.as_str(), bytes));
+        .map(|bytes| (ogs_volume.as_str(), bytes));
     Check::from_verdict(
         ID,
         NAME,
@@ -342,7 +342,7 @@ pub(super) fn volumes_check(project: &Project, running: &BTreeSet<String>) -> Ch
             &volumes,
             created,
             &leftover,
-            ocs_data,
+            ogs_data,
         ),
     )
 }

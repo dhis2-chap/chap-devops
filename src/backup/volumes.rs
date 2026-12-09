@@ -20,8 +20,8 @@ pub struct ComponentVolume {
     /// What this volume's archive member is called inside [`COMPONENTS_MEMBER`],
     /// as [`component_member`] spells it out.
     ///
-    /// The component name for a component that keeps one volume, so `ocs` is
-    /// `components/ocs.tar` and `s3` is `components/s3.tar`, as they have been
+    /// The component name for a component that keeps one volume, so `ogs` is
+    /// `components/ogs.tar` and `s3` is `components/s3.tar`, as they have been
     /// in every archive ever written; `<name>-<what it holds>` for each volume
     /// of a component that keeps several, because two members under one name
     /// would be two entries of the same path in the tar and only the last of
@@ -47,9 +47,9 @@ pub struct ComponentVolume {
 /// [`crate::components::Component::volumes`] lists them.
 ///
 /// chap-core's state is the database and the model volumes, each captured in
-/// its own right. `ocs` keeps a data directory and `s3` its object store, and
+/// its own right. `ogs` keeps a data directory and `s3` its object store, and
 /// the `data_dir`s here are the `target:` of the volume mount in
-/// `compose.ocs.yml`, `compose.s3.yml` and `compose.dhis2.yml`.
+/// `compose.ogs.yml`, `compose.s3.yml` and `compose.dhis2.yml`.
 ///
 /// This is the list an archive is made of, which is not quite the list a
 /// component *keeps*: `dhis2_dump` is declared by `compose.dhis2.yml` and named
@@ -62,10 +62,10 @@ pub struct ComponentVolume {
 /// omission with its reason.
 pub const COMPONENT_VOLUMES: &[ComponentVolume] = &[
     ComponentVolume {
-        name: "ocs",
-        member: "ocs",
-        service: crate::compose::OCS_SERVICE,
-        volume: crate::compose::render::OCS_VOLUME,
+        name: "ogs",
+        member: "ogs",
+        service: crate::compose::OGS_SERVICE,
+        volume: crate::compose::render::OGS_VOLUME,
         data_dir: "/app/data",
     },
     ComponentVolume {

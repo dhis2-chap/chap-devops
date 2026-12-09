@@ -328,7 +328,7 @@ fn models_register_with_a_chap_core_elsewhere() {
 
     // --url is refused for anything but chap-core, and while chap-core runs here.
     sandbox
-        .components(&["enable", "ocs", "--url", "http://x"])
+        .components(&["enable", "ogs", "--url", "http://x"])
         .assert()
         .failure()
         .stderr(predicates::str::contains("--url is a chap-core setting"));
@@ -532,7 +532,7 @@ fn disabling_a_component_names_its_volume_and_chap_core_has_none_to_purge() {
     let sandbox = Sandbox::new();
     let dir = sandbox.project();
     sandbox
-        .init(&["--models", "none", "--with", "ocs,s3"])
+        .init(&["--models", "none", "--with", "ogs,s3"])
         .assert()
         .success();
     let project = compose_project(&dir);
@@ -567,18 +567,18 @@ fn disabling_a_component_names_its_volume_and_chap_core_has_none_to_purge() {
             "volume {project}_s3_data not found"
         )));
 
-    // OCS keeps a directory of its own as well, and it is never touched.
+    // OGS keeps a directory of its own as well, and it is never touched.
     sandbox
-        .components(&["disable", "ocs", "--purge", "-v"])
+        .components(&["disable", "ogs", "--purge", "-v"])
         .assert()
         .success()
         .stdout(predicates::str::contains(format!(
-            "volume {project}_ocs_data not found"
+            "volume {project}_ogs_data not found"
         )))
         .stdout(predicates::str::contains(
-            "hint: the ocs/ directory is left alone",
+            "hint: the ogs/ directory is left alone",
         ));
-    assert!(dir.join("ocs").join("climate-service.yaml").is_file());
+    assert!(dir.join("ogs").join("geoservice.yaml").is_file());
 
     // chap-core's volumes are upstream's, declared in a compose file this CLI
     // does not author, so there is no one volume `--purge` could mean.

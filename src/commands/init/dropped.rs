@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 ///
 /// `init` starts the component set over from the flags, exactly as it starts the
 /// model set over from `--models`. That is worth saying out loud, because the
-/// default for everything but chap-core is *off*: a directory that had `ocs` and
-/// is re-initialised without `--with ocs` loses it without the run mentioning
+/// default for everything but chap-core is *off*: a directory that had `ogs` and
+/// is re-initialised without `--with ogs` loses it without the run mentioning
 /// the component at all. One named in `--without` was asked for, so it gets no
 /// warning, and chap-core has no compose file of its own to take away.
 pub(super) fn dropped_components(

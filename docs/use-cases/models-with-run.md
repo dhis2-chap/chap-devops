@@ -163,7 +163,7 @@ removed group dengue
 
 ## When a folder is the better fit
 
-If you often reach a group with `-C`, or want chap-core, OCS or DHIS2 next to
+If you often reach a group with `-C`, or want chap-core, OGS or DHIS2 next to
 the models, use a folder of your own instead:
 [Several model services side by side](./models-alone.md).
 

@@ -5,9 +5,9 @@ use crate::compose::{AMD64_PLATFORM, overrides, tag_env_var, volume_name};
 use crate::project::EnabledModel;
 use crate::registry::{Model, Version};
 
-mod ocs_config;
+mod ogs_config;
 
-pub use ocs_config::*;
+pub use ogs_config::*;
 
 /// Values for the base `compose.yml`.
 #[derive(Debug, Clone)]
@@ -140,21 +140,21 @@ pub struct EnvSpec {
     pub model_tag_pins: Vec<(String, String)>,
 }
 
-/// Values for `compose.ocs.yml`.
+/// Values for `compose.ogs.yml`.
 #[derive(Debug, Clone)]
-pub struct OcsSpec {
-    /// Host port OCS is published on, or `None` for an instance that is only
+pub struct OgsSpec {
+    /// Host port OGS is published on, or `None` for an instance that is only
     /// `expose`d on the compose network - the reverse-proxy shape.
     pub host_port: Option<u16>,
-    /// The tag the `${OCS_IMAGE_TAG:-...}` default carries.
+    /// The tag the `${OGS_IMAGE_TAG:-...}` default carries.
     pub image_tag: String,
-    /// The `${CLIMATE_SERVICE_BASE_URL:-...}` default: the public origin, or
-    /// nothing, which OCS reads as "compose the links from the request".
+    /// The `${GEOSERVICE_BASE_URL:-...}` default: the public origin, or
+    /// nothing, which OGS reads as "compose the links from the request".
     pub base_url: Option<String>,
     /// Whether the `s3` component is on, which is what decides if the service
     /// gets the (forward-looking) `S3_*` variables.
     pub s3: bool,
-    /// Whether `ocs/plugins/` is there to mount. A filesystem fact rather than
+    /// Whether `ogs/plugins/` is there to mount. A filesystem fact rather than
     /// a recorded setting: the directory is the whole declaration.
     pub plugins: bool,
     /// The `chap-devops run` group the deployment is, which its labels name; see
@@ -162,14 +162,14 @@ pub struct OcsSpec {
     pub group: Option<String>,
 }
 
-impl OcsSpec {
+impl OgsSpec {
     /// The spec a project's components describe, given whether the project has
     /// a plugin directory.
-    pub fn from_components(components: &Components, plugins: bool) -> OcsSpec {
-        OcsSpec {
-            host_port: components.ocs.port,
-            image_tag: components.ocs.image_tag.clone(),
-            base_url: components.ocs.base_url.clone(),
+    pub fn from_components(components: &Components, plugins: bool) -> OgsSpec {
+        OgsSpec {
+            host_port: components.ogs.port,
+            image_tag: components.ogs.image_tag.clone(),
+            base_url: components.ogs.base_url.clone(),
             s3: components.s3.enabled,
             plugins,
             group: None,
@@ -181,7 +181,7 @@ impl OcsSpec {
 #[derive(Debug, Clone)]
 pub struct S3Spec {
     /// Host port the object store is published on, or `None` for the default:
-    /// reachable only inside the compose network, which is where OCS is.
+    /// reachable only inside the compose network, which is where OGS is.
     pub host_port: Option<u16>,
     pub image_tag: String,
     /// The `chap-devops run` group the deployment is, which its labels name; see

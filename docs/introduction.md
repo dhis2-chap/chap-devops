@@ -17,13 +17,13 @@ around it, as Docker Compose deployments:
 [chap-core](https://github.com/dhis2-chap/chap-core), the forecasting model
 services published in the
 [Chap Marketplace](https://github.com/dhis2-chap/chap-marketplace),
-[Open Climate Service](https://github.com/dhis2/open-climate-service) (OCS) with
+[Open Geo Service](https://github.com/dhis2/open-geo-service) (OGS) with
 an S3-compatible object store, and [DHIS2](https://dhis2.org).
 
 They deploy together or any of them on its own. A deployment is made of
-**components** (chap-core, OCS, the object store, DHIS2) plus the model
+**components** (chap-core, OGS, the object store, DHIS2) plus the model
 services you enable. chap-core is on unless you leave it out, so the default is
-a Chap deployment. `chap-devops init --only ocs,s3` is an OCS server,
+a Chap deployment. `chap-devops init --only ogs,s3` is an OGS server,
 `chap-devops init --only dhis2` a DHIS2, and
 `chap-devops init --only none --models ID` one model service answering on its own
 port. [Use cases](./use-cases.md) walks through each shape, and
@@ -65,8 +65,8 @@ chap-devops restart                        # apply them to the services that are
 Other shapes:
 
 ```sh
-chap-devops init mychap --with ocs         # Chap with Open Climate Service beside it
-chap-devops init climate --only ocs,s3     # OCS alone, with no Chap
+chap-devops init mychap --with ogs         # Chap with Open Geo Service beside it
+chap-devops init climate --only ogs,s3     # OGS alone, with no Chap
 ```
 
 A new model:
@@ -87,7 +87,7 @@ ends with a line saying what it did or found. Empty output is a bug.
 - **`chap-devops up`** starts what is on disk. It renders the compose files from
   `.chap-devops/`, checks the host ports, and runs `docker compose up -d`. It never
   moves a pin. Only `chap-devops up --pull` downloads a newer build, and only for an
-  image on a moving tag such as the `main` tag of OCS.
+  image on a moving tag such as the `main` tag of OGS.
 - **`chap-devops update`** fetches newer versions. It asks the marketplace and the
   chap-core release feed what they publish today, moves the pins that follow a
   channel or a release, and pulls the images. It never touches a container: it
@@ -120,7 +120,7 @@ works on a machine that has never had `chap-devops` installed. That is the point
 generating them rather than keeping the deployment inside the tool.
 
 That is the list for chap-core and models. A component adds its own file
-before `compose.marketplace.yml`, for example `-f compose.ocs.yml`. A
+before `compose.marketplace.yml`, for example `-f compose.ogs.yml`. A
 deployment without chap-core has no `compose.yml` or `compose.chap-devops.yml`.
 
 ## Where to go next

@@ -685,7 +685,7 @@ fn docker_pressing_ctrl_c_in_the_volume_read() -> (tempfile::TempDir, PathBuf, P
 fn ctrl_c_during_a_component_read_removes_the_reader_container() {
     let sandbox = Sandbox::new();
     let dir = sandbox.project();
-    sandbox.init(&["--only", "ocs"]).assert().success();
+    sandbox.init(&["--only", "ogs"]).assert().success();
     let out = sandbox.home.path().join("archives");
     std::fs::create_dir_all(&out).unwrap();
     let (_fake, bin, log) = docker_pressing_ctrl_c_in_the_volume_read();

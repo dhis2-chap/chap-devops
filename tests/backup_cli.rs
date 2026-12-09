@@ -239,11 +239,11 @@ fn backup(sandbox: &Sandbox, dir: &Path, out: &Path, extra: &[&str]) -> PathBuf 
 }
 
 #[test]
-fn a_backup_holds_the_ocs_instance_config() {
+fn a_backup_holds_the_ogs_instance_config() {
     let sandbox = Sandbox::new();
-    let dir = sandbox.init("chapx", &["--with", "ocs"]);
-    let config = "ocs/climate-service.yaml";
-    assert!(dir.join(config).is_file(), "init --with ocs scaffolds it");
+    let dir = sandbox.init("chapx", &["--with", "ogs"]);
+    let config = "ogs/geoservice.yaml";
+    assert!(dir.join(config).is_file(), "init --with ogs scaffolds it");
 
     // The operator's own edit to the file, which nothing but a backup can
     // bring back: sync only ever creates a missing one.
@@ -256,7 +256,7 @@ fn a_backup_holds_the_ocs_instance_config() {
     let members = members(&archive);
     assert!(
         members.contains(&format!("files/{config}")),
-        "the OCS config is in the archive: {members:?}"
+        "the OGS config is in the archive: {members:?}"
     );
 
     let manifest = manifest(&archive);
@@ -267,7 +267,7 @@ fn a_backup_holds_the_ocs_instance_config() {
         .map(|f| f.as_str().unwrap())
         .collect();
     assert!(files.contains(&config), "the manifest lists it: {files:?}");
-    // The file list is ordered: .env, then .chap-devops/**, then ocs/**, then the
+    // The file list is ordered: .env, then .chap-devops/**, then ogs/**, then the
     // compose files.
     let at = |name: &str| files.iter().position(|f| *f == name);
     assert!(at(".chap-devops/project.yaml") < at(config));
@@ -275,8 +275,8 @@ fn a_backup_holds_the_ocs_instance_config() {
 
     // The component is recorded even though its volume was not captured, so
     // the archive says what the deployment was made of.
-    assert_eq!(manifest["components"][0]["name"], "ocs");
-    assert_eq!(manifest["components"][0]["volume"], "ocs_data");
+    assert_eq!(manifest["components"][0]["name"], "ogs");
+    assert_eq!(manifest["components"][0]["volume"], "ogs_data");
     assert_eq!(manifest["components"][0]["skipped"], "--no-components");
     assert!(manifest["components"][0]["path"].is_null());
 
@@ -302,7 +302,7 @@ fn a_backup_holds_the_ocs_instance_config() {
 /// component that has a directory - not only the one whose name somebody
 /// remembered to write into the file list.
 ///
-/// `dhis2/dhis.conf` was in no archive ever taken: `ocs/` was collected by name,
+/// `dhis2/dhis.conf` was in no archive ever taken: `ogs/` was collected by name,
 /// so DHIS2's directory was never going to be picked up, and a fifth
 /// component's would have gone the same way. That file is written once and
 /// never rewritten and DHIS2 throws on startup without it, so the reverse-proxy
@@ -327,7 +327,7 @@ fn a_backup_holds_every_file_a_component_keeps_of_its_own() {
         &[
             "--with",
             &every,
-            "--ocs-port",
+            "--ogs-port",
             "none",
             "--dhis2-port",
             "none",
@@ -335,7 +335,7 @@ fn a_backup_holds_every_file_a_component_keeps_of_its_own() {
     );
 
     let owned = owned_dirs(&dir);
-    for name in ["dhis2", "ocs"] {
+    for name in ["dhis2", "ogs"] {
         assert!(
             owned.contains(&name.to_string()),
             "init --with {every} scaffolds {name}/: {owned:?}"
@@ -343,7 +343,7 @@ fn a_backup_holds_every_file_a_component_keeps_of_its_own() {
     }
 
     // A recognisable edit in every scaffolded file, plus a nested one beside it:
-    // `ocs/plugins/` is collected recursively, and a component directory has to
+    // `ogs/plugins/` is collected recursively, and a component directory has to
     // behave the same whichever component it belongs to.
     const MARKER: &str = "# the-operators-own-edit";
     let mut expected: Vec<(String, String)> = Vec::new();
@@ -359,7 +359,7 @@ fn a_backup_holds_every_file_a_component_keeps_of_its_own() {
         std::fs::write(dir.join(&nested), &body).unwrap();
         expected.push((nested, body));
     }
-    for must in ["ocs/climate-service.yaml", "dhis2/dhis.conf"] {
+    for must in ["ogs/geoservice.yaml", "dhis2/dhis.conf"] {
         assert!(
             expected.iter().any(|(rel, _)| rel == must),
             "{must} is one of the files this covers: {expected:?}"
@@ -397,8 +397,8 @@ fn a_backup_holds_every_file_a_component_keeps_of_its_own() {
     // was the only thing between these files and a deployment rebuilt without
     // them. The edit rather than the whole body, because the re-render that
     // follows a files restore may add a key it manages to a file it wrote -
-    // `plugins_dir` lands in `ocs/climate-service.yaml` now that there is an
-    // `ocs/plugins/` - and that is `chap-devops sync` doing its job, not the restore
+    // `plugins_dir` lands in `ogs/geoservice.yaml` now that there is an
+    // `ogs/plugins/` - and that is `chap-devops sync` doing its job, not the restore
     // losing anything.
     for (rel, _) in &expected {
         std::fs::write(dir.join(rel), "# thrown away\n").unwrap();
@@ -423,7 +423,7 @@ fn a_backup_holds_every_file_a_component_keeps_of_its_own() {
 }
 
 #[test]
-fn a_backup_of_a_deployment_without_ocs_holds_no_components() {
+fn a_backup_of_a_deployment_without_ogs_holds_no_components() {
     let sandbox = Sandbox::new();
     let dir = sandbox.init("chapx", &[]);
     let archive = backup(&sandbox, &dir, &sandbox.archives(), &[]);
@@ -443,7 +443,7 @@ fn a_backup_of_a_deployment_without_ocs_holds_no_components() {
 #[test]
 fn restoring_into_a_second_deployment_keeps_that_deployments_identity() {
     let sandbox = Sandbox::new();
-    let source = sandbox.init("chapx", &["--with", "ocs"]);
+    let source = sandbox.init("chapx", &["--with", "ogs"]);
     let archive = backup(&sandbox, &source, &sandbox.archives(), &["--no-components"]);
     let taken_from = identity(&source);
 
@@ -516,14 +516,14 @@ fn restoring_into_a_second_deployment_keeps_that_deployments_identity() {
     // The component the archive brought with it is enabled here now, so its
     // compose file is rendered and is in this deployment's `-f` list. That is
     // what every step after the files restore has to work from.
-    assert!(target.join("compose.ocs.yml").is_file());
-    assert!(target.join("ocs/climate-service.yaml").is_file());
+    assert!(target.join("compose.ogs.yml").is_file());
+    assert!(target.join("ogs/geoservice.yaml").is_file());
     assert_eq!(
         state(&target)["compose_files"],
         serde_json::json!([
             "compose.yml",
             "compose.chap-devops.yml",
-            "compose.ocs.yml",
+            "compose.ogs.yml",
             "compose.marketplace.yml"
         ])
     );

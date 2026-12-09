@@ -2,12 +2,12 @@ use super::config::{has_config_key, set_config_key};
 use super::*;
 use crate::components::{
     Components, DHIS2_DB_PASSWORD_ENV_VAR, DHIS2_DEFAULT_JAVA_OPTIONS,
-    DHIS2_ENCRYPTION_PASSWORD_ENV_VAR, DHIS2_JAVA_ENV_VAR, DHIS2_SEED_ENV_VAR, OCS_CONFIG_FILE,
-    OCS_DATA_SOURCE_ENV_VARS, OCS_DIR, OCS_PLUGINS_KEY, S3_ACCESS_KEY_ENV_VAR,
+    DHIS2_ENCRYPTION_PASSWORD_ENV_VAR, DHIS2_JAVA_ENV_VAR, DHIS2_SEED_ENV_VAR, OGS_CONFIG_FILE,
+    OGS_DATA_SOURCE_ENV_VARS, OGS_DIR, OGS_PLUGINS_KEY, S3_ACCESS_KEY_ENV_VAR,
     S3_SECRET_KEY_ENV_VAR,
 };
 use crate::compose::apply::apply_with;
-use crate::compose::spec::OcsConfigSpec;
+use crate::compose::spec::OgsConfigSpec;
 use crate::compose::{EnableRequest, Selection};
 use crate::project::ENV_FILE;
 use crate::project::{ProjectState, default_compose_files};
@@ -292,17 +292,17 @@ fn project_with_components(components: Components) -> (TempDir, Project, Registr
 #[test]
 fn a_component_is_rendered_listed_and_removed_again() {
     let mut components = Components::default();
-    components.ocs.enabled = true;
+    components.ogs.enabled = true;
     let (dir, mut project, registry) = project_with_components(components);
 
-    let ocs = dir.path().join(OCS_COMPOSE);
-    assert!(ocs.is_file());
+    let ogs = dir.path().join(OGS_COMPOSE);
+    assert!(ogs.is_file());
     assert_eq!(
         project.state.compose_files,
         vec![
             "compose.yml",
             "compose.chap-devops.yml",
-            "compose.ocs.yml",
+            "compose.ogs.yml",
             "compose.marketplace.yml"
         ],
         "a component file sits between the override and the umbrella"
@@ -311,61 +311,61 @@ fn a_component_is_rendered_listed_and_removed_again() {
         project
             .state
             .rendered_files
-            .contains(&OCS_COMPOSE.to_string())
+            .contains(&OGS_COMPOSE.to_string())
     );
     // The scaffold went in too, and a second sync leaves everything alone.
-    assert!(project.ocs_config_path().is_file());
+    assert!(project.ogs_config_path().is_file());
     assert!(!sync(&mut project, &registry, true).unwrap().drift);
 
     // Turning it off removes the file and takes it out of both lists.
-    project.state.components.ocs.enabled = false;
+    project.state.components.ogs.enabled = false;
     let report = sync(&mut project, &registry, false).unwrap();
-    assert_eq!(names(&report.removed), vec![OCS_COMPOSE]);
-    assert!(!ocs.exists());
+    assert_eq!(names(&report.removed), vec![OGS_COMPOSE]);
+    assert!(!ogs.exists());
     assert_eq!(project.state.compose_files, default_compose_files());
     assert!(
         !project
             .state
             .rendered_files
-            .contains(&OCS_COMPOSE.to_string())
+            .contains(&OGS_COMPOSE.to_string())
     );
     // The operator's own config file is not ours to delete.
-    assert!(project.ocs_config_path().is_file());
+    assert!(project.ogs_config_path().is_file());
     assert!(!sync(&mut project, &registry, true).unwrap().drift);
 }
 
 #[test]
-fn the_object_store_reaches_the_ocs_file_as_well() {
+fn the_object_store_reaches_the_ogs_file_as_well() {
     let mut components = Components::default();
-    components.ocs.enabled = true;
+    components.ogs.enabled = true;
     components.s3.enabled = true;
     let (dir, mut project, registry) = project_with_components(components);
 
     assert!(dir.path().join(S3_COMPOSE).is_file());
-    assert!(read(&dir.path().join(OCS_COMPOSE)).contains("S3_ENDPOINT: http://s3:9000"));
+    assert!(read(&dir.path().join(OGS_COMPOSE)).contains("S3_ENDPOINT: http://s3:9000"));
     assert_eq!(
         project.state.compose_files,
         vec![
             "compose.yml",
             "compose.chap-devops.yml",
-            "compose.ocs.yml",
+            "compose.ogs.yml",
             "compose.s3.yml",
             "compose.marketplace.yml"
         ]
     );
 
-    // Taking the store away rewrites the OCS file without those lines.
+    // Taking the store away rewrites the OGS file without those lines.
     project.state.components.s3.enabled = false;
     let report = sync(&mut project, &registry, false).unwrap();
     assert_eq!(names(&report.removed), vec![S3_COMPOSE]);
-    assert!(names(&report.written).contains(&OCS_COMPOSE.to_string()));
-    assert!(!read(&dir.path().join(OCS_COMPOSE)).contains("S3_ENDPOINT"));
+    assert!(names(&report.written).contains(&OGS_COMPOSE.to_string()));
+    assert!(!read(&dir.path().join(OGS_COMPOSE)).contains("S3_ENDPOINT"));
 }
 
 #[test]
 fn chap_core_off_leaves_only_the_component_files() {
     let mut components = Components::default();
-    components.ocs.enabled = true;
+    components.ogs.enabled = true;
     let (dir, mut project, registry) = project_with_components(components);
     assert!(dir.path().join(BASE_COMPOSE).is_file());
 
@@ -381,13 +381,13 @@ fn chap_core_off_leaves_only_the_component_files() {
     assert!(!dir.path().join(CHAP_DEVOPS_COMPOSE).exists());
     assert_eq!(
         project.state.compose_files,
-        vec!["compose.ocs.yml", "compose.marketplace.yml"]
+        vec!["compose.ogs.yml", "compose.marketplace.yml"]
     );
     assert!(!sync(&mut project, &registry, true).unwrap().drift);
 }
 
 /// The component is rendered, listed, scaffolded and removed again, exactly
-/// as `ocs` is - and the file it scaffolds is the operator's from then on,
+/// as `ogs` is - and the file it scaffolds is the operator's from then on,
 /// because DHIS2 does not start without it.
 /// The empty-database warning comes with the sync that writes the DHIS2
 /// compose file, not with every `chap-devops up` after it.
@@ -721,7 +721,7 @@ fn the_component_env_lines_are_appended_once() {
     )
     .unwrap();
 
-    project.state.components.ocs.enabled = true;
+    project.state.components.ogs.enabled = true;
     project.state.components.s3.enabled = true;
     let report = sync(&mut project, &registry, true).unwrap();
     assert!(report.drift, "the missing lines are drift");
@@ -734,7 +734,7 @@ fn the_component_env_lines_are_appended_once() {
     sync(&mut project, &registry, false).unwrap();
     let body = std::fs::read_to_string(&env).unwrap();
     assert!(body.starts_with("POSTGRES_PASSWORD=secret\n"));
-    assert!(body.contains("\n# OCS_IMAGE_TAG=main\n"), "{body}");
+    assert!(body.contains("\n# OGS_IMAGE_TAG=main\n"), "{body}");
     assert!(body.contains("\n# S3_IMAGE_TAG=latest\n"), "{body}");
     let access = crate::auth::active_value(&body, S3_ACCESS_KEY_ENV_VAR).expect("a key");
     let secret = crate::auth::active_value(&body, S3_SECRET_KEY_ENV_VAR).expect("a secret");
@@ -748,24 +748,24 @@ fn the_component_env_lines_are_appended_once() {
     sync(&mut project, &registry, false).unwrap();
     let again = std::fs::read_to_string(&env).unwrap();
     assert_eq!(again, body);
-    assert_eq!(again.matches("OCS_IMAGE_TAG").count(), 1);
+    assert_eq!(again.matches("OGS_IMAGE_TAG").count(), 1);
 }
 
 /// The data source section is placeholders, appended once, and never
 /// rewritten: an operator who pasted a Copernicus key into it must not
 /// find it commented out again by the next sync.
 #[test]
-fn the_ocs_data_source_placeholders_are_appended_once_and_never_rewritten() {
+fn the_ogs_data_source_placeholders_are_appended_once_and_never_rewritten() {
     let (dir, mut project, registry) = project_with(&[]);
     let env = dir.path().join(ENV_FILE);
     std::fs::write(&env, "POSTGRES_PASSWORD=secret\n").unwrap();
 
-    project.state.components.ocs.enabled = true;
+    project.state.components.ogs.enabled = true;
     sync(&mut project, &registry, false).unwrap();
     let body = std::fs::read_to_string(&env).unwrap();
     assert!(
         body.contains(
-            "\n# OCS data sources (optional): ERA5-Land needs one or both of ECMWF_DATASTORES_*\n\
+            "\n# OGS data sources (optional): ERA5-Land needs one or both of ECMWF_DATASTORES_*\n\
                  # and EDH_API_KEY, per dataset; WorldPop and CHIRPS3 need none.\n"
         ),
         "{body}"
@@ -790,8 +790,8 @@ fn the_ocs_data_source_placeholders_are_appended_once_and_never_rewritten() {
         assert!(body.contains(&format!("# {var}=\n")), "{var}: {body}");
     }
     // Commented, so nothing is set: the compose file's `${VAR:-}` then
-    // passes an empty value, which OCS reads as absent.
-    for var in OCS_DATA_SOURCE_ENV_VARS {
+    // passes an empty value, which OGS reads as absent.
+    for var in OGS_DATA_SOURCE_ENV_VARS {
         assert_eq!(crate::dotenv::non_empty(&body, var), None, "{var}");
     }
 
@@ -803,50 +803,50 @@ fn the_ocs_data_source_placeholders_are_appended_once_and_never_rewritten() {
     std::fs::write(&env, &filled).unwrap();
     sync(&mut project, &registry, false).unwrap();
     assert_eq!(std::fs::read_to_string(&env).unwrap(), filled);
-    assert_eq!(filled.matches("OCS data sources").count(), 1);
+    assert_eq!(filled.matches("OGS data sources").count(), 1);
 }
 
 /// The mount and the config key arrive together: a plugin directory that
-/// is mounted and not configured is a mount OCS never looks in.
+/// is mounted and not configured is a mount OGS never looks in.
 #[test]
 fn a_plugin_directory_adds_the_mount_and_the_config_key() {
     let mut components = Components::default();
-    components.ocs.enabled = true;
+    components.ogs.enabled = true;
     let (dir, mut project, registry) = project_with_components(components);
-    let compose = dir.path().join(OCS_COMPOSE);
+    let compose = dir.path().join(OGS_COMPOSE);
     assert!(!read(&compose).contains("/app/plugins"), "nothing to mount");
 
-    std::fs::create_dir_all(project.ocs_plugins_path().join("datasets")).unwrap();
+    std::fs::create_dir_all(project.ogs_plugins_path().join("datasets")).unwrap();
     let report = sync(&mut project, &registry, true).unwrap();
     assert!(report.drift, "the mount and the key are both missing");
     assert!(
-        !read(&project.ocs_config_path()).contains(&format!("\n{OCS_PLUGINS_KEY}:")),
+        !read(&project.ogs_config_path()).contains(&format!("\n{OGS_PLUGINS_KEY}:")),
         "--check writes nothing"
     );
 
     sync(&mut project, &registry, false).unwrap();
     assert!(
-        read(&compose).contains("- ./ocs/plugins:/app/plugins:ro"),
+        read(&compose).contains("- ./ogs/plugins:/app/plugins:ro"),
         "{}",
         read(&compose)
     );
-    let config = read(&project.ocs_config_path());
+    let config = read(&project.ogs_config_path());
     assert!(config.ends_with("plugins_dir: /app/plugins\n"), "{config}");
     assert!(
-        config.contains("laos-climate-service"),
+        config.contains("laos-geoservice"),
         "the rest of the operator's file is untouched: {config}"
     );
 
     // Idempotent, and an operator's own value is never moved.
     assert!(!sync(&mut project, &registry, true).unwrap().drift);
     std::fs::write(
-        project.ocs_config_path(),
+        project.ogs_config_path(),
         "id: mine\nplugins_dir: /somewhere/else\n",
     )
     .unwrap();
     sync(&mut project, &registry, false).unwrap();
     assert_eq!(
-        read(&project.ocs_config_path()),
+        read(&project.ogs_config_path()),
         "id: mine\nplugins_dir: /somewhere/else\n"
     );
 }
@@ -862,7 +862,7 @@ fn the_read_only_switch_edits_one_key_and_leaves_the_file_alone() {
         "no file to edit yet"
     );
 
-    let path = dir.path().join(OCS_DIR).join(OCS_CONFIG_FILE);
+    let path = dir.path().join(OGS_DIR).join(OGS_CONFIG_FILE);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let original = "# my instance\nid: mine\n\nextent:\n  read_only: true\n  name: Mine\n\n\
                         # a note about ingestion\n# read_only: true\n";
@@ -922,19 +922,19 @@ fn setting_a_key_keeps_its_trailing_comment_and_finds_the_first_one() {
 #[test]
 fn the_scaffold_is_created_when_missing_and_never_overwritten() {
     let (dir, mut project, registry) = project_with(&[]);
-    let path = project.ocs_config_path();
+    let path = project.ogs_config_path();
 
     // Someone else's file is kept byte for byte.
-    std::fs::create_dir_all(dir.path().join(OCS_DIR)).unwrap();
+    std::fs::create_dir_all(dir.path().join(OGS_DIR)).unwrap();
     std::fs::write(&path, "id: mine\n").unwrap();
     assert!(
-        write_ocs_config(dir.path(), &OcsConfigSpec::default())
+        write_ogs_config(dir.path(), &OgsConfigSpec::default())
             .unwrap()
             .is_none()
     );
     assert_eq!(read(&path), "id: mine\n");
 
-    project.state.components.ocs.enabled = true;
+    project.state.components.ogs.enabled = true;
     sync(&mut project, &registry, false).unwrap();
     assert_eq!(read(&path), "id: mine\n", "sync leaves it alone too");
 
@@ -944,7 +944,7 @@ fn the_scaffold_is_created_when_missing_and_never_overwritten() {
     assert!(report.drift);
     assert!(!path.exists(), "--check writes nothing");
     sync(&mut project, &registry, false).unwrap();
-    assert!(read(&path).contains("laos-climate-service"));
+    assert!(read(&path).contains("laos-geoservice"));
 }
 
 #[test]

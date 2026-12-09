@@ -1,5 +1,5 @@
 use super::*;
-use crate::components::{Dhis2Component, OcsComponent, S3Component};
+use crate::components::{Dhis2Component, OgsComponent, S3Component};
 
 fn url_of(openable: &Openable) -> Option<&str> {
     match openable {
@@ -51,10 +51,10 @@ fn the_root_path_prefixes_the_documentation() {
 #[test]
 fn a_published_component_opens_at_its_host_port() {
     let components = Components {
-        ocs: OcsComponent {
+        ogs: OgsComponent {
             enabled: true,
             port: Some(9010),
-            ..OcsComponent::default()
+            ..OgsComponent::default()
         },
         dhis2: Dhis2Component {
             enabled: true,
@@ -65,7 +65,7 @@ fn a_published_component_opens_at_its_host_port() {
     };
     let base = "http://localhost:8000";
     assert_eq!(
-        url_of(&resolve(Component::Ocs, &components, base)),
+        url_of(&resolve(Component::Ogs, &components, base)),
         Some("http://localhost:9010")
     );
     assert_eq!(
@@ -79,10 +79,10 @@ fn a_published_component_opens_at_its_host_port() {
 #[test]
 fn a_component_with_no_host_port_is_reached_inside_the_deployment() {
     let components = Components {
-        ocs: OcsComponent {
+        ogs: OgsComponent {
             enabled: true,
             port: None,
-            ..OcsComponent::default()
+            ..OgsComponent::default()
         },
         dhis2: Dhis2Component {
             enabled: true,
@@ -93,9 +93,9 @@ fn a_component_with_no_host_port_is_reached_inside_the_deployment() {
     };
     let base = "http://localhost:8000";
     assert_eq!(
-        resolve(Component::Ocs, &components, base),
+        resolve(Component::Ogs, &components, base),
         Openable::Internal {
-            inside: "http://ocs:9000".to_string()
+            inside: "http://ogs:9000".to_string()
         }
     );
     assert_eq!(
@@ -104,10 +104,10 @@ fn a_component_with_no_host_port_is_reached_inside_the_deployment() {
             inside: "http://dhis2:8080".to_string()
         }
     );
-    let reason = internal_reason(Component::Ocs, "http://ocs:9000");
-    assert!(reason.contains("http://ocs:9000"), "{reason}");
+    let reason = internal_reason(Component::Ogs, "http://ogs:9000");
+    assert!(reason.contains("http://ogs:9000"), "{reason}");
     assert!(
-        reason.contains("`chap-devops components enable ocs --port N`"),
+        reason.contains("`chap-devops components enable ogs --port N`"),
         "{reason}"
     );
 }
@@ -115,21 +115,21 @@ fn a_component_with_no_host_port_is_reached_inside_the_deployment() {
 /// An unpublished instance behind a proxy is reached at the origin it
 /// records, which is an address a browser can be pointed at.
 #[test]
-fn an_unpublished_ocs_opens_the_origin_it_records() {
+fn an_unpublished_ogs_opens_the_origin_it_records() {
     let components = Components {
-        ocs: OcsComponent {
+        ogs: OgsComponent {
             enabled: true,
             port: None,
             base_url: Some("https://climate.example.org/".to_string()),
-            ..OcsComponent::default()
+            ..OgsComponent::default()
         },
         ..Components::default()
     };
     assert_eq!(
-        resolve(Component::Ocs, &components, "http://localhost:8000"),
+        resolve(Component::Ogs, &components, "http://localhost:8000"),
         Openable::Url {
             url: "https://climate.example.org".to_string(),
-            what: OCS_PAGE,
+            what: OGS_PAGE,
             proxied: true,
         }
     );
@@ -141,7 +141,7 @@ fn an_unpublished_ocs_opens_the_origin_it_records() {
 fn a_component_that_is_off_is_refused() {
     let components = Components::default();
     let base = "http://localhost:8000";
-    assert_eq!(resolve(Component::Ocs, &components, base), Openable::Off);
+    assert_eq!(resolve(Component::Ogs, &components, base), Openable::Off);
     assert_eq!(resolve(Component::Dhis2, &components, base), Openable::Off);
 
     let mut off = components.clone();

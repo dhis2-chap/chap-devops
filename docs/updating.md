@@ -165,11 +165,11 @@ run `chap-devops restart` to apply it to what is running
 ```
 
 The second answer can also start with another clause. Nothing was pinned to
-move, but a moving tag brought a newer image - `ocs:main` after upstream has
+move, but a moving tag brought a newer image - `ogs:main` after upstream has
 published, say - and the running container is still on the old one:
 
 ```text
-pulled a new image for ocs; restart needed: ocs
+pulled a new image for ogs; restart needed: ogs
 run `chap-devops restart` to apply
 ```
 
@@ -209,7 +209,7 @@ run `chap-devops restart` to apply
 For every running container, `update` asks docker two questions:
 
 - Is the image it is running still the image its reference points at, now that
-  the pull has finished? A moving tag such as OCS's `main` answers no as soon
+  the pull has finished? A moving tag such as OGS's `main` answers no as soon
   as upstream publishes.
 - Is the configuration hash Compose stamped on it
   (`com.docker.compose.config-hash`) still the hash Compose computes for the
@@ -233,7 +233,7 @@ no pin and nothing in `.chap-devops/`, and it never syncs: it applies what is al
 on disk.
 
 Compose cannot see an edit to a mounted config file such as `dhis2/dhis.conf`
-or `ocs/climate-service.yaml`. If such a file changed after its container was
+or `ogs/geoservice.yaml`. If such a file changed after its container was
 made, `chap-devops restart` first recreates that service and says
 `recreating <service> to apply its edited config file`. `--all` recreates
 everything anyway, so it skips this step.

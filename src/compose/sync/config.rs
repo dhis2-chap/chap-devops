@@ -1,51 +1,51 @@
-//! The instance configs sync scaffolds, `ocs/climate-service.yaml` and
-//! `dhis2/dhis.conf`, and the single keys it edits in the OCS one.
+//! The instance configs sync scaffolds, `ogs/geoservice.yaml` and
+//! `dhis2/dhis.conf`, and the single keys it edits in the OGS one.
 
 use crate::components::{
-    DHIS2_CONFIG_FILE, DHIS2_DIR, OCS_CONFIG_FILE, OCS_DIR, OCS_PLUGINS_KEY, OCS_PLUGINS_TARGET,
-    OCS_READ_ONLY_KEY,
+    DHIS2_CONFIG_FILE, DHIS2_DIR, OGS_CONFIG_FILE, OGS_DIR, OGS_PLUGINS_KEY, OGS_PLUGINS_TARGET,
+    OGS_READ_ONLY_KEY,
 };
-use crate::compose::render::{render_dhis2_config, render_ocs_config};
-use crate::compose::spec::{Dhis2ConfigSpec, OcsConfigSpec};
+use crate::compose::render::{render_dhis2_config, render_ogs_config};
+use crate::compose::spec::{Dhis2ConfigSpec, OgsConfigSpec};
 use crate::error::Result;
 use crate::project::Project;
 use std::path::{Path, PathBuf};
 
-/// Scaffold `ocs/climate-service.yaml` when the `ocs` component is on and the
+/// Scaffold `ogs/geoservice.yaml` when the `ogs` component is on and the
 /// file is not there yet.
 ///
-/// Never overwrites: `chap-devops components enable ocs --ocs-country ...` writes it
+/// Never overwrites: `chap-devops components enable ogs --ogs-country ...` writes it
 /// with the values it was given, and this only covers the case where the
 /// component is on and the file has gone missing - a fresh checkout of a
-/// deployment whose `ocs/` was never committed, most of all.
-pub(super) fn ensure_ocs_config(project: &Project, check: bool) -> Result<Option<PathBuf>> {
-    if !project.state.components.ocs.enabled {
+/// deployment whose `ogs/` was never committed, most of all.
+pub(super) fn ensure_ogs_config(project: &Project, check: bool) -> Result<Option<PathBuf>> {
+    if !project.state.components.ogs.enabled {
         return Ok(None);
     }
-    let path = project.ocs_config_path();
+    let path = project.ogs_config_path();
     if path.is_file() {
         return Ok(None);
     }
     if check {
         return Ok(Some(path));
     }
-    write_ocs_config(&project.dir, &OcsConfigSpec::default())?;
+    write_ogs_config(&project.dir, &OgsConfigSpec::default())?;
     Ok(Some(path))
 }
 
-/// Write `ocs/climate-service.yaml`, creating `ocs/` around it.
+/// Write `ogs/geoservice.yaml`, creating `ogs/` around it.
 ///
 /// Returns the path when the file was written and `None` when one was already
 /// there: the scaffold is a starting point, not something to put back.
-pub fn write_ocs_config(dir: &Path, spec: &OcsConfigSpec) -> Result<Option<PathBuf>> {
-    let ocs = dir.join(OCS_DIR);
-    let path = ocs.join(OCS_CONFIG_FILE);
+pub fn write_ogs_config(dir: &Path, spec: &OgsConfigSpec) -> Result<Option<PathBuf>> {
+    let ogs = dir.join(OGS_DIR);
+    let path = ogs.join(OGS_CONFIG_FILE);
     if path.is_file() {
         return Ok(None);
     }
-    std::fs::create_dir_all(&ocs)
-        .map_err(|e| anyhow::anyhow!("creating {}: {e}", ocs.display()))?;
-    std::fs::write(&path, render_ocs_config(spec))
+    std::fs::create_dir_all(&ogs)
+        .map_err(|e| anyhow::anyhow!("creating {}: {e}", ogs.display()))?;
+    std::fs::write(&path, render_ogs_config(spec))
         .map_err(|e| anyhow::anyhow!("writing {}: {e}", path.display()))?;
     Ok(Some(path))
 }
@@ -95,7 +95,7 @@ pub fn write_dhis2_config(dir: &Path, spec: &Dhis2ConfigSpec) -> Result<Option<P
     Ok(Some(path))
 }
 
-/// What [`set_config_key`] found in `ocs/climate-service.yaml`.
+/// What [`set_config_key`] found in `ogs/geoservice.yaml`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyEdit {
     /// The key was already set to this value; nothing changed.
@@ -106,7 +106,7 @@ pub enum KeyEdit {
     Appended,
 }
 
-/// Set one top-level key of an OCS instance config, and nothing else.
+/// Set one top-level key of an OGS instance config, and nothing else.
 ///
 /// The file is the operator's: it carries their comments, their dataset list
 /// and their scheduler, so this rewrites the one line that assigns `key` and
@@ -152,7 +152,7 @@ pub fn set_config_key(body: &str, key: &str, value: &str) -> (String, KeyEdit) {
     (out, KeyEdit::Appended)
 }
 
-/// Whether an OCS instance config assigns a top-level `key`.
+/// Whether an OGS instance config assigns a top-level `key`.
 pub fn has_config_key(body: &str, key: &str) -> bool {
     body.lines()
         .any(|line| top_level_value(line, key).is_some())
@@ -185,16 +185,16 @@ fn top_level_value<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     line.strip_prefix(key)?.strip_prefix(':')
 }
 
-/// Write `read_only` into `ocs/climate-service.yaml`.
+/// Write `read_only` into `ogs/geoservice.yaml`.
 ///
 /// Returns `None` when there is no file to edit, which is the case a caller
 /// reports rather than fails on: the component may not be enabled yet.
 pub fn set_read_only(dir: &Path, read_only: bool) -> Result<Option<KeyEdit>> {
-    let path = dir.join(OCS_DIR).join(OCS_CONFIG_FILE);
+    let path = dir.join(OGS_DIR).join(OGS_CONFIG_FILE);
     let Ok(body) = std::fs::read_to_string(&path) else {
         return Ok(None);
     };
-    let (out, edit) = set_config_key(&body, OCS_READ_ONLY_KEY, &read_only.to_string());
+    let (out, edit) = set_config_key(&body, OGS_READ_ONLY_KEY, &read_only.to_string());
     if edit == KeyEdit::Unchanged {
         return Ok(Some(edit));
     }
@@ -209,20 +209,20 @@ pub fn set_read_only(dir: &Path, read_only: bool) -> Result<Option<KeyEdit>> {
 /// meant it, and the mount is at a fixed path either way. Returns the path when
 /// the file was (or with `check`, would be) changed.
 pub(super) fn ensure_plugins_key(project: &Project, check: bool) -> Result<Option<PathBuf>> {
-    if !project.state.components.ocs.enabled || !project.ocs_plugins_path().is_dir() {
+    if !project.state.components.ogs.enabled || !project.ogs_plugins_path().is_dir() {
         return Ok(None);
     }
-    let path = project.ocs_config_path();
+    let path = project.ogs_config_path();
     let Ok(body) = std::fs::read_to_string(&path) else {
         return Ok(None);
     };
-    if has_config_key(&body, OCS_PLUGINS_KEY) {
+    if has_config_key(&body, OGS_PLUGINS_KEY) {
         return Ok(None);
     }
     if check {
         return Ok(Some(path));
     }
-    let (out, _) = set_config_key(&body, OCS_PLUGINS_KEY, OCS_PLUGINS_TARGET);
+    let (out, _) = set_config_key(&body, OGS_PLUGINS_KEY, OGS_PLUGINS_TARGET);
     std::fs::write(&path, out).map_err(|e| anyhow::anyhow!("writing {}: {e}", path.display()))?;
     Ok(Some(path))
 }

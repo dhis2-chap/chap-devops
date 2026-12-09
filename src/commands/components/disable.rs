@@ -4,7 +4,7 @@
 use super::{ChangeReport, Note, NoteLevel, change_summary, notes_of};
 use crate::cli::ComponentsDisableArgs;
 use crate::commands::Ctx;
-use crate::components::{Component, Components, DHIS2_CONNECT_FORGOTTEN, S3_LEAVES_OCS_NOTE};
+use crate::components::{Component, Components, DHIS2_CONNECT_FORGOTTEN, S3_LEAVES_OGS_NOTE};
 use crate::compose::sync::sync;
 use crate::error::Result;
 use crate::project::Project;
@@ -102,8 +102,8 @@ pub fn disable(ctx: &Ctx, args: &ComponentsDisableArgs) -> Result<()> {
     if component == Component::ChapCore && before.chap_core.enabled {
         notes.push(Note::hint(CORE_VOLUMES_KEPT));
     }
-    if component == Component::Ocs {
-        notes.push(Note::hint("the ocs/ directory is left alone; it is yours"));
+    if component == Component::Ogs {
+        notes.push(Note::hint("the ogs/ directory is left alone; it is yours"));
     }
     if component == Component::Dhis2 {
         notes.push(Note::hint(
@@ -116,12 +116,12 @@ pub fn disable(ctx: &Ctx, args: &ComponentsDisableArgs) -> Result<()> {
             notes.push(Note::hint(DHIS2_CONNECT_FORGOTTEN));
         }
     }
-    // The store going takes the `S3_*` block out of `compose.ocs.yml`, which is
+    // The store going takes the `S3_*` block out of `compose.ogs.yml`, which is
     // a change to a service this command was not asked about. Only on the run
-    // that took it: a store that was already off left OCS without those
+    // that took it: a store that was already off left OGS without those
     // variables long ago.
-    if disabled_between(&before, &after).contains(&Component::S3) && after.ocs.enabled {
-        notes.push(Note::hint(S3_LEAVES_OCS_NOTE));
+    if disabled_between(&before, &after).contains(&Component::S3) && after.ogs.enabled {
+        notes.push(Note::hint(S3_LEAVES_OGS_NOTE));
     }
     let report = ChangeReport {
         name: component.name().to_string(),

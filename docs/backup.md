@@ -2,7 +2,7 @@
 
 A deployment is four things: the files in the project directory, the chap-core
 database in PostgreSQL, one data volume per model service, and the state of
-each enabled component: the `ocs` and `s3` volumes, the `dhis2_home` volume and
+each enabled component: the `ogs` and `s3` volumes, the `dhis2_home` volume and
 a `pg_dump` of the DHIS2 database.
 `chap-devops backup create` puts all four into one `tar.gz`, and
 `chap-devops backup restore` puts them back.
@@ -22,11 +22,11 @@ chap-devops-backup-<project>-<YYYYMMDD-HHMMSS>.tar.gz
                              version, image tag, host port (null when it
                              publishes none), data dir, uid:gid and volume, and
                              what was included (or why it was not)
-  files/                     .env, .chap-devops/**, ocs/**, dhis2/** and every
+  files/                     .env, .chap-devops/**, ogs/**, dhis2/** and every
                              compose*.yml at the project root
   db/chap_core.dump          pg_dump in the custom format (-Fc)
   models/<service_id>.tar    one model's data directory, as tar saw it
-  components/<name>.tar      one component volume, likewise: ocs, s3 and
+  components/<name>.tar      one component volume, likewise: ogs, s3 and
                              dhis2-home
   components/dhis2-db.dump   the DHIS2 database: pg_dump -Fc without
                              analytics_*, aggregated_*, completeness_*, _* and
@@ -41,14 +41,14 @@ Every member but the manifest is optional, and the manifest records which ones
 are there: what was included, what was skipped and why, and how long each
 service was held still while its volume was read.
 
-`ocs/climate-service.yaml` is in `files/` because it is the operator's own
+`ogs/geoservice.yaml` is in `files/` because it is the operator's own
 file rather than a rendered artifact: `chap-devops sync` only ever creates a missing
 one, so nothing can rebuild the edits made to it. `dhis2/dhis.conf` is the same
 kind of file and is in `files/` on the same grounds - DHIS2 does not start
 without it, and all `chap-devops sync` can do is scaffold a fresh one.
 
 What is collected is the whole of each such directory rather than those two
-files, because what an operator puts beside them - `ocs/plugins/` is the case in
+files, because what an operator puts beside them - `ogs/plugins/` is the case in
 point - is theirs for the same reason; anything nested under `dhis2/` is in the
 archive too. A directory is collected whether or not its component is enabled at
 the time, because `chap-devops components disable` leaves it alone and says it is
@@ -181,7 +181,7 @@ The DHIS2 database is not paused at all: it is a `pg_dump` without the
 analytics tables, see [DHIS2](./dhis2.md#backing-it-up).
 
 ```text
-warning: ocs is paused while chap-devops copies 3.1 GB of `mychap_ocs_data`, and it does not answer until the copy is done; this can take minutes, so run the backup when nobody uses it, or use `--no-components` to omit the volumes of every component
+warning: ogs is paused while chap-devops copies 3.1 GB of `mychap_ogs_data`, and it does not answer until the copy is done; this can take minutes, so run the backup when nobody uses it, or use `--no-components` to omit the volumes of every component
 ```
 
 Two things to know about the pause. Docker cannot run a health check on a
@@ -261,7 +261,7 @@ Then, in order:
    the restore leaves the DHIS2 database out, it stays this deployment's. Under
    `--adopt-identity` the volumes are the archive's, and so are the
    credentials. Every step
-   below works from the deployment as it now is, so a `compose.ocs.yml` that
+   below works from the deployment as it now is, so a `compose.ogs.yml` that
    arrived with the archive is in the `-f` list the rest of the restore uses,
 3. postgres is started on its own (`docker compose up -d postgres`) if it is not
    up; once `docker compose ps` reports it healthy, `psql -tAc 'select 1'` has
@@ -380,7 +380,7 @@ chap-core, it says `from   deployment chapx (no chap-core)`.
 
 A staging copy on the machine of the deployment it copies gets that
 deployment's ports from the archive (by default 8700, 8780 for DHIS2 and 8790
-for OCS). Before the restore starts the deployment, it does the port check of
+for OGS). Before the restore starts the deployment, it does the port check of
 `chap-devops up`. If the other deployment is up, the restore puts the data back and
 then stops. For the chap-core, model and DHIS2 archive above:
 
@@ -405,7 +405,7 @@ chap-devops backup restore ../chapx/chap-devops-backup-chapx-20261012-113057.tar
 
 1. Set `CHAP_API_PORT=8701` in `.env`.
 2. If the archive enables DHIS2, run `chap-devops components enable dhis2 --port 8781`.
-   If it enables OCS, run `chap-devops components enable ocs --port 8791`.
+   If it enables OGS, run `chap-devops components enable ogs --port 8791`.
 3. Run `chap-devops up`.
 4. If the archive holds the DHIS2 database, run `chap-devops dhis2 analytics` when
    DHIS2 answers.
@@ -503,8 +503,8 @@ defaulting to `chap` and `chap_core`.
 | hand it to the model | `docker compose run --rm --no-deps -T <service>-init chown -R 1000:1000 <data_dir>` (`0:0` for a root model) |
 | check the connection | `docker compose exec -T postgres psql -U $PGU -d $PGDB -tAc 'select 1'` |
 | hold a service still | `docker compose pause <service>`, and `unpause` afterwards |
-| read a component volume | `docker run --rm -v <project>_ocs_data:/v busybox:1.38 tar -C /v -cf - . > ocs.tar` |
-| write it back | `docker run --rm -i -v <project>_ocs_data:/v busybox:1.38 sh -c 'rm -rf /v/* /v/.[!.]* /v/..?* 2>/dev/null; tar -C /v -xf -' < ocs.tar` |
+| read a component volume | `docker run --rm -v <project>_ogs_data:/v busybox:1.38 tar -C /v -cf - . > ogs.tar` |
+| write it back | `docker run --rm -i -v <project>_ogs_data:/v busybox:1.38 sh -c 'rm -rf /v/* /v/.[!.]* /v/..?* 2>/dev/null; tar -C /v -xf -' < ogs.tar` |
 | dump the DHIS2 database | `docker compose exec -T dhis2-db sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc -Z 1 -T "analytics_*" -T "aggregated_*" -T "completeness_*" -T "_*" --exclude-table-data=audit' > dhis2-db.dump` |
 | load it | `docker compose cp dhis2-db.dump dhis2-db:/tmp/d.dump`, then in `dhis2-db`: `dropdb --force`, `createdb` and `pg_restore -j 4 --no-owner --no-privileges /tmp/d.dump` |
 | mark it complete | in `dhis2-db`: `psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "COMMENT ON DATABASE \"$POSTGRES_DB\" IS 'chap-devops: seed restored'"` |
@@ -515,7 +515,7 @@ health check fails, Docker marks `dhis2-db` unhealthy after 30 checks (about 5
 minutes), and `dhis2` waits for a healthy `dhis2-db` before it starts. See
 [DHIS2](./dhis2.md#a-restore-that-stops).
 
-Stop `chap`, `worker`, the model services, `ocs`, `s3` and `dhis2` before you
+Stop `chap`, `worker`, the model services, `ogs`, `s3` and `dhis2` before you
 load a database or a data volume. Keep `dhis2-db` running for its own dump and
 restore. Start the services again afterwards. `<data_dir>` and
 the uid:gid are in the manifest, one entry per model; `<project>` is the

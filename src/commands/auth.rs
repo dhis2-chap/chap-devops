@@ -69,11 +69,11 @@ pub fn show(ctx: &Ctx, args: &AuthShowArgs) -> Result<()> {
         // above says whether there is one.
         "token": args.reveal.then(|| token.clone()).flatten(),
         "env_file": project.dir.join(ENV_FILE),
-        // One entry per OCS data source variable, set or not and never the
+        // One entry per OGS data source variable, set or not and never the
         // value: these are third-party credentials, so `--reveal` does not
         // reach them. Absent
-        // on a deployment without the ocs component, which has no data sources.
-        "ocs_data_sources": data_sources
+        // on a deployment without the ogs component, which has no data sources.
+        "ogs_data_sources": data_sources
             .iter()
             .map(|(var, value)| {
                 serde_json::json!({
@@ -130,16 +130,16 @@ pub fn token(ctx: &Ctx, _args: &crate::cli::AuthTokenArgs) -> Result<()> {
     Ok(())
 }
 
-/// Which of the OCS data source variables `.env` sets, and their values.
+/// Which of the OGS data source variables `.env` sets, and their values.
 ///
-/// Empty for a deployment without the `ocs` component: the variables mean
+/// Empty for a deployment without the `ogs` component: the variables mean
 /// nothing there, and a block of five `unset` rows would only suggest that
 /// something is missing.
 fn data_sources(project: &Project, body: &str) -> Vec<(&'static str, Option<String>)> {
-    if !project.state.components.ocs.enabled {
+    if !project.state.components.ogs.enabled {
         return Vec::new();
     }
-    crate::components::OCS_DATA_SOURCE_ENV_VARS
+    crate::components::OGS_DATA_SOURCE_ENV_VARS
         .iter()
         .map(|var| (*var, crate::dotenv::non_empty(body, var)))
         .collect()
@@ -404,7 +404,7 @@ fn written_lines(dir: &Path, report: &crate::compose::SyncReport, lines: &mut Re
 }
 
 /// The tables of `chap-devops auth show`: the two switches and the token, then the
-/// OCS data sources.
+/// OGS data sources.
 fn show_tables(
     out: &Out,
     effective: &AuthState,
@@ -477,13 +477,13 @@ fn show_summary(
     }
 }
 
-/// The `OCS data sources` block: one row per credential variable, saying
+/// The `OGS data sources` block: one row per credential variable, saying
 /// whether `.env` sets it.
 ///
 /// These are not this deployment's secrets - they are accounts with Copernicus
 /// and Earth Data Hub - so only whether it is set is shown, whatever `--reveal` asked for:
 /// there is nothing to paste into a client here, only the question of whether
-/// a dataset will ingest. Empty for a deployment without the `ocs` component.
+/// a dataset will ingest. Empty for a deployment without the `ogs` component.
 fn data_sources_block(out: &Out, data_sources: &[(&str, Option<String>)]) -> String {
     if data_sources.is_empty() {
         return String::new();
@@ -500,7 +500,7 @@ fn data_sources_block(out: &Out, data_sources: &[(&str, Option<String>)]) -> Str
             )
         })
         .collect();
-    let mut text = format!("\n{}\n", out.heading("OCS data sources"));
+    let mut text = format!("\n{}\n", out.heading("OGS data sources"));
     text.push_str(&output::fields_with(2, &rows, &|label| out.key(label)));
     text
 }

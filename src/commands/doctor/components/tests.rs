@@ -124,17 +124,17 @@ fn the_seed_note_says_which_of_the_answers_this_deployment_holds() {
     );
 }
 
-/// The line carries every enabled component. An `ocs` with something to
+/// The line carries every enabled component. An `ogs` with something to
 /// report used to be able to return before the rest of the line was
 /// written, which is the shape this must never take again.
 #[test]
-fn a_failing_ocs_does_not_swallow_what_the_dhis2_beside_it_says() {
+fn a_failing_ogs_does_not_swallow_what_the_dhis2_beside_it_says() {
     let mut components = dhis2_components();
-    components.set_enabled(Component::Ocs, true);
+    components.set_enabled(Component::Ogs, true);
     let example =
-        crate::compose::render::render_ocs_config(&crate::compose::spec::OcsConfigSpec::default());
+        crate::compose::render::render_ogs_config(&crate::compose::spec::OgsConfigSpec::default());
 
-    // OCS is only warning, and the DHIS2 fault is the worse of the two, so
+    // OGS is only warning, and the DHIS2 fault is the worse of the two, so
     // it is the one the line's status comes from - and both are printed.
     let (status, detail, fix) = components_verdict(
         &components,
@@ -143,22 +143,22 @@ fn a_failing_ocs_does_not_swallow_what_the_dhis2_beside_it_says() {
     );
     assert_eq!(status, Status::Fail);
     assert!(
-        detail.contains("ocs/climate-service.yaml still holds"),
+        detail.contains("ogs/geoservice.yaml still holds"),
         "{detail}"
     );
     assert!(detail.contains("dhis2/dhis.conf is missing"), "{detail}");
     // One next step per fault, and both of them on the line.
     let fix = fix.unwrap();
-    assert!(fix.contains("--ocs-country"), "{fix}");
+    assert!(fix.contains("--ogs-country"), "{fix}");
     assert!(fix.contains("dhis2/dhis.conf"), "{fix}");
 
-    // And the other way round: OCS's own config gone is the fault, and the
+    // And the other way round: OGS's own config gone is the fault, and the
     // DHIS2 seed still rides on the line.
     let (status, detail, fix) =
         components_verdict(&components, &facts(None), &Dhis2Facts { config: true });
     assert_eq!(status, Status::Fail);
     assert!(
-        detail.contains("ocs/climate-service.yaml is missing"),
+        detail.contains("ogs/geoservice.yaml is missing"),
         "{detail}"
     );
     assert!(
@@ -174,15 +174,15 @@ fn a_failing_ocs_does_not_swallow_what_the_dhis2_beside_it_says() {
 #[test]
 fn the_components_line_notes_the_credentials_and_the_plugins_without_complaining() {
     let mut components = Components::default();
-    components.set_enabled(crate::components::Component::Ocs, true);
+    components.set_enabled(crate::components::Component::Ogs, true);
 
-    let (status, detail, fix) = ocs_verdict(
+    let (status, detail, fix) = ogs_verdict(
         &components,
-        &OcsFacts {
+        &OgsFacts {
             config: Some("id: mine\n"),
             credentials: false,
             plugins: Some(2),
-            ..OcsFacts::default()
+            ..OgsFacts::default()
         },
     );
     assert_eq!(status, Status::Ok, "neither is a problem: {detail}");
@@ -194,20 +194,20 @@ fn the_components_line_notes_the_credentials_and_the_plugins_without_complaining
     assert!(detail.ends_with("plugins/: 2 files"), "{detail}");
 
     // One file is singular, and a set credential says nothing at all.
-    let (_, detail, _) = ocs_verdict(
+    let (_, detail, _) = ogs_verdict(
         &components,
-        &OcsFacts {
+        &OgsFacts {
             config: Some("id: mine\n"),
             credentials: true,
             plugins: Some(1),
-            ..OcsFacts::default()
+            ..OgsFacts::default()
         },
     );
     assert!(!detail.contains("credentials unset"), "{detail}");
     assert!(detail.ends_with("plugins/: 1 file"), "{detail}");
 }
 
-/// The tail rides on the example-config warning too. Enabling `ocs` leaves
+/// The tail rides on the example-config warning too. Enabling `ogs` leaves
 /// the example config behind by definition, so a tail that waited for the
 /// operator's own file would say nothing in exactly the run where
 /// ERA5-Land's missing key is the thing worth reading.
@@ -219,39 +219,39 @@ fn the_example_config_warning_carries_the_same_tail_as_the_ok_line() {
                             without them); plugins/: 3 files";
 
     let mut components = Components::default();
-    components.set_enabled(crate::components::Component::Ocs, true);
+    components.set_enabled(crate::components::Component::Ogs, true);
     let example =
-        crate::compose::render::render_ocs_config(&crate::compose::spec::OcsConfigSpec::default());
+        crate::compose::render::render_ogs_config(&crate::compose::spec::OgsConfigSpec::default());
 
-    // A freshly enabled OCS: the scaffolded config, no credentials in
+    // A freshly enabled OGS: the scaffolded config, no credentials in
     // `.env`, and a plugin directory the operator has started filling.
-    let (status, detail, fix) = ocs_verdict(
+    let (status, detail, fix) = ogs_verdict(
         &components,
-        &OcsFacts {
+        &OgsFacts {
             config: Some(&example),
             credentials: false,
             plugins: Some(3),
-            ..OcsFacts::default()
+            ..OgsFacts::default()
         },
     );
     assert_eq!(status, Status::Warn);
     assert_eq!(
         detail,
-        format!("chap-core, ocs; ocs/climate-service.yaml still holds OCS's example values{TAIL}")
+        format!("chap-core, ogs; ogs/geoservice.yaml still holds OGS's example values{TAIL}")
     );
     // One fault, one next step: the facts are on the status line and never
     // in the advice, because none of them is something to do.
     let fix = fix.unwrap();
-    assert!(fix.contains("--ocs-country"), "{fix}");
+    assert!(fix.contains("--ogs-country"), "{fix}");
     assert!(!fix.contains("credentials"), "{fix}");
 
     // Credentials set: the warning says nothing about them either way.
-    let (status, detail, _) = ocs_verdict(
+    let (status, detail, _) = ogs_verdict(
         &components,
-        &OcsFacts {
+        &OgsFacts {
             config: Some(&example),
             credentials: true,
-            ..OcsFacts::default()
+            ..OgsFacts::default()
         },
     );
     assert_eq!(status, Status::Warn);
@@ -259,13 +259,13 @@ fn the_example_config_warning_carries_the_same_tail_as_the_ok_line() {
     assert!(detail.ends_with("example values"), "{detail}");
 
     // The operator's own file: the same tail, after the same separator.
-    let (status, edited, _) = ocs_verdict(
+    let (status, edited, _) = ogs_verdict(
         &components,
-        &OcsFacts {
+        &OgsFacts {
             config: Some("id: mine\n"),
             credentials: false,
             plugins: Some(3),
-            ..OcsFacts::default()
+            ..OgsFacts::default()
         },
     );
     assert_eq!(status, Status::Ok);
@@ -273,13 +273,13 @@ fn the_example_config_warning_carries_the_same_tail_as_the_ok_line() {
 
     // A missing config keeps none of it: nothing holds datasets or reads a
     // credential until the file is back, and `chap-devops sync` is the one step.
-    let (status, detail, fix) = ocs_verdict(
+    let (status, detail, fix) = ogs_verdict(
         &components,
-        &OcsFacts {
+        &OgsFacts {
             config: None,
             credentials: false,
             plugins: Some(3),
-            ..OcsFacts::default()
+            ..OgsFacts::default()
         },
     );
     assert_eq!(status, Status::Fail);
@@ -287,54 +287,54 @@ fn the_example_config_warning_carries_the_same_tail_as_the_ok_line() {
     assert!(fix.unwrap().contains("chap-devops sync"));
 }
 
-/// The same two facts `chap-devops status` puts on the OCS line: what the
+/// The same two facts `chap-devops status` puts on the OGS line: what the
 /// instance holds, reported and never judged.
 #[test]
-fn the_components_line_reports_what_a_running_ocs_holds() {
+fn the_components_line_reports_what_a_running_ogs_holds() {
     let mut components = Components::default();
-    components.set_enabled(crate::components::Component::Ocs, true);
+    components.set_enabled(crate::components::Component::Ogs, true);
 
-    let (status, detail, fix) = ocs_verdict(
+    let (status, detail, fix) = ogs_verdict(
         &components,
-        &OcsFacts {
+        &OgsFacts {
             config: Some("id: mine\n"),
             credentials: true,
             datasets: Some(3),
             data_bytes: Some(217_088 * 1024),
-            ..OcsFacts::default()
+            ..OgsFacts::default()
         },
     );
     assert_eq!(status, Status::Ok, "neither is a problem: {detail}");
     assert_eq!(fix, None);
     assert_eq!(
         detail,
-        "chap-core, ocs; ocs/climate-service.yaml present; 3 datasets; 212.0 MB data"
+        "chap-core, ogs; ogs/geoservice.yaml present; 3 datasets; 212.0 MB data"
     );
 
     // One dataset is singular, and an instance that is not running, or
     // did not answer, says neither thing rather than saying nothing.
-    let (_, detail, _) = ocs_verdict(
+    let (_, detail, _) = ogs_verdict(
         &components,
-        &OcsFacts {
+        &OgsFacts {
             config: Some("id: mine\n"),
             credentials: true,
             datasets: Some(1),
-            ..OcsFacts::default()
+            ..OgsFacts::default()
         },
     );
     assert!(detail.ends_with("; 1 dataset"), "{detail}");
-    let (_, detail, _) = ocs_verdict(
+    let (_, detail, _) = ogs_verdict(
         &components,
-        &OcsFacts {
+        &OgsFacts {
             config: Some("id: mine\n"),
             credentials: true,
-            ..OcsFacts::default()
+            ..OgsFacts::default()
         },
     );
     assert!(detail.ends_with("present"), "{detail}");
 }
 
-/// Files at any depth, because OCS's own layout is `plugins/datasets/*.py`.
+/// Files at any depth, because OGS's own layout is `plugins/datasets/*.py`.
 #[test]
 fn the_plugin_count_reaches_into_subdirectories() {
     let dir = tempfile::tempdir().unwrap();

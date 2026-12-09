@@ -7,7 +7,7 @@ use serde::Serialize;
 
 /// One enabled component's image, and where its tag comes from.
 ///
-/// Neither OCS nor the object store publishes a release feed this CLI can
+/// Neither OGS nor the object store publishes a release feed this CLI can
 /// consult, so both follow a moving tag: `docker compose pull` takes whatever
 /// it points at today, and there is nothing in `.chap-devops/` to move. An active
 /// `*_IMAGE_TAG` line in `.env` is the operator's own pin, and is reported as
@@ -29,12 +29,12 @@ pub fn plan_components(project: &Project) -> Vec<ComponentUpdate> {
         std::fs::read_to_string(project.dir.join(crate::project::ENV_FILE)).unwrap_or_default();
     let components = &project.state.components;
     let mut out = Vec::new();
-    if components.ocs.enabled {
+    if components.ogs.enabled {
         out.push(component_update(
-            crate::compose::OCS_SERVICE,
-            components::OCS_IMAGE,
-            components::OCS_TAG_ENV_VAR,
-            &components.ocs.image_tag,
+            crate::compose::OGS_SERVICE,
+            components::OGS_IMAGE,
+            components::OGS_TAG_ENV_VAR,
+            &components.ogs.image_tag,
             &env,
         ));
     }

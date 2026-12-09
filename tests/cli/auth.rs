@@ -454,17 +454,17 @@ fn no_color_is_accepted_everywhere_and_changes_nothing_off_a_terminal() {
 /// The block is about third-party accounts rather than this deployment's own
 /// secret, so it is masked whatever `--reveal` asked for.
 #[test]
-fn auth_show_lists_the_ocs_data_sources_as_set_or_unset() {
+fn auth_show_lists_the_ogs_data_sources_as_set_or_unset() {
     let sandbox = Sandbox::new();
     let dir = sandbox.project();
     sandbox
-        .init(&["--models", "none", "--with", "ocs"])
+        .init(&["--models", "none", "--with", "ogs"])
         .assert()
         .success();
 
     let shown = sandbox.auth(&["show"]).assert().success();
     let text = String::from_utf8_lossy(&shown.get_output().stdout).into_owned();
-    assert!(text.contains("OCS data sources"), "{text}");
+    assert!(text.contains("OGS data sources"), "{text}");
     assert!(text.contains("ECMWF_DATASTORES_KEY"), "{text}");
     assert!(text.contains("unset"), "{text}");
 
@@ -493,7 +493,7 @@ fn auth_show_lists_the_ocs_data_sources_as_set_or_unset() {
     }
 
     let value = json_of(&mut sandbox.auth(&["show", "--json"]));
-    let sources = value["ocs_data_sources"].as_array().unwrap();
+    let sources = value["ogs_data_sources"].as_array().unwrap();
     assert_eq!(sources.len(), 5);
     assert_eq!(
         sources[1]["variable"].as_str(),
@@ -503,9 +503,9 @@ fn auth_show_lists_the_ocs_data_sources_as_set_or_unset() {
     assert_eq!(sources[2]["set"], serde_json::json!(false));
 
     // A deployment without the component has no block at all.
-    sandbox.components(&["disable", "ocs"]).assert().success();
+    sandbox.components(&["disable", "ogs"]).assert().success();
     assert!(
-        json_of(&mut sandbox.auth(&["show", "--json"]))["ocs_data_sources"]
+        json_of(&mut sandbox.auth(&["show", "--json"]))["ogs_data_sources"]
             .as_array()
             .unwrap()
             .is_empty()

@@ -50,10 +50,10 @@ pub struct ChangeReport {
     pub name: String,
     pub enabled: bool,
     pub port: Option<u16>,
-    /// The public origin OCS builds its links from, `null` for every other
-    /// component and for an OCS instance that has none.
+    /// The public origin OGS builds its links from, `null` for every other
+    /// component and for an OGS instance that has none.
     pub base_url: Option<String>,
-    /// Whether the OCS instance config refuses ingestion over HTTP, `null` for
+    /// Whether the OGS instance config refuses ingestion over HTTP, `null` for
     /// every other component.
     pub read_only: Option<bool>,
     /// Whether the component was already in this state.
@@ -69,14 +69,14 @@ pub struct ChangeReport {
     /// Data volumes `disable` left in place, which is what it does without
     /// `--purge`.
     pub kept_volumes: Vec<String>,
-    /// Set when the run changed nothing but the read mode of an OCS that was
-    /// already on: then `chap-devops restart ocs` applies it, and `chap-devops up` does not.
+    /// Set when the run changed nothing but the read mode of an OGS that was
+    /// already on: then `chap-devops restart ogs` applies it, and `chap-devops up` does not.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub read_mode: Option<ReadMode>,
 }
 
-/// The read mode of an OCS that was already on, when that is all a run of
-/// `components enable ocs --read-only` or `--read-write` touched.
+/// The read mode of an OGS that was already on, when that is all a run of
+/// `components enable ogs --read-only` or `--read-write` touched.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReadMode {
@@ -266,7 +266,7 @@ fn change_summary(report: &ChangeReport, project: &Project, lines: &mut Report) 
         (false, _) => lines.info(headline),
     };
     if report.read_only == Some(true) {
-        lines.hint("a read-only ocs refuses ingestion over HTTP");
+        lines.hint("a read-only ogs refuses ingestion over HTTP");
     }
     note_lines(&report.notes, lines);
     for path in &report.written {
@@ -295,10 +295,10 @@ fn note_lines(notes: &[Note], lines: &mut Report) {
     }
 }
 
-/// The lines of a run that changed only the read mode of an OCS that was on.
+/// The lines of a run that changed only the read mode of an OGS that was on.
 ///
 /// The instance config is a bind mount, which compose does not compare, so
-/// `chap-devops up` leaves the container as it is; `chap-devops restart ocs` recreates it
+/// `chap-devops up` leaves the container as it is; `chap-devops restart ogs` recreates it
 /// (see [`crate::commands::docker::edited_configs`]).
 fn read_mode_summary(report: &ChangeReport, mode: ReadMode, lines: &mut Report) {
     let name = &report.name;

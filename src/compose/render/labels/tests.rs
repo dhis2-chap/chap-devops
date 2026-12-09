@@ -1,10 +1,10 @@
 use super::*;
 use crate::components::Components;
 use crate::compose::render::{
-    render_chap_devops_overlay, render_dhis2, render_ocs, render_overlay, render_s3,
+    render_chap_devops_overlay, render_dhis2, render_ogs, render_overlay, render_s3,
 };
 use crate::compose::spec::{
-    ChapDevopsOverlaySpec, Dhis2Spec, OcsSpec, OverlaySpec, S3Spec, compose_services,
+    ChapDevopsOverlaySpec, Dhis2Spec, OgsSpec, OverlaySpec, S3Spec, compose_services,
 };
 use crate::registry::{Channel, VersionSelector, load_embedded};
 use yaml_serde::Value;
@@ -48,7 +48,7 @@ fn overlay_spec() -> OverlaySpec {
 /// one-shot is rendered too.
 fn components() -> Components {
     let mut c = Components::default();
-    c.ocs.enabled = true;
+    c.ogs.enabled = true;
     c.s3.enabled = true;
     c.dhis2.enabled = true;
     c
@@ -57,8 +57,8 @@ fn components() -> Components {
 #[test]
 fn the_block_names_the_kind_from_the_group() {
     assert_eq!(
-        labels_block(ROLE_OCS, None, None),
-        "    labels:\n      io.github.dhis2-chap.chap-devops.role: ocs\n      io.github.dhis2-chap.chap-devops.kind: init\n"
+        labels_block(ROLE_OGS, None, None),
+        "    labels:\n      io.github.dhis2-chap.chap-devops.role: ogs\n      io.github.dhis2-chap.chap-devops.kind: init\n"
     );
     assert_eq!(
         labels_block(ROLE_MODEL, Some("m"), Some("123")),
@@ -144,8 +144,8 @@ fn the_embedded_base_file_defines_upstreams_services() {
 #[test]
 fn every_component_service_carries_its_role() {
     let c = components();
-    let ocs = render_ocs(&OcsSpec::from_components(&c, false));
-    assert_labels(&ocs, &[(LABEL_ROLE, ROLE_OCS), (LABEL_KIND, KIND_INIT)]);
+    let ogs = render_ogs(&OgsSpec::from_components(&c, false));
+    assert_labels(&ogs, &[(LABEL_ROLE, ROLE_OGS), (LABEL_KIND, KIND_INIT)]);
 
     let s3 = render_s3(&S3Spec::from_components(&c));
     assert_eq!(labels_of(&s3).len(), 2, "s3 and its bucket one-shot");

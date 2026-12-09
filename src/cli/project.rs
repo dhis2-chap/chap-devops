@@ -52,11 +52,11 @@ pub struct InitArgs {
     #[arg(long, value_name = "PATH", conflicts_with = "chap_core_url")]
     pub source: Option<PathBuf>,
 
-    /// Components to add: ocs, s3, dhis2
+    /// Components to add: ogs, s3, dhis2
     #[arg(long = "with", value_name = "LIST")]
     pub with: Option<String>,
 
-    /// Components to omit: chap-core, ocs, s3, dhis2
+    /// Components to omit: chap-core, ogs, s3, dhis2
     #[arg(long = "without", value_name = "LIST")]
     pub without: Option<String>,
 
@@ -72,13 +72,13 @@ pub struct InitArgs {
     #[arg(long = "chap-core-url", value_name = "URL")]
     pub chap_core_url: Option<String>,
 
-    /// Public URL OCS is reached at, for a proxied instance
-    #[arg(long = "ocs-base-url", value_name = "URL")]
-    pub ocs_base_url: Option<String>,
+    /// Public URL OGS is reached at, for a proxied instance
+    #[arg(long = "ogs-base-url", value_name = "URL")]
+    pub ogs_base_url: Option<String>,
 
-    /// Host port to publish OCS on, or none to keep it internal
-    #[arg(long = "ocs-port", value_name = "PORT|none")]
-    pub ocs_port: Option<ComponentPortArg>,
+    /// Host port to publish OGS on, or none to keep it internal
+    #[arg(long = "ogs-port", value_name = "PORT|none")]
+    pub ogs_port: Option<ComponentPortArg>,
 
     /// Host port to publish the object store on, or none
     #[arg(long = "s3-port", value_name = "PORT|none")]
@@ -117,42 +117,42 @@ pub struct InitArgs {
     #[arg(long = "dhis2-image", value_name = "REPO")]
     pub dhis2_image: Option<String>,
 
-    /// Refuse ingestion over HTTP on the new OCS instance
-    #[arg(long = "ocs-read-only")]
-    pub ocs_read_only: bool,
+    /// Refuse ingestion over HTTP on the new OGS instance
+    #[arg(long = "ogs-read-only")]
+    pub ogs_read_only: bool,
 
     #[command(flatten)]
-    pub ocs: OcsConfigArgs,
+    pub ogs: OgsConfigArgs,
 }
 
-/// The values that go into the scaffolded `ocs/climate-service.yaml`.
+/// The values that go into the scaffolded `ogs/geoservice.yaml`.
 ///
-/// Shared by `init --with ocs` and `chap-devops components enable ocs`, because both
+/// Shared by `init --with ogs` and `chap-devops components enable ogs`, because both
 /// write that file the first time the component is turned on.
 #[derive(Debug, Clone, Default, Args)]
-pub struct OcsConfigArgs {
-    /// Country or region the OCS instance covers, e.g. Malawi
-    #[arg(long = "ocs-name", value_name = "NAME")]
-    pub ocs_name: Option<String>,
+pub struct OgsConfigArgs {
+    /// Country or region the OGS instance covers, e.g. Malawi
+    #[arg(long = "ogs-name", value_name = "NAME")]
+    pub ogs_name: Option<String>,
 
-    /// ISO 3166-1 alpha-3 country code for the OCS extent
-    #[arg(long = "ocs-country", value_name = "CODE", value_parser = crate::compose::spec::parse_country_code)]
-    pub ocs_country: Option<String>,
+    /// ISO 3166-1 alpha-3 country code for the OGS extent
+    #[arg(long = "ogs-country", value_name = "CODE", value_parser = crate::compose::spec::parse_country_code)]
+    pub ogs_country: Option<String>,
 
     // `allow_hyphen_values`: a western or southern extent starts with a minus
-    // sign, and without it clap reads `--ocs-bbox -13.5,6.9,-10.1,10.0` as a
+    // sign, and without it clap reads `--ogs-bbox -13.5,6.9,-10.1,10.0` as a
     // flag it does not know rather than as this flag's value. Only the
-    // `--ocs-bbox=...` spelling would work then, which is not the spelling
+    // `--ogs-bbox=...` spelling would work then, which is not the spelling
     // anyone types first. `allow_negative_numbers` is the narrower version of
     // the same setting and does not help: the value is a list, not a number.
-    /// OCS extent as xmin,ymin,xmax,ymax in degrees
+    /// OGS extent as xmin,ymin,xmax,ymax in degrees
     #[arg(
-        long = "ocs-bbox",
+        long = "ogs-bbox",
         value_name = "BBOX",
         allow_hyphen_values = true,
         value_parser = crate::compose::spec::parse_bbox
     )]
-    pub ocs_bbox: Option<String>,
+    pub ogs_bbox: Option<String>,
 }
 
 /// Show and change what this deployment is made of
@@ -183,7 +183,7 @@ pub struct ComponentsListArgs {}
 /// Enable a component, or change the settings of an enabled one
 #[derive(Debug, Clone, Args)]
 pub struct ComponentsEnableArgs {
-    /// Component name: ocs, s3, dhis2 or chap-core
+    /// Component name: ogs, s3, dhis2 or chap-core
     #[arg(value_name = "NAME")]
     pub name: String,
 
@@ -191,11 +191,11 @@ pub struct ComponentsEnableArgs {
     #[arg(long, value_name = "PORT|none")]
     pub port: Option<ComponentPortArg>,
 
-    /// Public URL OCS is reached at, for a proxied instance
+    /// Public URL OGS is reached at, for a proxied instance
     #[arg(long = "base-url", value_name = "URL")]
     pub base_url: Option<String>,
 
-    /// Refuse ingestion over HTTP on this OCS instance
+    /// Refuse ingestion over HTTP on this OGS instance
     #[arg(long = "read-only", conflicts_with = "read_write")]
     pub read_only: bool,
 
@@ -224,13 +224,13 @@ pub struct ComponentsEnableArgs {
     pub models_host: Option<String>,
 
     #[command(flatten)]
-    pub ocs: OcsConfigArgs,
+    pub ogs: OgsConfigArgs,
 }
 
 /// Disable a component and remove its compose file
 #[derive(Debug, Clone, Args)]
 pub struct ComponentsDisableArgs {
-    /// Component name: ocs, s3, dhis2 or chap-core
+    /// Component name: ogs, s3, dhis2 or chap-core
     #[arg(value_name = "NAME")]
     pub name: String,
 

@@ -100,7 +100,7 @@ named, with the command that stops it. A stopped deployment is not named:
 
 ```text
 1 host port this deployment needs is already in use; nothing was started
-  port 8790 (needed by ocs) is in use, and climate (/srv/climate) publishes it too; stop it with `chap-devops -C /srv/climate down`, or move this one: run `chap-devops components enable ocs --port 8791`
+  port 8790 (needed by ogs) is in use, and climate (/srv/climate) publishes it too; stop it with `chap-devops -C /srv/climate down`, or move this one: run `chap-devops components enable ogs --port 8791`
   or run `chap-devops up --no-preflight` to hand the conflict to Docker
   or run `chap-devops up --replace` to stop climate first
 ```
@@ -1015,7 +1015,7 @@ is no chap-core to ask. `chap-devops jobs`, `chap-devops api` (without `--url`),
 (`chap-devops models test` without `--backtest` does not need it). If you meant to
 talk to a chap-core somewhere else, `chap-devops api --url <base>` sends the request
 there. Otherwise add chap-core with `chap-devops components enable chap-core`, then
-`chap-devops up`. See [Standalone OCS](./components.md#standalone-ocs).
+`chap-devops up`. See [Standalone OGS](./components.md#standalone-ogs).
 
 ## `registration.missing_orchestrator_url` in a model's log
 
@@ -1268,33 +1268,33 @@ makes it a usable pre-commit or CI check.
 
 ## `scheduler.dataset_sync is no longer supported`
 
-OCS does not start, and `chap-devops logs ocs` shows this line. The current OCS
-keeps its schedules in its data volume, not in `ocs/climate-service.yaml`.
+OGS does not start, and `chap-devops logs ogs` shows this line. The current OGS
+keeps its schedules in its data volume, not in `ogs/geoservice.yaml`.
 
 1. Write down the datasets and the times in the `dataset_sync:` list.
-2. Remove the `dataset_sync:` list from `ocs/climate-service.yaml`. Keep
+2. Remove the `dataset_sync:` list from `ogs/geoservice.yaml`. Keep
    `enabled: true`.
-3. Run `chap-devops restart ocs`.
-4. Make the schedules again in the Schedule tab of each dataset in the OCS web
-   UI. OCS does not import the old list.
+3. Run `chap-devops restart ogs`.
+4. Make the schedules again in the Schedule tab of each dataset in the OGS web
+   UI. OGS does not import the old list.
 
 See [Schedules](components.md#schedules).
 
-## An OCS dataset plugin does not appear after a restart
+## An OGS dataset plugin does not appear after a restart
 
-You put a plugin in `ocs/plugins/datasets/`, ran `chap-devops restart` - or
-`chap-devops restart --all ocs` - and OCS still serves the datasets it served before.
+You put a plugin in `ogs/plugins/datasets/`, ran `chap-devops restart` - or
+`chap-devops restart --all ogs` - and OGS still serves the datasets it served before.
 Nothing failed: the plugin directory was never mounted.
 
 The mount is rendered from the directory being there, and `chap-devops up` is the only
 wrapper that re-renders the compose files before it calls Docker. On a deployment
-where `ocs` was enabled before `ocs/plugins/` existed, `compose.ocs.yml` carries
+where `ogs` was enabled before `ogs/plugins/` existed, `compose.ogs.yml` carries
 no plugin mount, so `chap-devops restart` compares the container against a file it
 already matches and does nothing at all.
 
 ```sh
-chap-devops up                                          # syncs first, then recreates ocs
-chap-devops docker exec ocs ls /app/plugins/datasets    # the plugin is inside
+chap-devops up                                          # syncs first, then recreates ogs
+chap-devops docker exec ogs ls /app/plugins/datasets    # the plugin is inside
 ```
 
 `chap-devops doctor` finds this on its own, on the `compose files` line, which is
@@ -1305,13 +1305,13 @@ warn  compose files   out of date with .chap-devops/ (2 to write, 5 unchanged, 0
       run `chap-devops sync`, or `chap-devops up`, which syncs first
 ```
 
-Two files, because the mount in `compose.ocs.yml` and the `plugins_dir` key in
-`ocs/climate-service.yaml` are written by the same sync.
+Two files, because the mount in `compose.ogs.yml` and the `plugins_dir` key in
+`ogs/geoservice.yaml` are written by the same sync.
 
-`chap-devops restart ocs` is the right command for a change to
-`ocs/climate-service.yaml`, and for the opposite reason: that file is a bind
+`chap-devops restart ogs` is the right command for a change to
+`ogs/geoservice.yaml`, and for the opposite reason: that file is a bind
 mount, so its new text is already inside the container and the compose files have
-not changed - all that is wrong is that OCS read the old text at startup, and
+not changed - all that is wrong is that OGS read the old text at startup, and
 `restart` recreates a service whose mounted config is newer than its container. A
 directory that did not exist when the compose file was rendered is the other
 case: the file itself is out of date, and recreating a container cannot mount
@@ -1608,10 +1608,10 @@ reported the problem:
 chap-devops dhis2 route
 ```
 
-`ocs/climate-service.yaml` is handled the same way - see
+`ogs/geoservice.yaml` is handled the same way - see
 [Read-only instances](./components.md#read-only-instances) and
 [`dhis2/dhis.conf`](./dhis2.md#applying-an-edit). It is not the same as
-[An OCS dataset plugin does not appear after a restart](#an-ocs-dataset-plugin-does-not-appear-after-a-restart),
+[An OGS dataset plugin does not appear after a restart](#an-ogs-dataset-plugin-does-not-appear-after-a-restart),
 where the compose file itself is out of date: a restart cannot fix that one and
 `chap-devops up` can.
 

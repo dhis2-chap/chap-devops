@@ -154,7 +154,7 @@ pub(super) fn compose_of(component: Component) -> String {
             crate::project::BASE_COMPOSE,
             crate::project::CHAP_DEVOPS_COMPOSE
         ),
-        Component::Ocs => crate::components::OCS_COMPOSE.to_string(),
+        Component::Ogs => crate::components::OGS_COMPOSE.to_string(),
         Component::S3 => crate::components::S3_COMPOSE.to_string(),
         Component::Dhis2 => crate::components::DHIS2_COMPOSE.to_string(),
     }

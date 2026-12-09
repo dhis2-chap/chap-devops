@@ -22,8 +22,8 @@ pub const API_DOCS_PATH: &str = "/docs";
 
 /// What `chap-devops open chap-core` says it is opening.
 pub const CHAP_CORE_PAGE: &str = "chap-core's API documentation";
-/// What `chap-devops open ocs` says it is opening.
-pub const OCS_PAGE: &str = "the OCS web interface";
+/// What `chap-devops open ogs` says it is opening.
+pub const OGS_PAGE: &str = "the OGS web interface";
 /// What `chap-devops open dhis2` says it is opening.
 pub const DHIS2_PAGE: &str = "the DHIS2 user interface";
 
@@ -96,17 +96,17 @@ pub fn resolve(component: Component, components: &Components, api_base: &str) ->
         },
         // An instance with no host port but a recorded public origin is not
         // unreachable, it is reached there - which is the same reasoning
-        // `Components::ocs_reach` prints the base URL where the address would
+        // `Components::ogs_reach` prints the base URL where the address would
         // be, and the address a browser wants.
-        Component::Ocs => match (components.ocs_url(), &components.ocs.base_url) {
+        Component::Ogs => match (components.ogs_url(), &components.ogs.base_url) {
             (Some(url), _) => Openable::Url {
                 url,
-                what: OCS_PAGE,
+                what: OGS_PAGE,
                 proxied: false,
             },
             (None, Some(base)) => Openable::Url {
                 url: base.trim_end_matches('/').to_string(),
-                what: OCS_PAGE,
+                what: OGS_PAGE,
                 proxied: true,
             },
             (None, None) => internal(component),
@@ -146,10 +146,10 @@ fn internal(component: Component) -> Openable {
 pub fn internal_url(component: Component) -> String {
     match component {
         Component::ChapCore => format!("http://{}:8000", crate::compose::API_SERVICE),
-        Component::Ocs => format!(
+        Component::Ogs => format!(
             "http://{}:{}",
-            crate::compose::OCS_SERVICE,
-            crate::components::OCS_CONTAINER_PORT
+            crate::compose::OGS_SERVICE,
+            crate::components::OGS_CONTAINER_PORT
         ),
         Component::S3 => format!(
             "http://{}:{}",

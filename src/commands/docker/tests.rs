@@ -308,9 +308,9 @@ fn restart_says_which_services_it_recreated() {
     // Nothing moved, which is an answer and not a failure, and the way to
     // force it names what was asked for.
     assert_eq!(
-        summary(&before, &["ocs".to_string()]),
+        summary(&before, &["ogs".to_string()]),
         "nothing needed a restart: every container matches its files\n\
-         hint: `chap-devops restart --all ocs` recreates it anyway\n"
+         hint: `chap-devops restart --all ogs` recreates it anyway\n"
     );
     assert!(
         summary(&before, &[]).ends_with("`chap-devops restart --all` recreates every one anyway\n")
@@ -570,7 +570,7 @@ fn a_config_edited_after_its_container_started_is_recreated() {
         edited_configs(&project, &old, &["dhis2".to_string()]),
         vec!["dhis2"]
     );
-    assert!(edited_configs(&project, &old, &["ocs".to_string()]).is_empty());
+    assert!(edited_configs(&project, &old, &["ogs".to_string()]).is_empty());
     // Created after it: nothing to apply.
     let new = [container("dhis2", "2099-01-01 00:00:00 +0000 UTC")];
     assert!(edited_configs(&project, &new, &[]).is_empty());
@@ -804,13 +804,13 @@ fn down_volumes_asks_compose_for_the_volumes_and_the_orphans() {
 fn the_volumes_at_stake_are_named_before_they_are_removed() {
     let volumes = vec![
         "mychap-1ab2c3_chap-db".to_string(),
-        "mychap-1ab2c3_ocs_data".to_string(),
+        "mychap-1ab2c3_ogs_data".to_string(),
     ];
     let prefix = Some("mychap-1ab2c3_");
     assert_eq!(
         volumes_at_stake(&Out::default(), &volumes, prefix, None),
         "docker holds 2 volumes under mychap-1ab2c3_*, with their data: \
-             mychap-1ab2c3_chap-db, mychap-1ab2c3_ocs_data"
+             mychap-1ab2c3_chap-db, mychap-1ab2c3_ogs_data"
     );
     assert_eq!(
         volumes_at_stake(&Out::default(), &volumes[..1], prefix, None),
@@ -827,24 +827,24 @@ fn the_volumes_at_stake_are_named_before_they_are_removed() {
         "docker holds no volumes under this deployment's name"
     );
 
-    // What the OCS volume holds, when the `du` could be had: the number
+    // What the OGS volume holds, when the `du` could be had: the number
     // that decides whether this prompt gets a yes.
     assert_eq!(
         volumes_at_stake(
             &Out::default(),
             &volumes,
             prefix,
-            Some(("mychap-1ab2c3_ocs_data", 3 * 1024 * 1024 * 1024))
+            Some(("mychap-1ab2c3_ogs_data", 3 * 1024 * 1024 * 1024))
         ),
         "docker holds 2 volumes under mychap-1ab2c3_*, with their data: \
-             mychap-1ab2c3_chap-db, mychap-1ab2c3_ocs_data \
-             (mychap-1ab2c3_ocs_data holds 3.0 GB)"
+             mychap-1ab2c3_chap-db, mychap-1ab2c3_ogs_data \
+             (mychap-1ab2c3_ogs_data holds 3.0 GB)"
     );
     // A volume docker does not hold is nothing to size up.
     assert_eq!(
-        ocs_data_at_stake("mychap-1ab2c3_", &volumes[..1]),
+        ogs_data_at_stake("mychap-1ab2c3_", &volumes[..1]),
         None,
-        "no ocs_data volume, no du"
+        "no ogs_data volume, no du"
     );
 }
 
@@ -925,8 +925,8 @@ fn a_removal_names_only_the_host_ports_that_were_published() {
         "stopped and removed the m container; host port 5001 is free again"
     );
     assert_eq!(
-        removed_line("2 containers (ocs, s3)", &[8790, 9000]),
-        "stopped and removed 2 containers (ocs, s3); host ports 8790, 9000 are free again"
+        removed_line("2 containers (ogs, s3)", &[8790, 9000]),
+        "stopped and removed 2 containers (ogs, s3); host ports 8790, 9000 are free again"
     );
 }
 
@@ -949,13 +949,13 @@ fn the_wait_names_only_what_the_deployment_has() {
     assert_eq!(waited_for(false, &[], 0), None);
     // The components with a health check are named too.
     assert_eq!(
-        waited_for(true, &["ocs", "dhis2"], 2).as_deref(),
-        Some("chap-core, ocs, dhis2 and the 2 models")
+        waited_for(true, &["ogs", "dhis2"], 2).as_deref(),
+        Some("chap-core, ogs, dhis2 and the 2 models")
     );
-    assert_eq!(waited_for(false, &["ocs"], 0).as_deref(), Some("ocs"));
+    assert_eq!(waited_for(false, &["ogs"], 0).as_deref(), Some("ogs"));
     assert_eq!(
-        waited_for(false, &["ocs", "dhis2"], 0).as_deref(),
-        Some("ocs and dhis2")
+        waited_for(false, &["ogs", "dhis2"], 0).as_deref(),
+        Some("ogs and dhis2")
     );
 }
 

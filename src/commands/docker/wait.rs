@@ -27,7 +27,7 @@ pub struct Readiness {
     /// Whether that API answered; `true` when there is none to ask.
     pub api_up: bool,
     pub models: Vec<ModelReadiness>,
-    /// The components with a health check (OCS and DHIS2 on a host port).
+    /// The components with a health check (OGS and DHIS2 on a host port).
     /// Empty when the wait is for one model only.
     pub components: Vec<ComponentReadiness>,
 }
@@ -45,13 +45,13 @@ pub struct ComponentReadiness {
 }
 
 /// The components `up --wait` waits for: the ones with a health endpoint
-/// on a host port, which are OCS and DHIS2. The object store has no health
+/// on a host port, which are OGS and DHIS2. The object store has no health
 /// check that can be asked from this machine.
 pub fn health_checked(project: &Project) -> Vec<&'static str> {
     let components = &project.state.components;
     let mut out = Vec::new();
-    if components.port_of(Component::Ocs).is_some() {
-        out.push(crate::compose::OCS_SERVICE);
+    if components.port_of(Component::Ogs).is_some() {
+        out.push(crate::compose::OGS_SERVICE);
     }
     if components.port_of(Component::Dhis2).is_some() {
         out.push(crate::compose::DHIS2_SERVICE);

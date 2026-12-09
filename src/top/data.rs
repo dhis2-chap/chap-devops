@@ -52,7 +52,7 @@ impl Node {
 #[derive(Debug, Clone, Serialize)]
 pub struct Service {
     pub service: String,
-    /// `chap-core`, `model`, `ocs`, `s3` or `dhis2`.
+    /// `chap-core`, `model`, `ogs`, `s3` or `dhis2`.
     pub role: String,
     /// The marketplace id, for a model.
     pub model: Option<String>,
@@ -228,7 +228,7 @@ fn role_order(role: &str) -> u8 {
     match role {
         "chap-core" => 0,
         "dhis2" => 1,
-        "ocs" => 2,
+        "ogs" => 2,
         "s3" => 3,
         "model" => 4,
         _ => 5,
@@ -253,7 +253,7 @@ fn url_of(project: &Project, service: &Service) -> Option<String> {
         crate::compose::API_SERVICE if project.state.components.chap_core.enabled => {
             return Some(project.api_url());
         }
-        crate::compose::OCS_SERVICE => Component::Ocs,
+        crate::compose::OGS_SERVICE => Component::Ogs,
         crate::compose::DHIS2_SERVICE => Component::Dhis2,
         _ => return None,
     };

@@ -1,13 +1,13 @@
-//! The values of the scaffolded `ocs/climate-service.yaml`, and the
-//! `--ocs-*` flags that give them.
+//! The values of the scaffolded `ogs/geoservice.yaml`, and the
+//! `--ogs-*` flags that give them.
 
-/// Values for the scaffolded `ocs/climate-service.yaml`.
+/// Values for the scaffolded `ogs/geoservice.yaml`.
 ///
-/// Everything but `example` comes from the `--ocs-*` flags; without them the
+/// Everything but `example` comes from the `--ogs-*` flags; without them the
 /// file is the Laos example, the country of the DHIS2 demo database chap-devops
 /// seeds, and `example` is what says so - in the file, and to `chap-devops doctor`.
 #[derive(Debug, Clone)]
-pub struct OcsConfigSpec {
+pub struct OgsConfigSpec {
     /// STAC catalog id, derived from the name.
     pub id: String,
     /// Human-readable instance name.
@@ -22,13 +22,13 @@ pub struct OcsConfigSpec {
     pub example: bool,
 }
 
-impl Default for OcsConfigSpec {
-    /// Laos, so climate data ingested by an OCS beside the demo DHIS2 covers
+impl Default for OgsConfigSpec {
+    /// Laos, so climate data ingested by an OGS beside the demo DHIS2 covers
     /// the provinces that DHIS2 holds case data for.
-    fn default() -> OcsConfigSpec {
-        OcsConfigSpec {
-            id: "laos-climate-service".to_string(),
-            name: "Laos Climate Service".to_string(),
+    fn default() -> OgsConfigSpec {
+        OgsConfigSpec {
+            id: "laos-geoservice".to_string(),
+            name: "Laos Geo Service".to_string(),
             extent_name: "Laos".to_string(),
             bbox: "100.0, 13.9, 107.7, 22.5".to_string(),
             country_code: "LAO".to_string(),
@@ -43,24 +43,24 @@ impl Default for OcsConfigSpec {
 /// only knows the country code still gets it into the file, and the fields
 /// they did not give stay the example's, which the note still points at.
 #[derive(Debug, Clone, Default)]
-pub struct OcsConfigRequest {
+pub struct OgsConfigRequest {
     pub name: Option<String>,
     pub country_code: Option<String>,
     pub bbox: Option<String>,
 }
 
-impl OcsConfigRequest {
+impl OgsConfigRequest {
     /// Whether anything at all was asked for.
     pub fn is_empty(&self) -> bool {
         self.name.is_none() && self.country_code.is_none() && self.bbox.is_none()
     }
 
     /// The scaffold these flags describe, filling the gaps from the example.
-    pub fn into_spec(self) -> OcsConfigSpec {
+    pub fn into_spec(self) -> OgsConfigSpec {
         let example = self.is_empty();
-        let mut spec = OcsConfigSpec {
+        let mut spec = OgsConfigSpec {
             example,
-            ..OcsConfigSpec::default()
+            ..OgsConfigSpec::default()
         };
         if let Some(name) = self
             .name
@@ -69,8 +69,8 @@ impl OcsConfigRequest {
             .filter(|n| !n.is_empty())
         {
             spec.extent_name = name.to_string();
-            spec.name = format!("{name} Climate Service");
-            spec.id = slug(&spec.name);
+            spec.name = format!("{name} Geo Service");
+            spec.id = format!("{}-geoservice", slug(name));
         }
         if let Some(code) = self
             .country_code
@@ -91,7 +91,7 @@ impl OcsConfigRequest {
     }
 }
 
-/// `--ocs-bbox`: four numbers in degrees, `xmin,ymin,xmax,ymax`, each
+/// `--ogs-bbox`: four numbers in degrees, `xmin,ymin,xmax,ymax`, each
 /// minimum below its maximum. The value comes back as it was given.
 pub fn parse_bbox(text: &str) -> std::result::Result<String, String> {
     let numbers: Vec<f64> = text
@@ -121,7 +121,7 @@ pub fn parse_bbox(text: &str) -> std::result::Result<String, String> {
     Ok(text.to_string())
 }
 
-/// `--ocs-country`: an ISO 3166-1 alpha-3 code, three letters.
+/// `--ogs-country`: an ISO 3166-1 alpha-3 code, three letters.
 pub fn parse_country_code(text: &str) -> std::result::Result<String, String> {
     let code = text.trim();
     if code.len() == 3 && code.chars().all(|c| c.is_ascii_alphabetic()) {
@@ -132,7 +132,7 @@ pub fn parse_country_code(text: &str) -> std::result::Result<String, String> {
     ))
 }
 
-/// `Sierra Leone Climate Service` -> `sierra-leone-climate-service`.
+/// `Sierra Leone` -> `sierra-leone`; the id adds `-geoservice`.
 fn slug(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {

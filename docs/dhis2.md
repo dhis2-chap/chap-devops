@@ -24,7 +24,7 @@ can make against an instance `chap-devops` did not deploy.
 
 Chap is often deployed **with** DHIS2 and not always. A deployment that already
 has a DHIS2, or does not want one, leaves this component off and loses nothing:
-chap-core, the models and OCS do not depend on it, and there is no `depends_on`
+chap-core, the models and OGS do not depend on it, and there is no `depends_on`
 between DHIS2 and anything else here. This component is one way to get a DHIS2,
 for the deployments that want one alongside.
 
@@ -88,7 +88,7 @@ environment-only mode: a missing file is a startup failure, not a fallback to
 defaults. So `chap-devops` scaffolds it when the component is first enabled, mounts it
 read-only at `/opt/dhis2/dhis.conf`, and never rewrites it - it is yours from
 that moment on, exactly like
-[`ocs/climate-service.yaml`](./components.md#ocsclimate-serviceyaml). `chap-devops
+[`ogs/geoservice.yaml`](./components.md#ogsgeoserviceyaml). `chap-devops
 sync` re-creates it only if it has gone missing, which is worth doing precisely
 because nothing starts without it.
 
@@ -129,7 +129,7 @@ older one), `chap-devops restart --all dhis2` recreates the container regardless
 DHIS2 migrates before it serves a request again, so it is not back the moment
 compose returns; the next `chap-devops dhis2` command waits for it and says what it
 found. This is the same trap, for the same reason, as
-[`ocs/climate-service.yaml`](./components.md#read-only-instances).
+[`ogs/geoservice.yaml`](./components.md#read-only-instances).
 
 ### `encryption.password`
 
@@ -1409,7 +1409,7 @@ the whole dump to every backup of the deployment for nothing. See
 [Backup and restore](./backup.md).
 
 `dhis2/` is in the archive's `files/`, on the same terms
-`ocs/climate-service.yaml` is: it is scaffolded once and is yours from then on, so an
+`ogs/geoservice.yaml` is: it is scaffolded once and is yours from then on, so an
 edit made to `dhis.conf` exists nowhere else, and `chap-devops sync` can only write a
 fresh one. The whole directory goes in rather than the one file, because whatever
 you keep beside it is yours on the same grounds, and anything nested under

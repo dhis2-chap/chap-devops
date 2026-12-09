@@ -2,7 +2,7 @@
 
 For testing a chap-core change the way it will ship: chap-devops builds the chap-core
 and worker images from your checkout and runs them with everything else it
-normally runs (PostgreSQL, Valkey, the models, and OCS or DHIS2 if you add them
+normally runs (PostgreSQL, Valkey, the models, and OGS or DHIS2 if you add them
 with `--with`).
 
 Replace `~/dev/chap-core` with the path of your chap-core checkout:

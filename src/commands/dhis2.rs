@@ -58,7 +58,7 @@ pub use use_external::*;
 /// Why the route has nothing to point at on a deployment without chap-core.
 ///
 /// `--without chap-core` is a supported shape - a deployment that is only a
-/// DHIS2 and an OCS - and on one of those the route would resolve to a
+/// DHIS2 and an OGS - and on one of those the route would resolve to a
 /// container that does not exist, which is worse than no route at all.
 const NO_CHAP_CORE: &str = "chap-core is not a component of this deployment, so the route would \
      point at a service that is not there; run `chap-devops components enable chap-core` first";

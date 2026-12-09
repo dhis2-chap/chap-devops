@@ -2,7 +2,7 @@
 
 use super::chap_core::ChapCore;
 use super::env::{EnvAction, Secrets};
-use crate::components::{Components, DHIS2_FIRST_START_NOTE, S3_SOON_NOTE, S3_WITHOUT_OCS_NOTE};
+use crate::components::{Components, DHIS2_FIRST_START_NOTE, S3_SOON_NOTE, S3_WITHOUT_OGS_NOTE};
 use crate::compose::ApplyReport;
 use crate::output::Report;
 use crate::project::{CHAP_TAG_ENV_VAR, Project};
@@ -21,7 +21,7 @@ pub(super) const NO_MODELS_WITHOUT_CHAP_CORE: &str =
 /// The no-models line and its hint, as a pure function of the component set
 /// so the choice is testable without a deployment on disk.
 ///
-/// Neither, for a deployment of components without chap-core - OCS, DHIS2 -
+/// Neither, for a deployment of components without chap-core - OGS, DHIS2 -
 /// where models were not the point and a line about adding one is noise. A
 /// deployment of nothing but models (`--only none`) still gets it.
 pub(super) fn no_models_line(
@@ -93,12 +93,12 @@ pub(super) fn summary(
             external.url, external.models_host
         ));
     }
-    if components.ocs.enabled {
-        lines.info(format!("OCS: {}", components.ocs_reach()));
+    if components.ogs.enabled {
+        lines.info(format!("OGS: {}", components.ogs_reach()));
         lines.hint(format!(
-            "the OCS config is in `{}/{}`",
-            crate::components::OCS_DIR,
-            crate::components::OCS_CONFIG_FILE
+            "the OGS config is in `{}/{}`",
+            crate::components::OGS_DIR,
+            crate::components::OGS_CONFIG_FILE
         ));
     }
     if components.dhis2.enabled {
@@ -158,13 +158,13 @@ pub(super) fn summary(
             );
         }
     }
-    if components.ocs.enabled && !components.s3.enabled {
+    if components.ogs.enabled && !components.s3.enabled {
         lines.hint(S3_SOON_NOTE);
     }
     // The same soft dependency the other way round, in the same words
     // `components enable s3` uses: a store with nothing to put in it.
-    if components.s3.enabled && !components.ocs.enabled {
-        lines.hint(S3_WITHOUT_OCS_NOTE);
+    if components.s3.enabled && !components.ogs.enabled {
+        lines.hint(S3_WITHOUT_OGS_NOTE);
     }
     // What the first start does with the database, and how long it takes.
     if components.dhis2.enabled {

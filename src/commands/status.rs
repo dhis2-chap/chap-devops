@@ -137,18 +137,18 @@ pub fn run(ctx: &Ctx, args: &StatusArgs) -> Result<()> {
     {
         report.chap_build = docker::running_build(containers, crate::compose::API_SERVICE);
     }
-    // How much data OCS holds is the caller's to fill in, as the unhealthy
+    // How much data OGS holds is the caller's to fill in, as the unhealthy
     // containers are: it is read from inside the running container, and this
     // is the half that has docker. An instance that is not running is not
     // measured here at all - `chap-devops doctor` reads its volume instead, where
     // the question is what a `down --volumes` would destroy.
-    if running.contains(crate::compose::OCS_SERVICE)
+    if running.contains(crate::compose::OGS_SERVICE)
         && let Some(row) = report
             .components
             .iter_mut()
-            .find(|c| c.name == crate::compose::OCS_SERVICE)
+            .find(|c| c.name == crate::compose::OGS_SERVICE)
     {
-        row.data_bytes = docker::ocs_data_bytes(&project);
+        row.data_bytes = docker::ogs_data_bytes(&project);
     }
     // When the API does not answer, its container usually knows why and has
     // been saying so in its log. Only asked for when the API is down: a
@@ -415,7 +415,7 @@ fn service_lines(report: &StatusReport, out: &Out) -> String {
             }
         ));
         // What the instance holds, when it could be had: a count and a size
-        // are the two questions an operator opens the OCS landing page for.
+        // are the two questions an operator opens the OGS landing page for.
         for fact in component_facts(component) {
             text.push_str(&format!("   {}", out.dim(&fact)));
         }
@@ -495,10 +495,10 @@ fn api_cell(out: &Out, api: &ApiHealth, unhealthy: bool, starting: bool) -> Stri
 }
 
 /// The facts one component line carries beyond its address: how many datasets
-/// OCS holds and how much disk its data takes.
+/// OGS holds and how much disk its data takes.
 ///
 /// Both are silent when they could not be had - an instance that is down, a
-/// docker that could not be asked, an older OCS without the JSON list - so
+/// docker that could not be asked, an older OGS without the JSON list - so
 /// the line is the one it has always been rather than one with holes in it.
 pub fn component_facts(component: &crate::status::ComponentStatus) -> Vec<String> {
     let mut facts = Vec::new();

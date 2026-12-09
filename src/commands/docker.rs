@@ -396,9 +396,9 @@ pub const MOUNTED_CONFIGS: [(&str, &str, &str); 2] = [
         crate::components::DHIS2_CONFIG_FILE,
     ),
     (
-        crate::compose::OCS_SERVICE,
-        crate::components::OCS_DIR,
-        crate::components::OCS_CONFIG_FILE,
+        crate::compose::OGS_SERVICE,
+        crate::components::OGS_DIR,
+        crate::components::OGS_CONFIG_FILE,
     ),
 ];
 

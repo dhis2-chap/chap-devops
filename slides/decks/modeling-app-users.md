@@ -37,7 +37,7 @@ For people who use DHIS2 and the Modeling App
 
 - **chap-core**: runs the evaluations and forecasts
 - **models**: one container each (Simple Multistep, Auto-ARIMA, ...)
-- **OCS**: climate data, if you want it
+- **OGS**: climate data, if you want it
 
 </div>
 </div>
@@ -118,8 +118,8 @@ before that.
   finishes, and the log shows no Java error.
 - `chap-devops doctor` warns below 6 GB for docker, and fails below 4 GB.
 - On Docker Desktop, raise the VM's memory: Settings, Resources.
-- With OCS on 8 GB or less: set `CLIMATE_SERVICE_MAX_CONCURRENT_JOBS=1` in
-  `.env`, then run `chap-devops restart ocs`.
+- With OGS on 8 GB or less: set `GEOSERVICE_MAX_CONCURRENT_JOBS=1` in
+  `.env`, then run `chap-devops restart ogs`.
 
 ```ini
 # DHIS2_JAVA_TOOL_OPTIONS=-Xms2g -Xmx4g -XX:+UseG1GC
@@ -399,25 +399,25 @@ chap-devops dhis2 connect
 
 ---
 
-## Climate data from OCS
+## Climate data from OGS
 
 ```sh
-chap-devops components enable ocs
+chap-devops components enable ogs
 chap-devops up
-chap-devops open ocs
+chap-devops open ogs
 ```
 
-- Open Climate Service serves climate data over STAC and openEO, on port 8790.
+- Open Geo Service serves climate data over STAC and openEO, on port 8790.
 - WorldPop and CHIRPS3 work with no credentials. ERA5-Land needs one in
   `.env`.
-- `ocs/climate-service.yaml` is the instance's configuration. Edit it: it
+- `ogs/geoservice.yaml` is the instance's configuration. Edit it: it
   ships with example values.
 
 ---
 
-## OCS: schedules
+## OGS: schedules
 
-OCS can sync a dataset again on a schedule. The file only turns the
+OGS can sync a dataset again on a schedule. The file only turns the
 scheduler on:
 
 ```yaml
@@ -425,11 +425,11 @@ scheduler:
   enabled: true
 ```
 
-- Make the schedules in the Schedule tab of a dataset in the OCS web UI.
+- Make the schedules in the Schedule tab of a dataset in the OGS web UI.
 - Or make them with `POST /schedules/sync`. `chap-devops backup` keeps them.
-- An old `dataset_sync:` list stops OCS with
+- An old `dataset_sync:` list stops OGS with
   `scheduler.dataset_sync is no longer supported`. Remove the list, run
-  `chap-devops restart ocs`, and make the schedules again.
+  `chap-devops restart ogs`, and make the schedules again.
 
 ---
 

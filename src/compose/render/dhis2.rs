@@ -123,7 +123,7 @@ pub const DHIS2_DEFAULT_SEED_URL: &str =
 /// rewriting, and `.env` can still move either of them.
 ///
 /// The host port is published only when the component records one, as with
-/// `ocs`: an instance behind a reverse proxy is `expose`d on the compose network
+/// `ogs`: an instance behind a reverse proxy is `expose`d on the compose network
 /// and nowhere else. `dhis2-db` and `dhis2-prep` run the PostGIS image, which is
 /// not multi-arch, so they have a `platform:` line; `dhis2/core` and `alpine`
 /// are multi-arch.
@@ -208,7 +208,7 @@ pub fn seed_value(seed: &Dhis2SeedSource) -> &str {
 /// Render the scaffolded `dhis2/dhis.conf`.
 ///
 /// Written once, when the component is enabled, and never again: it is the
-/// operator's file from that moment on, exactly like `ocs/climate-service.yaml`.
+/// operator's file from that moment on, exactly like `ogs/geoservice.yaml`.
 ///
 /// The file is mandatory - DHIS2 throws on startup without it, and there is no
 /// environment-only mode - and what the environment does is substitute `${...}`

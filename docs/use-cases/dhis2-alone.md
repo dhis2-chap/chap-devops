@@ -12,7 +12,7 @@ chap-devops open dhis2
 ```
 
 You get DHIS2 on `http://localhost:8780`, with its own PostgreSQL, and no
-chap-core, OCS or models.
+chap-core, OGS or models.
 
 `chap-devops up` prints `started dhis2, dhis2-db` when the containers start. The
 first `chap-devops up` also pulls the images, about 2 GB on disk, and downloads the

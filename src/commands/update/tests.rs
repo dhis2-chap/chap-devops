@@ -465,7 +465,7 @@ fn a_service_is_stale_when_its_image_or_its_configuration_moved() {
     )));
     // The pull moved the tag under it.
     assert!(needs_restart(&check(
-        "ocs",
+        "ogs",
         ("sha256:a", "sha256:b"),
         ("h1", "h1")
     )));
@@ -589,18 +589,18 @@ fn a_container_docker_would_not_describe_costs_only_its_own_row() {
 #[test]
 fn the_pull_is_new_only_when_the_image_id_moved() {
     let images = BTreeMap::from([
-        ("ocs".to_string(), "ghcr.io/ocs:main".to_string()),
+        ("ogs".to_string(), "ghcr.io/ogs:main".to_string()),
         ("s3".to_string(), "minio:latest".to_string()),
         ("chap".to_string(), "ghcr.io/chap:v2.3.1".to_string()),
         ("gone".to_string(), "ghcr.io/nowhere:1".to_string()),
     ]);
     let before = BTreeMap::from([
-        ("ghcr.io/ocs:main".to_string(), "sha256:a".to_string()),
+        ("ghcr.io/ogs:main".to_string(), "sha256:a".to_string()),
         ("minio:latest".to_string(), "sha256:b".to_string()),
     ]);
     let after = BTreeMap::from([
         // The moving tag moved.
-        ("ghcr.io/ocs:main".to_string(), "sha256:c".to_string()),
+        ("ghcr.io/ogs:main".to_string(), "sha256:c".to_string()),
         // And this one pointed at the same image as yesterday.
         ("minio:latest".to_string(), "sha256:b".to_string()),
         // This one was not on the machine at all before.
@@ -608,7 +608,7 @@ fn the_pull_is_new_only_when_the_image_id_moved() {
     ]);
     // `gone` is absent from both: the pull did not fetch it, which is not
     // the same as it having fetched something new.
-    assert_eq!(pulled_new(&images, &before, &after), vec!["chap", "ocs"]);
+    assert_eq!(pulled_new(&images, &before, &after), vec!["chap", "ogs"]);
 }
 
 /// A [`ChapCoreUpdate`] as `plan_chap_core` would have built it.
@@ -870,7 +870,7 @@ fn the_dhis2_pull_warning_names_the_archive_and_no_move() {
 fn the_component_rows_cover_every_enabled_component() {
     let dir = tempfile::tempdir().expect("a directory");
     let mut state = crate::project::ProjectState::default();
-    state.components.ocs.enabled = true;
+    state.components.ogs.enabled = true;
     state.components.s3.enabled = true;
     state.components.dhis2.enabled = true;
     state.components.dhis2.image_tag = "2.41".to_string();
@@ -894,7 +894,7 @@ fn the_component_rows_cover_every_enabled_component() {
     assert_eq!(
         named,
         vec![
-            ("ocs", crate::components::OCS_IMAGE, "main", false),
+            ("ogs", crate::components::OGS_IMAGE, "main", false),
             ("s3", crate::components::S3_IMAGE, "latest", false),
             ("dhis2", crate::components::DHIS2_IMAGE, "2.41", false),
         ]
@@ -905,7 +905,7 @@ fn the_component_rows_cover_every_enabled_component() {
     );
 
     // An active `.env` line is the operator's own pin, and is reported as
-    // such rather than quietly overridden - exactly as OCS's is.
+    // such rather than quietly overridden - exactly as OGS's is.
     std::fs::write(
         project.dir.join(crate::project::ENV_FILE),
         format!("{}=2.42.1.0\n", crate::components::DHIS2_TAG_ENV_VAR),
@@ -1100,8 +1100,8 @@ fn the_updated_phrase_names_only_what_actually_moved() {
         Some("chap-core v2.3.0 -> v2.3.1")
     );
     assert_eq!(
-        updated_phrase(0, None, &["ocs".to_string()]).as_deref(),
-        Some("pulled a new image for ocs")
+        updated_phrase(0, None, &["ogs".to_string()]).as_deref(),
+        Some("pulled a new image for ogs")
     );
     assert_eq!(
         updated_phrase(
@@ -1163,14 +1163,14 @@ fn the_closing_lines_are_one_of_four_things() {
         "updated 1 model pin\nhint: nothing running needs a restart\n"
     );
     // A run that only pulled uses its own verb: the case a moving tag such
-    // as `ocs:main` is in whenever upstream has published since.
+    // as `ogs:main` is in whenever upstream has published since.
     assert_eq!(
         closing_text(
-            updated_phrase(0, None, &["ocs".to_string()]).as_deref(),
-            &["ocs".to_string()],
+            updated_phrase(0, None, &["ogs".to_string()]).as_deref(),
+            &["ogs".to_string()],
             Some(true)
         ),
-        "pulled a new image for ocs; restart needed: ocs\nrun `chap-devops restart` to apply\n"
+        "pulled a new image for ogs; restart needed: ogs\nrun `chap-devops restart` to apply\n"
     );
     // Docker would not say what is running, so neither do we.
     assert_eq!(
@@ -1181,10 +1181,10 @@ fn the_closing_lines_are_one_of_four_things() {
 
 #[test]
 fn a_dry_run_does_not_say_a_moving_tag_was_pulled() {
-    let line = "ocs  main  moving tag, re-pulled".to_string();
+    let line = "ogs  main  moving tag, re-pulled".to_string();
     assert_eq!(
         would(line.clone(), true),
-        "ocs  main  moving tag, would be re-pulled"
+        "ogs  main  moving tag, would be re-pulled"
     );
     assert_eq!(would(line.clone(), false), line);
 }

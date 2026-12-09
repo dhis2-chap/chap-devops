@@ -139,7 +139,7 @@ fn the_components_page_photographs_like_the_model_page() {
     let mut state = ProjectState::default();
     state
         .components
-        .set_enabled(crate::components::Component::Ocs, true);
+        .set_enabled(crate::components::Component::Ogs, true);
     let mut app = App::new(&registry, &state);
     app.reduce(Action::NextPage);
 
