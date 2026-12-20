@@ -29,6 +29,18 @@ pub const AMD64_PLATFORM: &str = "linux/amd64";
 /// and therefore in every rendered `compose.yml`.
 pub const API_SERVICE: &str = "chap";
 
+/// Compose service name of chap-core's worker, beside [`API_SERVICE`].
+pub const WORKER_SERVICE: &str = "worker";
+
+/// Named volume chap-core keeps its datasets in, as files the database
+/// points at. chap-core's API and worker both mount it at
+/// [`DATASETS_DATA_DIR`]; a chap-core that keeps datasets in the database has
+/// no such volume.
+pub const DATASETS_VOLUME: &str = "datasets";
+
+/// Where the API and the worker mount [`DATASETS_VOLUME`].
+pub const DATASETS_DATA_DIR: &str = "/data/datasets";
+
 /// Overlay file name for a model service: `compose.<service_id>.yml`.
 pub fn overlay_filename(service_id: &str) -> String {
     format!("compose.{service_id}.yml")

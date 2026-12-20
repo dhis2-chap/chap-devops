@@ -10,7 +10,8 @@
 //!    project as it now is - its compose file list, its components, its
 //!    credentials - and not from the one this process started with,
 //! 3. `pg_restore --clean --if-exists` into a postgres started just for this,
-//!    after `select 1` has proved the connection works,
+//!    after `select 1` has proved the connection works, then chap-core's
+//!    datasets volume emptied and refilled, when the archive holds it,
 //! 4. empty and refill each model's data volume through its init container,
 //!    then hand it back to the model's numeric uid:gid,
 //! 5. the same for each component data volume, through a busybox container,
@@ -62,6 +63,8 @@ pub struct RestoreReport {
     pub kept_credentials: Vec<String>,
     /// Whether the database was restored.
     pub database: bool,
+    /// Whether chap-core's datasets volume was refilled with it.
+    pub datasets: bool,
     /// What `pg_restore` complained about while succeeding.
     pub database_warnings: Vec<String>,
     /// Model service ids whose data volume was refilled.
@@ -130,6 +133,7 @@ pub fn run(ctx: &Ctx, args: &RestoreArgs) -> Result<()> {
         env_backup: None,
         kept_credentials: Vec::new(),
         database: false,
+        datasets: false,
         database_warnings: Vec::new(),
         models: Vec::new(),
         components: Vec::new(),
@@ -207,6 +211,12 @@ fn plan(
 ) -> RestorePlan {
     let want_files = !args.db_only;
     let want_db = !args.files_only && manifest.database.is_some();
+    let datasets = want_db
+        && manifest
+            .database
+            .as_ref()
+            .and_then(|db| db.datasets.as_ref())
+            .is_some_and(|set| members.contains(&set.path));
     let want_models = !args.files_only && !args.db_only && !args.no_models;
     let want_components = !args.files_only && !args.db_only && !args.no_components;
 
@@ -290,6 +300,7 @@ fn plan(
         project_dir: project.dir.clone(),
         files,
         database: want_db,
+        datasets,
         models,
         components,
         stop,
@@ -386,7 +397,10 @@ fn restored_line(report: &RestoreReport) -> String {
             .as_ref()
             .map(|d| d.name.as_str())
             .unwrap_or("chap-core");
-        parts.push(format!("the {name} database"));
+        match report.datasets {
+            true => parts.push(format!("the {name} database and its datasets")),
+            false => parts.push(format!("the {name} database")),
+        }
     }
     let volumes: Vec<&str> = report
         .models

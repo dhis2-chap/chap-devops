@@ -1,4 +1,5 @@
-//! Step 3: `pg_restore` into a postgres started just for this.
+//! Step 3: `pg_restore` into a postgres started just for this, then chap-core's
+//! datasets volume.
 
 use super::{RestoreReport, compose};
 use crate::backup::{self, PgRestore, Stage};
@@ -85,6 +86,52 @@ pub(super) fn restore_database(
         }
     }
     report.database = true;
+    restore_datasets(project, archive, stage, report)
+}
+
+/// Empty chap-core's datasets volume and refill it from the archive, so it
+/// holds the folders the restored dataset rows name and nothing else.
+///
+/// chap and worker are stopped by then, and the tar carries the numeric
+/// ownership it was taken with, so there is no chown step.
+fn restore_datasets(
+    project: &Project,
+    archive: &Path,
+    stage: &Stage,
+    report: &mut RestoreReport,
+) -> Result<()> {
+    let set = report
+        .plan
+        .manifest
+        .database
+        .as_ref()
+        .and_then(|db| db.datasets.clone());
+    let Some(set) = set.filter(|_| report.plan.datasets) else {
+        return Ok(());
+    };
+    let Some(prefix) = project.compose_project_name() else {
+        return Err(anyhow::anyhow!(
+            "`compose_project` is empty in `.chap-devops/project.yaml`, so the {} volume cannot \
+             be named; set it to the name the deployment runs under, then run the restore again",
+            set.volume
+        ));
+    };
+    let tar = stage.path(&set.path)?;
+    backup::tar_extract_member_to(archive, &set.path, &tar)?;
+    // A deployment that never started has no volume yet, and the one
+    // `docker run` would make has no compose labels.
+    backup::ensure_volume(&prefix, &set.volume)?;
+    let volume = format!("{prefix}_{}", set.volume);
+    let piped = backup::write_volume(&volume, &tar)?;
+    if piped.code != 0 {
+        return Err(anyhow::anyhow!(
+            "restoring the datasets into {volume} failed (exit {}): {}. The database is \
+             restored; nothing after it was, and Chap was not started",
+            piped.code,
+            backup::first_line(&piped.stderr)
+        ));
+    }
+    report.datasets = true;
     Ok(())
 }
 

@@ -1,7 +1,10 @@
 use super::capture::*;
 use super::quiesce::*;
 use super::*;
-use crate::backup::{DB_MEMBER, ManifestComponent, ManifestDatabase, ManifestModel, model_member};
+use crate::backup::{
+    DATASETS_MEMBER, DB_MEMBER, ManifestComponent, ManifestDatabase, ManifestDatasets,
+    ManifestModel, model_member,
+};
 use std::time::Duration;
 
 fn model(service_id: &str, skipped: Option<&str>) -> ManifestModel {
@@ -57,6 +60,7 @@ fn report_with(
                 name: "chap_core".into(),
                 server_version: Some("17.6".into()),
                 size_bytes: 2048,
+                datasets: None,
             }),
             models,
             components,
@@ -261,6 +265,39 @@ fn only_a_failed_read_fails_the_backup() {
 
 /// A large volume of a running service is said before the pause, because the
 /// service does not answer until the copy is done.
+#[test]
+fn the_datasets_are_a_hint_under_the_database() {
+    let mut report = report_with(true, Vec::new(), Vec::new());
+    assert!(!rendered(&report).contains("datasets"));
+
+    report.manifest.database.as_mut().unwrap().datasets = Some(ManifestDatasets {
+        path: DATASETS_MEMBER.into(),
+        volume: "datasets".into(),
+        data_dir: "/data/datasets".into(),
+        size_bytes: 4096,
+        quiesce: Some("chap paused for 0.4 s, worker paused for 0.4 s".into()),
+    });
+    let text = rendered(&report);
+    assert!(
+        text.contains(
+            "datasets: /data/datasets (4.0 KB, chap paused for 0.4 s, worker paused for 0.4 s)"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_long_pause_of_the_api_for_its_datasets_names_no_db() {
+    use super::capture::{LONG_PAUSE_BYTES, Omit, pause_warning_for};
+    let warning = pause_warning_for("chap", "x_datasets", LONG_PAUSE_BYTES, Omit::Database)
+        .expect("a large volume");
+    assert!(
+        warning.starts_with("chap is paused while chap-devops copies 1.0 GB of `x_datasets`"),
+        "{warning}"
+    );
+    assert!(warning.contains("`--no-db`"), "{warning}");
+}
+
 #[test]
 fn a_long_pause_is_said_before_it_starts() {
     use super::capture::{LONG_PAUSE_BYTES, Omit, pause_warning_for};

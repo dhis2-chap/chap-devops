@@ -89,6 +89,7 @@ fn manifest() -> Manifest {
             name: "chap_core".into(),
             server_version: Some("17.6".into()),
             size_bytes: 2048,
+            datasets: None,
         }),
         models: vec![ManifestModel {
             id: "chapkit_ewars_model".into(),
@@ -147,6 +148,32 @@ fn a_manifest_without_the_optional_parts_still_parses() {
     assert!(parsed.models.is_empty());
     assert!(parsed.components.is_empty());
     assert_eq!(parsed.content_bytes(), 0);
+}
+
+fn datasets() -> ManifestDatasets {
+    ManifestDatasets {
+        path: DATASETS_MEMBER.into(),
+        volume: "datasets".into(),
+        data_dir: "/data/datasets".into(),
+        size_bytes: 8192,
+        quiesce: Some("chap paused for 0.4 s, worker paused for 0.4 s".into()),
+    }
+}
+
+#[test]
+fn the_datasets_go_in_the_manifest_with_the_database_and_count_in_its_size() {
+    // A chap-core that keeps its datasets in the database has no volume, and
+    // its manifest has no key for it.
+    let body = render_manifest(&manifest()).unwrap();
+    assert!(!body.contains("datasets"), "{body}");
+
+    let mut with = manifest();
+    with.database.as_mut().unwrap().datasets = Some(datasets());
+    let body = render_manifest(&with).unwrap();
+    assert!(body.contains("path: db/datasets.tar"), "{body}");
+    let back = parse_manifest(&body, Path::new("/tmp/a.tar.gz")).unwrap();
+    assert_eq!(back, with);
+    assert_eq!(back.content_bytes(), 2048 + 8192 + 40960 + 4096);
 }
 
 #[test]
@@ -563,6 +590,7 @@ fn plan(start: bool, stop: Vec<&str>) -> RestorePlan {
         manifest: manifest(),
         files: vec![".env".into(), ".chap-devops/models.yaml".into()],
         database: true,
+        datasets: false,
         models: vec![PlannedModel {
             service_id: "chapkit-ewars-model".into(),
             data_dir: "/app/data".into(),
@@ -583,6 +611,23 @@ fn plan(start: bool, stop: Vec<&str>) -> RestorePlan {
         adopt_identity: false,
         shared_with: Vec::new(),
     }
+}
+
+#[test]
+fn the_plan_names_the_datasets_volume_only_when_it_refills_it() {
+    let mut planned = plan(true, vec!["chap", "worker"]);
+    planned.manifest.database.as_mut().unwrap().datasets = Some(datasets());
+    assert!(!plan_text(&planned).contains("datasets"));
+
+    planned.datasets = true;
+    let text = plan_text(&planned);
+    assert!(
+        text.contains(
+            "  database    chap_core on postgres, dropped and reloaded (pg_restore --clean \
+             --if-exists)\n  datasets    /data/datasets emptied and refilled (volume datasets)\n"
+        ),
+        "{text}"
+    );
 }
 
 #[test]

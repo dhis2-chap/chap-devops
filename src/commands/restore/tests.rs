@@ -2,8 +2,8 @@ use super::database::*;
 use super::volumes::*;
 use super::*;
 use crate::backup::{
-    DB_MEMBER, ENV_BACKUP_FILE, ManifestComponent, ManifestDatabase, ManifestModel,
-    component_member, model_member,
+    DATASETS_MEMBER, DB_MEMBER, ENV_BACKUP_FILE, ManifestComponent, ManifestDatabase,
+    ManifestDatasets, ManifestModel, component_member, model_member,
 };
 use crate::project::ProjectState;
 use std::path::PathBuf;
@@ -28,6 +28,7 @@ fn manifest() -> Manifest {
             name: "chap_core".into(),
             server_version: Some("17.6".into()),
             size_bytes: 2048,
+            datasets: None,
         }),
         models: vec![
             ManifestModel {
@@ -308,6 +309,46 @@ fn the_plan_keeps_this_deployments_identity_unless_it_is_told_not_to() {
     );
 }
 
+/// [`manifest`] from a chap-core that keeps its datasets as files.
+fn manifest_with_datasets() -> Manifest {
+    let mut with = manifest();
+    with.database.as_mut().unwrap().datasets = Some(ManifestDatasets {
+        path: DATASETS_MEMBER.into(),
+        volume: "datasets".into(),
+        data_dir: "/data/datasets".into(),
+        size_bytes: 8192,
+        quiesce: None,
+    });
+    with
+}
+
+fn plan_datasets(members: &BTreeSet<String>, flags: &[&str]) -> bool {
+    plan(
+        &project(),
+        Path::new("/backups/x.tar.gz"),
+        manifest_with_datasets(),
+        members,
+        &running(&["chap", "worker", "postgres"]),
+        None,
+        &args(flags),
+    )
+    .datasets
+}
+
+#[test]
+fn the_datasets_are_restored_with_the_database_and_only_then() {
+    let mut with = members();
+    with.insert(DATASETS_MEMBER.to_string());
+    assert!(plan_datasets(&with, &[]));
+    assert!(plan_datasets(&with, &["--db-only"]));
+    assert!(plan_datasets(&with, &["--no-models", "--no-components"]));
+    assert!(!plan_datasets(&with, &["--files-only"]));
+    // The manifest names a member the archive does not hold.
+    assert!(!plan_datasets(&members(), &[]));
+    // An archive from a chap-core that keeps its datasets in the database.
+    assert!(!plan_with(&running(&["chap", "worker"]), &[]).datasets);
+}
+
 fn report(started: bool, warnings: Vec<&str>) -> RestoreReport {
     RestoreReport {
         plan: plan_with(&running(&["chap", "worker"]), &[]),
@@ -316,6 +357,7 @@ fn report(started: bool, warnings: Vec<&str>) -> RestoreReport {
         env_backup: Some(ENV_BACKUP_FILE.to_string()),
         kept_credentials: Vec::new(),
         database: true,
+        datasets: false,
         database_warnings: warnings.into_iter().map(str::to_string).collect(),
         models: vec!["chapkit-ewars-model".into()],
         components: vec!["ogs".into()],
@@ -352,6 +394,16 @@ fn a_loaded_dhis2_dump_names_the_analytics_run() {
         ),
         "{text}"
     );
+}
+
+#[test]
+fn the_summary_says_when_the_datasets_came_back_with_the_database() {
+    let mut restored = report(true, vec![]);
+    restored.datasets = true;
+    assert!(rendered(&restored).starts_with(
+        "restored 2 files, the chap_core database and its datasets, the data of \
+             chapkit-ewars-model, ogs\n"
+    ));
 }
 
 #[test]

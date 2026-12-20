@@ -1,9 +1,15 @@
-//! The parts of a backup that come out of Docker: the database dump and one
-//! tar per model and component data volume.
+//! The parts of a backup that come out of Docker: the database dump with
+//! chap-core's datasets volume, and one tar per model and component data
+//! volume.
 
 use super::quiesce::{Quiesce, Running};
-use crate::backup::{self, DB_MEMBER, ManifestComponent, ManifestDatabase, ManifestModel, Stage};
-use crate::compose::volume_name;
+use crate::backup::{
+    self, DATASETS_MEMBER, DB_MEMBER, ManifestComponent, ManifestDatabase, ManifestDatasets,
+    ManifestModel, Stage,
+};
+use crate::compose::{
+    API_SERVICE, DATASETS_DATA_DIR, DATASETS_VOLUME, WORKER_SERVICE, volume_name,
+};
 use crate::docker;
 use crate::error::Result;
 use crate::output;
@@ -48,7 +54,73 @@ pub(super) fn dump_database(
         user,
         name,
         size_bytes: backup::file_size(&dest),
+        datasets: None,
     })
+}
+
+/// A tar of chap-core's datasets volume, read while chap and worker are held
+/// still, so no dataset is written or deleted during the read.
+///
+/// It is read right after the dump because each dataset row in the database
+/// names a folder in this volume. A dataset made between the two is a folder
+/// that no row names, which chap-core reports and leaves alone. `None` when the
+/// volume does not exist: a chap-core that keeps its datasets in the database
+/// has no such volume.
+pub(super) fn capture_datasets(
+    project: &Project,
+    stage: &Stage,
+    running: &mut Running,
+) -> Result<Option<ManifestDatasets>> {
+    let Some(prefix) = project.compose_project_name() else {
+        return Err(anyhow::anyhow!(
+            "`compose_project` is empty in `.chap-devops/project.yaml`, so the {DATASETS_VOLUME} \
+             volume cannot be named; set it to the name the deployment runs under, or pass --no-db"
+        ));
+    };
+    let volume = format!("{prefix}_{DATASETS_VOLUME}");
+    if !docker::volume_exists(&volume) {
+        return Ok(None);
+    }
+
+    let services = [API_SERVICE, WORKER_SERVICE];
+    let up: Vec<&str> = services
+        .into_iter()
+        .filter(|service| running.has(service))
+        .collect();
+    // The API is the one that stops answering, so the warning names it.
+    if up.contains(&API_SERVICE)
+        && let Some(warning) = long_pause_warning(API_SERVICE, &volume, Omit::Database)
+    {
+        output::warn(&warning);
+    }
+    let mut held: Vec<Quiesce> = services
+        .iter()
+        .map(|service| Quiesce::hold(project, service, up.contains(service)))
+        .collect();
+    let dest = stage.path(DATASETS_MEMBER)?;
+    let read = backup::read_volume(&volume, &dest);
+    let notes: Vec<String> = services
+        .iter()
+        .zip(held.iter_mut())
+        .filter_map(|(service, quiesce)| Some(format!("{service} {}", quiesce.let_go(running)?)))
+        .collect();
+    let piped = read?;
+    if piped.code != 0 {
+        let _ = std::fs::remove_file(&dest);
+        return Err(anyhow::anyhow!(
+            "reading {volume} failed (exit {}): {}. Nothing was written; fix what stopped the \
+             read, or pass --no-db to leave out the database and its datasets",
+            piped.code,
+            backup::first_line(&piped.stderr)
+        ));
+    }
+    Ok(Some(ManifestDatasets {
+        path: DATASETS_MEMBER.to_string(),
+        volume: DATASETS_VOLUME.to_string(),
+        data_dir: DATASETS_DATA_DIR.to_string(),
+        size_bytes: backup::file_size(&dest),
+        quiesce: (!notes.is_empty()).then(|| notes.join(", ")),
+    }))
 }
 
 /// What the server calls itself, for the manifest. Best effort: a backup is
@@ -331,6 +403,8 @@ pub(super) enum Omit {
     Models,
     /// `--no-components`, for a component volume.
     Components,
+    /// `--no-db`, for chap-core's datasets volume.
+    Database,
 }
 
 impl Omit {
@@ -338,6 +412,7 @@ impl Omit {
         match self {
             Omit::Models => "use `--no-models` to omit the data of every model",
             Omit::Components => "use `--no-components` to omit the volumes of every component",
+            Omit::Database => "use `--no-db` to omit the database and its datasets",
         }
     }
 }

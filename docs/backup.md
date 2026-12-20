@@ -1,9 +1,9 @@
 # Backup and restore
 
 A deployment is four things: the files in the project directory, the chap-core
-database in PostgreSQL, one data volume per model service, and the state of
-each enabled component: the `ogs` and `s3` volumes, the `dhis2_home` volume and
-a `pg_dump` of the DHIS2 database.
+database in PostgreSQL with its `datasets` volume, one data volume per model
+service, and the state of each enabled component: the `ogs` and `s3` volumes,
+the `dhis2_home` volume and a `pg_dump` of the DHIS2 database.
 `chap-devops backup create` puts all four into one `tar.gz`, and
 `chap-devops backup restore` puts them back.
 
@@ -25,6 +25,9 @@ chap-devops-backup-<project>-<YYYYMMDD-HHMMSS>.tar.gz
   files/                     .env, .chap-devops/**, ogs/**, dhis2/** and every
                              compose*.yml at the project root
   db/chap_core.dump          pg_dump in the custom format (-Fc)
+  db/datasets.tar            chap-core's datasets volume: the folders the
+                             dataset rows in the dump name. Only when the
+                             deployment has the volume
   models/<service_id>.tar    one model's data directory, as tar saw it
   components/<name>.tar      one component volume, likewise: ogs, s3 and
                              dhis2-home
@@ -173,6 +176,18 @@ stopped and started instead (`stopped for 6.0 s`), and where neither works the
 read goes ahead with a warning. The database needs none of this: `pg_dump`
 reads one transactional snapshot, however busy chap-core is while it runs.
 
+**chap-core's datasets.** A chap-core that stores its datasets as files keeps
+them in the `datasets` volume, which the API and the worker both mount at
+`/data/datasets`. Each dataset row in the database names its folder there, so
+the volume goes into the archive with the dump, as `db/datasets.tar`, and
+`--no-db` leaves out both. chap-devops reads the volume right after the dump,
+through a `busybox` container, with `chap` and `worker` paused, so no dataset is
+written or deleted during the read. A dataset made between the dump and the
+read is a folder that no row names. chap-core reports such a folder and leaves
+it alone. A chap-core that keeps its datasets in the database has no
+`datasets` volume, and the backup reads nothing more. If the read fails, the
+backup writes no archive and exits non-zero, as it does when `pg_dump` fails.
+
 **A large volume means a long pause.** A paused service does not answer.
 Before chap-devops pauses a running model or component service for a volume of 1 GiB
 or more, it warns. The warning for a model ends with `` or use `--no-models` to
@@ -266,7 +281,10 @@ Then, in order:
 3. postgres is started on its own (`docker compose up -d postgres`) if it is not
    up; once `docker compose ps` reports it healthy, `psql -tAc 'select 1'` has
    to answer before anything is dropped, and then the dump goes in through
-   `pg_restore --clean --if-exists --no-owner`,
+   `pg_restore --clean --if-exists --no-owner`. When the archive holds
+   `db/datasets.tar`, the `datasets` volume is then emptied and refilled
+   through a `busybox` container, so it holds the folders that the restored
+   rows name and nothing else,
 4. each model's data directory is emptied, hidden files included, and refilled
    through its init
    container, then chowned back to the model's numeric uid:gid (busybox resolves

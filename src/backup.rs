@@ -55,6 +55,8 @@ pub const MANIFEST_MEMBER: &str = "manifest.yaml";
 pub const FILES_MEMBER: &str = "files";
 /// Archive member holding the database dump.
 pub const DB_MEMBER: &str = "db/chap_core.dump";
+/// Archive member holding chap-core's datasets volume, beside the dump.
+pub const DATASETS_MEMBER: &str = "db/datasets.tar";
 /// Archive member holding the model data tars.
 pub const MODELS_MEMBER: &str = "models";
 /// Archive member holding the component data tars.
@@ -125,8 +127,9 @@ impl Manifest {
 
     /// Bytes the archive holds before compression.
     pub fn content_bytes(&self) -> u64 {
-        self.database.as_ref().map_or(0, |d| d.size_bytes)
-            + self.models.iter().map(|m| m.size_bytes).sum::<u64>()
+        self.database.as_ref().map_or(0, |d| {
+            d.size_bytes + d.datasets.as_ref().map_or(0, |set| set.size_bytes)
+        }) + self.models.iter().map(|m| m.size_bytes).sum::<u64>()
             + self.components.iter().map(|c| c.size_bytes).sum::<u64>()
     }
 }
@@ -144,6 +147,29 @@ pub struct ManifestDatabase {
     #[serde(default)]
     pub server_version: Option<String>,
     pub size_bytes: u64,
+    /// chap-core's datasets volume, read after the dump. `None` when the
+    /// deployment has no such volume: a chap-core that keeps its datasets in
+    /// the database, or one that has never started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub datasets: Option<ManifestDatasets>,
+}
+
+/// chap-core's datasets volume in an archive. It belongs to the database:
+/// each dataset row names a folder in it, so the two are taken and put back
+/// together.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ManifestDatasets {
+    /// Archive member, always [`DATASETS_MEMBER`].
+    pub path: String,
+    /// Named volume, without the compose project prefix.
+    pub volume: String,
+    /// Where the API and the worker mount it.
+    pub data_dir: String,
+    pub size_bytes: u64,
+    /// How chap and worker were held still while the volume was read, when
+    /// they were running: `chap paused for 0.4 s, worker paused for 0.4 s`.
+    #[serde(default)]
+    pub quiesce: Option<String>,
 }
 
 /// One enabled model, as the backup found it.
