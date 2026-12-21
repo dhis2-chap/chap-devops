@@ -188,7 +188,9 @@ fn mlproject_run_serves_an_r_model_in_the_tidyverse_image() {
 
     let calls = std::fs::read_to_string(&log).unwrap();
     assert!(
-        calls.contains("pull ghcr.io/dhis2-chap/chapkit-r-tidyverse-cli:latest"),
+        calls.contains(
+            r#"{"services":{"pull":{"image":"ghcr.io/dhis2-chap/chapkit-r-tidyverse-cli:latest"}}}"#
+        ),
         "{calls}"
     );
     let args = chap_run(&log);
@@ -258,7 +260,7 @@ fn mlproject_run_takes_a_short_name_or_a_local_image() {
     .assert()
     .success();
     let calls = std::fs::read_to_string(&log).unwrap();
-    assert!(!calls.contains("pull "), "{calls}");
+    assert!(!calls.contains("chap-devops-pull"), "{calls}");
     assert!(
         chap_run(&log)
             .join(" ")

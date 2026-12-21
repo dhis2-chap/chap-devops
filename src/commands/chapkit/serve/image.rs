@@ -157,14 +157,10 @@ pub(super) fn ensure_image(image: &str) -> Result<()> {
         return Ok(());
     }
     output::notice(&format!("pulling {image}, which this docker does not have"));
-    let mut args: Vec<String> = vec!["pull".to_string()];
-    if amd64_only(image) {
-        args.extend(["--platform", crate::compose::AMD64_PLATFORM].map(str::to_string));
-    }
-    args.push(image.to_string());
-    match docker::run_plain(&args)? {
-        0 => Ok(()),
-        _ => Err(ChapError::Usage(format!(
+    let platform = amd64_only(image).then_some(crate::compose::AMD64_PLATFORM);
+    match docker::pull_image_for(image, platform) {
+        true => Ok(()),
+        false => Err(ChapError::Usage(format!(
             "this docker does not have {image}, and could not pull it; check the name, or build \
              it first with `docker build -t {image} .`"
         ))

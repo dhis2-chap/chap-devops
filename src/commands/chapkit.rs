@@ -118,6 +118,7 @@ pub fn run(ctx: &Ctx, args: &ChapkitArgs) -> Result<()> {
         args: chapkit_args.clone(),
     };
     let roots: Vec<PathBuf> = std::iter::once(cwd.clone()).chain(mounts).collect();
+    crate::commands::chap::pull_missing(ctx, &spec.image)?;
     let before = Snapshot::take(&roots, &[]);
     let code = docker::run_plain(&plan::docker_args(&spec))?;
     let written = before.written(&Snapshot::take(&roots, &[]));

@@ -13,7 +13,8 @@ use tempfile::TempDir;
 /// `$CHAP_EXIT`, the way chap does when it writes a file. The chapkit probe
 /// exits `$PROBE_EXIT`; compose lists `$RUNNING` as running, and
 /// `$SERVICES` as its services. Any other image is local when `$IMAGE_HERE`
-/// is set, and `pull` exits `$PULL_EXIT`.
+/// is set, and a pull exits `$PULL_EXIT`: `docker pull`, or the compose pull
+/// of the file on stdin, which goes into the log.
 pub(crate) fn fake_docker() -> (TempDir, PathBuf, PathBuf) {
     let temp = tempfile::tempdir().expect("a directory for the fake docker");
     let bin = temp.path().join("bin");
@@ -37,6 +38,8 @@ pub(crate) fn fake_docker() -> (TempDir, PathBuf, PathBuf) {
          'run --rm --platform'*) exit \"${{PROBE_EXIT:-0}}\";;\n\
          run*) echo \"hints=$DOCKER_CLI_HINTS\" >> '{log}'; \
          [ -n \"$WRITE\" ] && touch \"$WRITE\"; exit \"${{CHAP_EXIT:-0}}\";;\n\
+         'compose -p chap-devops-pull -f - pull') cat >> '{log}'; echo >> '{log}'; \
+         exit \"${{PULL_EXIT:-0}}\";;\n\
          compose*' ps --format json'*) [ -n \"$RUNNING\" ] && \
          printf '{{\"Service\":\"%s\",\"State\":\"running\"}}\\n' \"$RUNNING\"; exit 0;;\n\
          compose*' config --services'*) printf '%s\\n' $SERVICES; exit 0;;\n\
@@ -115,6 +118,71 @@ fn a_command_without_a_model_runs_in_the_core_image_and_names_what_it_wrote() {
     assert!(
         stderr.contains("chap finished; it wrote x.html"),
         "{stderr}"
+    );
+}
+
+/// An image this docker does not have is pulled before the run, through
+/// compose, and a pull that fails stops before `docker run`.
+///
+/// Without `--offline`, which [`chap_in`] always gives: with it, nothing is
+/// pulled. The tag is given, so no release is asked for.
+#[test]
+fn a_missing_image_is_pulled_before_the_run() {
+    let sandbox = Sandbox::new();
+    let work = workdir(&sandbox);
+    let (_temp, bin, log) = fake_docker();
+    let online = || {
+        let mut cmd =
+            assert_cmd::Command::cargo_bin("chap-devops").expect("the chap-devops binary is built");
+        cmd.env("CHAP_DEVOPS_CACHE_DIR", sandbox.cache.path())
+            .env("CHAP_DEVOPS_DATA_DIR", sandbox.cache.path().join("data"))
+            .env("CHAP_DEVOPS_GITHUB_API", "http://127.0.0.1:1")
+            .env(
+                "PATH",
+                format!(
+                    "{}:{}",
+                    bin.display(),
+                    std::env::var("PATH").unwrap_or_default()
+                ),
+            )
+            .current_dir(&work)
+            .args(["chap", "--tag", "v2.3.1", "eval", "--help"]);
+        cmd
+    };
+
+    online().assert().success();
+    let calls = std::fs::read_to_string(&log).unwrap();
+    let pull = calls
+        .find(r#"{"services":{"pull":{"image":"ghcr.io/dhis2-chap/chap-core:v2.3.1","platform":"linux/amd64"}}}"#)
+        .unwrap_or_else(|| panic!("no pull in:\n{calls}"));
+    let run = calls.find("run --rm -i").expect("a run");
+    assert!(pull < run, "{calls}");
+
+    // A pull that fails is said as such, and nothing runs.
+    std::fs::write(&log, "").unwrap();
+    online()
+        .env("PULL_EXIT", "1")
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains(
+            "could not pull ghcr.io/dhis2-chap/chap-core:v2.3.1; the message from docker is above",
+        ));
+    assert!(
+        !std::fs::read_to_string(&log)
+            .unwrap()
+            .contains("run --rm -i")
+    );
+
+    // An image that is here is not pulled, and with --offline nothing is.
+    std::fs::write(&log, "").unwrap();
+    online().env("CORE_HERE", "1").assert().success();
+    chap_with_docker(&sandbox, &work, &bin, &["chap", "eval", "--help"])
+        .assert()
+        .success();
+    assert!(
+        !std::fs::read_to_string(&log)
+            .unwrap()
+            .contains("chap-devops-pull")
     );
 }
 

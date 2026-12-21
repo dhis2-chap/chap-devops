@@ -8,6 +8,7 @@
 pub(crate) mod files;
 mod place;
 pub(crate) mod plan;
+mod pull;
 mod start;
 
 use crate::cli::{ChapArgs, ChapImage, ModelRunArgs, PortArg};
@@ -19,6 +20,7 @@ use crate::project::Project;
 use files::Snapshot;
 use place::{Place, keeps_running, loopback_refusal};
 use plan::{ModelKind, RunSpec};
+pub(crate) use pull::{pull_missing, pull_moving_tag};
 use start::{Model, Started};
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -215,6 +217,7 @@ pub fn run(ctx: &Ctx, args: &ChapArgs) -> Result<()> {
     };
 
     let roots: Vec<PathBuf> = std::iter::once(cwd.clone()).chain(mounts).collect();
+    pull_missing(ctx, &spec.image)?;
     let before = Snapshot::take(&roots, &outputs);
     let code = docker::run_plain(&plan::docker_args(&spec))?;
     let written = before.written(&Snapshot::take(&roots, &outputs));
@@ -393,25 +396,6 @@ fn set_model_name(args: &mut [String], url: &str) {
             *arg = format!("--model-name={url}");
             return;
         }
-    }
-}
-
-/// Pull `reference` before the run when [`plan::pulls_first`] says so.
-///
-/// A failed pull is a warning, not an error: the image this machine has may
-/// still run, and if there is none, `docker run` says so itself.
-pub(crate) fn pull_moving_tag(ctx: &Ctx, asked: Option<&str>, reference: &str) {
-    if !plan::pulls_first(asked, ctx.registry.offline) {
-        return;
-    }
-    output::notice(&format!(
-        "pulling {reference}: the tag moves, and the image on this machine can be old"
-    ));
-    if !docker::pull_image(reference) {
-        output::warn(&format!(
-            "could not pull {reference}; the run uses the image on this machine, which can be              old; run `docker pull --platform {} {reference}` to see why",
-            crate::compose::AMD64_PLATFORM
-        ));
     }
 }
 
