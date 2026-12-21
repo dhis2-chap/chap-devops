@@ -8,7 +8,7 @@ use crate::commands::Ctx;
 use crate::error::{ChapError, Result};
 use crate::output::{Out, Report};
 use crate::project::{EnabledModel, Project};
-use crate::registry::{AssessedStatus, Channel, Kind, Model};
+use crate::registry::{AssessedStatus, Channel, Kind, Model, VersionStatus};
 
 mod detail;
 
@@ -27,8 +27,13 @@ struct ModelRow {
     /// What that colour means, the way the table prints it. The colour stays
     /// the stable thing to match; this is what a human reads.
     assessed_status_label: &'static str,
-    /// Version the `stable` channel points at.
-    stable: String,
+    /// The marketplace review of the version `models enable` takes:
+    /// `verified`, `unverified`, ... `null` for a model this deployment added
+    /// itself.
+    review: Option<VersionStatus>,
+    /// Version the `stable` channel points at; `None` when no version is
+    /// verified yet.
+    stable: Option<String>,
     /// Version the `latest` channel points at.
     latest: String,
     /// Whether this project has the model enabled at all.
@@ -36,7 +41,8 @@ struct ModelRow {
     /// Host port in this deployment; `null` both for a model that is not enabled
     /// and for one that publishes none (`enabled` tells the two apart).
     enabled_port: Option<u16>,
-    /// Deployable image reference for the stable channel.
+    /// Deployable image reference of the version `models enable` takes: the
+    /// stable one, or the latest one when there is no stable one.
     image: String,
     requires_geo: bool,
     /// Whether the entry is this deployment's own rather than the
@@ -198,13 +204,17 @@ fn row(model: &Model, enabled: Option<&EnabledModel>) -> ModelRow {
         kind: model.kind,
         assessed_status: model.assessed_status,
         assessed_status_label: model.assessed_status.label(),
+        review: model.review(),
         stable: model.channels.stable.clone(),
         latest: model.channels.latest.clone(),
         enabled: enabled.is_some(),
         enabled_port: enabled.and_then(|e| e.host_port),
         // Falling back to the tagless reference keeps the column useful even
         // if a channel points at a version the file no longer lists.
-        image: channel_image(model, Channel::Stable).unwrap_or_else(|| model.source.image.clone()),
+        image: model
+            .version(model.default_version())
+            .map(|v| model.image_ref(v))
+            .unwrap_or_else(|| model.source.image.clone()),
         requires_geo: model.compatibility.requires_geo,
         manual: model.manual,
     }
@@ -212,7 +222,7 @@ fn row(model: &Model, enabled: Option<&EnabledModel>) -> ModelRow {
 
 fn table(out: &Out, rows: &[ModelRow], with_kind: bool) -> String {
     let mut headers = vec![
-        "ID", "SERVICE", "NAME", "STATUS", "STABLE", "LATEST", "PORT",
+        "ID", "SERVICE", "NAME", "STATUS", "REVIEW", "STABLE", "LATEST", "PORT",
     ];
     if with_kind {
         headers.push("KIND");
@@ -225,7 +235,8 @@ fn table(out: &Out, rows: &[ModelRow], with_kind: bool) -> String {
                 r.service_id.clone(),
                 r.display_name.clone(),
                 status_cell(out, r.assessed_status),
-                r.stable.clone(),
+                review_cell(out, r.review),
+                r.stable.clone().unwrap_or_else(|| out.dim("-")),
                 out.dim(&r.latest),
                 port_cell(out, r),
             ];
@@ -264,6 +275,17 @@ fn status_cell(out: &Out, status: AssessedStatus) -> String {
     }
 }
 
+/// The REVIEW cell: the marketplace review of the version `models enable`
+/// takes. A model this deployment added itself has none.
+fn review_cell(out: &Out, review: Option<VersionStatus>) -> String {
+    match review {
+        Some(VersionStatus::Verified) => out.ok("verified"),
+        Some(VersionStatus::Yanked) => out.bad("yanked"),
+        Some(other) => out.warn(other.label()),
+        None => out.dim("-"),
+    }
+}
+
 /// The KIND cell: `manual` for a model this deployment defines itself, and
 /// otherwise what the marketplace calls the entry.
 fn row_kind(row: &ModelRow) -> &'static str {
@@ -284,10 +306,7 @@ fn kind_label(kind: Kind) -> &'static str {
 }
 
 fn channel_image(model: &Model, channel: Channel) -> Option<String> {
-    let wanted = match channel {
-        Channel::Stable => &model.channels.stable,
-        Channel::Latest => &model.channels.latest,
-    };
+    let wanted = model.channel_version(channel)?;
     model.version(wanted).map(|v| model.image_ref(v))
 }
 

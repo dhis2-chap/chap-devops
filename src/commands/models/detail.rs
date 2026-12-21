@@ -85,10 +85,10 @@ pub(super) fn info_lines(detail: &ModelDetail, lines: &mut Report) {
 
 /// The STATUS cell of one version in `models info`.
 fn version_status_cell(out: &Out, status: VersionStatus) -> String {
-    let label = version_status_label(status);
+    let label = status.label();
     match status {
         VersionStatus::Verified => out.ok(label),
-        VersionStatus::Unstable => out.warn(label),
+        VersionStatus::Unverified | VersionStatus::Unstable => out.warn(label),
         VersionStatus::Deprecated => out.warn(label),
         VersionStatus::Yanked => out.bad(label),
     }
@@ -174,7 +174,10 @@ pub(super) fn render_info(out: &Out, detail: &ModelDetail) -> String {
             ("repository", m.source.repository.clone()),
             (
                 "image",
-                channel_line(detail.image_stable.as_deref(), &m.channels.stable),
+                match m.channels.stable.as_deref() {
+                    Some(stable) => channel_line(detail.image_stable.as_deref(), stable),
+                    None => "none: no version is verified yet".to_string(),
+                },
             ),
             (
                 "latest",
@@ -198,7 +201,8 @@ pub(super) fn render_info(out: &Out, detail: &ModelDetail) -> String {
                 "channels",
                 marketplace(format!(
                     "stable {}, latest {}",
-                    m.channels.stable, m.channels.latest
+                    m.channels.stable.as_deref().unwrap_or("none"),
+                    m.channels.latest
                 )),
             ),
             ("maintainers", m.maintainers.join(", ")),
@@ -325,15 +329,6 @@ pub(super) fn indent_block(text: &str, spaces: usize) -> String {
             }
         })
         .collect()
-}
-
-fn version_status_label(status: VersionStatus) -> &'static str {
-    match status {
-        VersionStatus::Verified => "verified",
-        VersionStatus::Unstable => "unstable",
-        VersionStatus::Deprecated => "deprecated",
-        VersionStatus::Yanked => "yanked",
-    }
 }
 
 fn yes_no(value: bool) -> &'static str {

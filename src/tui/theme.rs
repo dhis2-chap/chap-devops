@@ -194,7 +194,9 @@ impl Theme {
     pub fn version_style(&self, status: VersionStatus) -> Style {
         match status {
             VersionStatus::Verified => self.ok_style(),
-            VersionStatus::Unstable | VersionStatus::Deprecated => self.warn_style(),
+            VersionStatus::Unverified | VersionStatus::Unstable | VersionStatus::Deprecated => {
+                self.warn_style()
+            }
             VersionStatus::Yanked => self.bad_style().add_modifier(Modifier::CROSSED_OUT),
         }
     }

@@ -546,7 +546,7 @@ fn a_pin_off_the_channels_resolves_to_the_pin_until_a_channel_is_picked() {
     let older = model
         .versions
         .iter()
-        .find(|v| v.version != model.channels.stable)
+        .find(|v| model.channels.stable.as_deref() != Some(v.version.as_str()))
         .expect("ewars has an older version");
     state.models.get_mut(EWARS).unwrap().version = older.version.clone();
     let mut app = App::new(&registry, &state);

@@ -127,11 +127,11 @@ chap-devops models info chapkit_simple_multistep_model
 ```
 
 ```text
-ID                                SERVICE                           NAME                STATUS        STABLE  LATEST  PORT
-chapkit_simple_multistep_model    chapkit-simple-multistep-model    Simple Multistep    limited data  0.1.2   0.1.2   via chap-core
-auto_arima_chapkit                auto-arima-chapkit                Auto-ARIMA          experimental  1.0.2   1.0.2   -
-chapkit_ghr_model                 chapkit-ghr-model                 GHRmodel            experimental  0.1.3   0.1.3   -
-chapkit_rwanda_malaria_bym_model  chapkit-rwanda-malaria-bym-model  Rwanda Malaria BYM  not for use   0.1.3   0.1.3   -
+ID                                SERVICE                           NAME                STATUS        REVIEW    STABLE  LATEST  PORT
+chapkit_simple_multistep_model    chapkit-simple-multistep-model    Simple Multistep    limited data  verified  0.1.2   0.1.2   via chap-core
+auto_arima_chapkit                auto-arima-chapkit                Auto-ARIMA          experimental  verified  1.0.2   1.0.2   -
+chapkit_ghr_model                 chapkit-ghr-model                 GHRmodel            experimental  verified  0.1.3   0.1.3   -
+chapkit_rwanda_malaria_bym_model  chapkit-rwanda-malaria-bym-model  Rwanda Malaria BYM  not for use   verified  0.1.3   0.1.3   -
 
 4 listed, 1 enabled in this deployment
 ```
@@ -140,6 +140,9 @@ Every listing is in the same order: by `STATUS`, from the models that have
 been validated down to the ones nobody should run, and by name inside each
 step of that scale. Starters come after models when `--all` or `--starters`
 asks for them, and a search narrows the catalogue without reordering it.
+
+`REVIEW` is the marketplace review of the version `chap-devops models enable`
+takes; see [What the REVIEW column means](#what-the-review-column-means).
 
 The `PORT` column is the host port a model publishes, `via chap-core` for one
 this project enables without a host port of its own - chap-core's proxy is
@@ -182,6 +185,27 @@ Both `ID` forms work everywhere an id is taken: the marketplace id
 (`chapkit-simple-multistep-model`, with hyphens, which is also the Compose service name
 and the DNS name).
 
+
+## What the REVIEW column means
+
+`REVIEW` is the marketplace verdict on one version: whether its maintainers
+reviewed the code. It says nothing about the quality of the forecasts. That is
+`STATUS`, the author's own word.
+
+| Review | What the marketplace did |
+| --- | --- |
+| `verified` | Three maintainers reviewed the code of this version and approved it. |
+| `unverified` | One maintainer listed the version without a review of its code. |
+| `deprecated`, `yanked` | The version lost its review. `chap-devops models enable` does not take a yanked version. |
+| `-` | A model that this deployment added with `chap-devops models add`. The marketplace did not review it. |
+
+The column is for the version that `chap-devops models enable ID` takes: the
+`stable` one, or the `latest` one when the model has no stable version. A
+model with no verified version has no stable version, and its `STABLE` cell
+is `-`. Enabling it without a channel stops with `` `ID` has no verified
+version yet, so it has no stable channel; pass `--channel latest` to enable
+the unverified VERSION ``. Do what the message says if you accept code that
+nobody reviewed. `--json` carries the column as `review`.
 ## Enabling and disabling
 
 ```sh
@@ -1273,9 +1297,9 @@ Both listings mark these entries, because a local definition is not a reviewed
 catalogue entry:
 
 ```text
-ID                                SERVICE                           NAME                            STATUS        STABLE       LATEST       PORT           KIND
-chapkit_simple_multistep_model    chapkit-simple-multistep-model    Simple Multistep                limited data  0.1.2        0.1.2        via chap-core  model
-chapkit_simple_multistep_model_2  chapkit-simple-multistep-model-2  chapkit_simple_multistep_model  not for use   sha-10b2bc7  sha-10b2bc7  via chap-core  manual
+ID                                SERVICE                           NAME                            STATUS        REVIEW    STABLE       LATEST       PORT           KIND
+chapkit_simple_multistep_model    chapkit-simple-multistep-model    Simple Multistep                limited data  verified  0.1.2        0.1.2        via chap-core  model
+chapkit_simple_multistep_model_2  chapkit-simple-multistep-model-2  chapkit_simple_multistep_model  not for use   -         sha-10b2bc7  sha-10b2bc7  via chap-core  manual
 ```
 
 `chap-devops models info chapkit_simple_multistep_model_2` says the same in its own words - a
@@ -1371,8 +1395,11 @@ forecast horizon and the service user - is behind `i`.
 The first column is the cursor, the second what the row will be: `✓` for a
 model this deployment runs, `+` for one you have switched on, `-` for one you
 have switched off. `STATUS` is the author's own chapkit assessment, the same
-five words [the table above](#what-the-status-column-means) explains; `VERSION`
-is what the row's channel resolves to; and `PORT` is how the model is reached.
+five words [the table above](#what-the-status-column-means) explains; `REVIEW`
+is the marketplace review of the version on the row, as
+[its table](#what-the-review-column-means) explains, and appears when the
+terminal is wide enough to keep the `ID` column readable; `VERSION` is what
+the row's channel resolves to; and `PORT` is how the model is reached.
 A `KIND` column appears when the list holds something that is not a plain
 marketplace model: a starter, or an entry `chap-devops models add` created. The
 rows are in the same maturity order `chap-devops models list` uses, with starters
