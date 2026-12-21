@@ -174,6 +174,22 @@ pub fn run(ctx: &Ctx, args: &StatusArgs) -> Result<()> {
         })
     });
     report.api_starting = chap_starting;
+    // A chap-core container that is stopped or not there is `not running`, the
+    // word a component in the same state gets; `down` is a container that runs
+    // and does not answer.
+    let chap_stopped = args.url.is_none()
+        && !report.chap_core_elsewhere
+        && containers.as_deref().is_some_and(|containers| {
+            !containers.iter().any(|c| {
+                c.service == crate::compose::API_SERVICE
+                    && (c.is_running() || c.state.eq_ignore_ascii_case("paused"))
+            })
+        });
+    if chap_stopped && let ApiHealth::Down { error } = &report.api {
+        report.api = ApiHealth::NotRunning {
+            error: error.clone(),
+        };
+    }
     // A chap-core of this deployment that has no container at all has no
     // log to read either, so the error names `chap-devops up` instead.
     let chap_absent = args.url.is_none()
@@ -218,18 +234,19 @@ pub fn run(ctx: &Ctx, args: &StatusArgs) -> Result<()> {
         // The single error line for an API that is not answering as
         // chap-core. Under --json the report already carries it, and a second
         // document on stdout would break single-document parsers.
-        ApiHealth::Down { .. } if ctx.out.json => std::process::exit(1),
+        ApiHealth::Down { .. } | ApiHealth::NotRunning { .. } if ctx.out.json => {
+            std::process::exit(1)
+        }
         // Not "not responding": something did respond, and the sentence says
         // whose it was and how to swap.
-        ApiHealth::Down { .. } if report.api_elsewhere.is_some() => Err(anyhow::anyhow!(
-            report.api_elsewhere.clone().unwrap_or_default()
+        ApiHealth::Down { .. } | ApiHealth::NotRunning { .. } if report.api_elsewhere.is_some() => {
+            Err(anyhow::anyhow!(
+                report.api_elsewhere.clone().unwrap_or_default()
+            ))
+        }
+        ApiHealth::Down { error } | ApiHealth::NotRunning { error } => Err(anyhow::anyhow!(
+            down_message(&report, error, chap_starting, chap_absent)
         )),
-        ApiHealth::Down { error } => Err(anyhow::anyhow!(down_message(
-            &report,
-            error,
-            chap_starting,
-            chap_absent
-        ))),
         ApiHealth::Rejected { .. } if ctx.out.json => std::process::exit(1),
         ApiHealth::Rejected { error } => Err(anyhow::anyhow!(
             "chap-core at {} is up and did not accept the API token: {error}",
@@ -340,12 +357,7 @@ fn service_lines(report: &StatusReport, out: &Out) -> String {
     let pad = |name: &str| " ".repeat(width.saturating_sub(name.chars().count()));
     // The STATE column the same way: measured on what is printed, so `up`
     // under `starting` leaves the addresses in one column.
-    let api_state = api_cell(
-        out,
-        &report.api,
-        report.api_container_unhealthy(),
-        report.api_starting,
-    );
+    let api_state = api_cell(out, report);
     let states: Vec<String> = report
         .components
         .iter()
@@ -484,11 +496,15 @@ fn rows(report: &StatusReport, out: &Out) -> String {
 /// A container that is up and failing its healthcheck is a different answer
 /// from a port nobody is listening on, and it is the one that says where to
 /// look: the container is there, and it is the container that is wrong.
-fn api_cell(out: &Out, api: &ApiHealth, unhealthy: bool, starting: bool) -> String {
-    match (api, unhealthy) {
+///
+/// A container that is stopped or not there is `not running`, as for a
+/// component; `down` is a container that runs and does not answer.
+fn api_cell(out: &Out, report: &StatusReport) -> String {
+    match (&report.api, report.api_container_unhealthy()) {
         (ApiHealth::Up { .. }, _) => out.ok("up"),
         (ApiHealth::Rejected { .. }, _) => out.bad("up, token rejected"),
-        (ApiHealth::Down { .. }, false) if starting => out.warn("starting"),
+        (ApiHealth::Down { .. }, false) if report.api_starting => out.warn("starting"),
+        (ApiHealth::NotRunning { .. }, _) => out.bad("not running"),
         (_, true) => out.bad("down (container unhealthy)"),
         (_, false) => out.bad("down"),
     }

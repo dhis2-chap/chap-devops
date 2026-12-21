@@ -526,17 +526,17 @@ fn nothing_running_still_lists_the_components_a_deployment_has() {
     use crate::status::ComponentState::NotRunning;
 
     let report = StatusReport {
-        api: ApiHealth::Down {
+        api: ApiHealth::NotRunning {
             error: "connection refused".to_string(),
         },
         components: vec![component("ogs", NotRunning, "http://localhost:9000")],
         ..up(Vec::new(), &[], &[])
     };
     let text = not_running(&report, &Out::default());
-    // The STATE column is as wide as its widest cell, so the addresses
-    // line up under each other.
+    // The same word for chap-core as for a component with no container, and
+    // the STATE column as wide as its widest cell.
     assert!(
-        text.starts_with("chap-core   down          http://localhost:8000"),
+        text.starts_with("chap-core   not running   http://localhost:8000"),
         "{text}"
     );
     assert!(
@@ -547,6 +547,31 @@ fn nothing_running_still_lists_the_components_a_deployment_has() {
     // The models are left out: nothing can have registered with a
     // chap-core that has never started.
     assert!(!text.contains("MODEL"), "{text}");
+}
+
+/// `down` is a chap-core container that runs and does not answer; one that
+/// is stopped or not there is `not running`, as for a component.
+#[test]
+fn chap_core_is_down_only_when_its_container_runs() {
+    let mut report = StatusReport {
+        api: ApiHealth::Down {
+            error: "connection refused".to_string(),
+        },
+        ..up(Vec::new(), &[], &[])
+    };
+    let out = Out::default();
+    assert_eq!(api_cell(&out, &report), "down");
+    // A container that started moments ago is starting.
+    report.api_starting = true;
+    assert_eq!(api_cell(&out, &report), "starting");
+    report.api = ApiHealth::NotRunning {
+        error: "connection refused".to_string(),
+    };
+    assert_eq!(api_cell(&out, &report), "not running");
+    // `--json` has the same word as a component in that state.
+    let json = serde_json::to_value(&report.api).expect("the API state as JSON");
+    assert_eq!(json["state"], "not-running");
+    assert_eq!(json["error"], "connection refused");
 }
 
 /// The verdict of a deployment without chap-core is its components. Without
