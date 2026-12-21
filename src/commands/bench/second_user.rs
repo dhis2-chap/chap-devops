@@ -48,14 +48,25 @@ pub struct SecondUser {
 
 impl SecondUser {
     /// Start asking, with `started` as the start of the run.
+    ///
+    /// Returns when the first request has started, so even a run shorter
+    /// than [`EVERY`] has one request in its first phase. A thread that the
+    /// system starts late would otherwise miss the phase, or the whole run.
     pub fn start(api: Api, started: Instant) -> SecondUser {
         let stop = Arc::new(AtomicBool::new(false));
+        let (first, first_started) = std::sync::mpsc::channel::<()>();
         let thread = {
             let stop = stop.clone();
             std::thread::spawn(move || {
                 let mut requests = Vec::new();
-                while !stop.load(Ordering::Relaxed) {
+                let mut first = Some(first);
+                loop {
                     let at = started.elapsed().as_secs_f64();
+                    if let Some(first) = first.take() {
+                        let _ = first.send(());
+                    } else if stop.load(Ordering::Relaxed) {
+                        break;
+                    }
                     let sent = Instant::now();
                     let ok = matches!(api.send("GET", PATH, None), Ok(a) if a.is_success());
                     requests.push(Request {
@@ -70,6 +81,8 @@ impl SecondUser {
                 requests
             })
         };
+        // An error means the thread is gone; `finish` gets what it has.
+        let _ = first_started.recv();
         SecondUser { stop, thread }
     }
 
@@ -83,12 +96,15 @@ impl SecondUser {
     }
 }
 
-/// What each phase saw, from the requests that started in it.
+/// What each phase saw, from the requests that started in it. The first
+/// phase also takes the requests that started before it: the second user
+/// starts before the run marks its first phase.
 pub fn summarize(requests: &[Request], phases: &[(String, f64)]) -> Vec<Phase> {
     phases
         .iter()
         .enumerate()
         .map(|(i, (name, from))| {
+            let from = if i == 0 { &f64::NEG_INFINITY } else { from };
             let to = phases.get(i + 1).map_or(f64::INFINITY, |(_, t)| *t);
             let inside: Vec<&Request> = requests
                 .iter()

@@ -316,4 +316,15 @@ fn the_second_user_sees_each_phase_from_the_requests_that_started_in_it() {
         line(&seen[0]),
         "second user, import: 3 requests of configured-models, p50 20 ms, p95 4.00 s, max 4.00 s, 1 failed"
     );
+
+    // The second user starts before the run marks its first phase, so a
+    // request from before that mark is the first phase's, not nobody's.
+    let early = vec![request(0.0001, 10.0, true)];
+    let phases = vec![
+        ("import".to_string(), 0.001),
+        ("backtests".to_string(), 0.02),
+    ];
+    let seen = summarize(&early, &phases);
+    assert_eq!(seen[0].requests, 1);
+    assert_eq!(seen[1].requests, 0);
 }
