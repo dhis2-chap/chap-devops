@@ -179,6 +179,27 @@ fn the_failed_up_names_the_service_behind_the_container() {
     );
 }
 
+/// The same failure as compose draws it with `--progress tty`, cursor moves
+/// and colours included, as `up` keeps it once the escapes are removed.
+#[test]
+fn a_failed_up_drawn_in_place_names_the_same_service() {
+    let drawn = concat!(
+        "\x1b[?25l\x1b[2K[+] up 2/2\n",
+        "\x1b[2K \x1b[33m\u{2834}\x1b[0m Container trap-a-1ab2c3-chap-1  Waiting  \x1b[34m1.6s\x1b[0m\n",
+        "\x1b[?25h\x1b[?25l\x1b[2A\x1b[0G\x1b[2K[+] up 2/2\n",
+        "\x1b[2K \x1b[32m\u{2714}\x1b[0m Container trap-a-1ab2c3-postgres-1  \x1b[32mHealthy\x1b[0m\n",
+        "\x1b[2K \x1b[31m\x1b[1m\u{2718}\x1b[0m Container trap-a-1ab2c3-chap-1  ",
+        "\x1b[31m\x1b[1mError\x1b[0m dependency chap failed to start  \x1b[34m1.6s\x1b[0m\n",
+        "\x1b[?25hdependency failed to start: container trap-a-1ab2c3-chap-1 is unhealthy\n",
+    );
+    let kept = String::from_utf8_lossy(&crate::docker::strip_ansi(drawn.as_bytes())).into_owned();
+    assert!(is_health_failure(&kept));
+    assert_eq!(
+        blamed_services(&kept, &[], Some("trap-a-1ab2c3")),
+        vec!["chap".to_string()]
+    );
+}
+
 #[test]
 fn stderr_that_is_not_a_health_failure_is_left_alone() {
     for text in [

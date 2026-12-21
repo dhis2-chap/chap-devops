@@ -146,9 +146,10 @@ pub fn run_compose(project: &Project, extra: &[String]) -> Result<i32> {
 /// still reads as it runs and nothing docker wrote is reformatted, reordered
 /// or held back.
 ///
-/// The one visible difference from [`run_compose`] is compose's own doing: a
-/// pipe is not a terminal, so it prints its progress as one line per step
-/// rather than redrawing a block in place.
+/// A pipe is not a terminal, so compose would print its progress as one line
+/// per step. When this process's stderr is a terminal, compose is told
+/// `--progress tty` and redraws its block in place, as [`run_compose`] does.
+/// The kept text has the escapes of that redraw removed.
 pub fn run_compose_teed(project: &Project, extra: &[String]) -> Result<Piped> {
     run_compose_teed_with(project, &[], extra)
 }
@@ -167,6 +168,8 @@ pub fn run_compose_teed_with(
         args.push("-f".to_string());
         args.push(file.to_string_lossy().into_owned());
     }
+    let terminal = std::io::IsTerminal::is_terminal(&std::io::stderr());
+    args.splice(1..1, teed_progress(terminal).iter().map(|a| a.to_string()));
     args.extend(extra.iter().cloned());
     trace_command(&args);
 
@@ -200,9 +203,20 @@ pub fn run_compose_teed_with(
         .map_err(|e| anyhow::anyhow!("waiting for docker: {e}"))?;
     Ok(Piped {
         code: exit_code(status),
-        stderr: String::from_utf8_lossy(&raw).into_owned(),
+        stderr: String::from_utf8_lossy(&strip_ansi(&raw)).into_owned(),
     })
 }
+
+/// The progress option for a teed compose run: `--progress tty` when the
+/// stderr it is passed on to is a terminal, and compose's own choice when not.
+pub(crate) fn teed_progress(stderr_terminal: bool) -> &'static [&'static str] {
+    if stderr_terminal {
+        &["--progress", "tty"]
+    } else {
+        &[]
+    }
+}
+
 /// Why a short `docker compose` query went unanswered.
 ///
 /// "exited with status 1" is no use on its own: a daemon that is not running,
