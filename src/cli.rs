@@ -307,7 +307,7 @@ pub enum Command {
     /// Open a component's web interface in a browser
     Open(OpenArgs),
 
-    /// Open the browser: marketplace models and components
+    /// Open the terminal UI: marketplace models and components
     Ui(UiArgs),
 
     /// Start one model and print where it answers

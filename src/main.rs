@@ -456,7 +456,7 @@ fn project_dir_of(args: &[String]) -> PathBuf {
 fn run_ui(ctx: &Ctx, args: &cli::UiArgs) -> error::Result<()> {
     if ctx.out.json {
         return Err(anyhow::anyhow!(
-            "--json cannot be combined with the model browser"
+            "--json cannot be combined with `chap-devops ui`, a terminal UI"
         ));
     }
     commands::tui::run(ctx, args)

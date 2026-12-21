@@ -933,7 +933,7 @@ fn the_palette_asks_the_caller_for_the_things_it_cannot_do() {
     assert_eq!(run("every key").1, Mode::Help);
     assert_eq!(run("filter the model").1, Mode::Filter);
     assert_eq!(run("save the changes").2, Some(Outcome::Save));
-    assert_eq!(run("quit the browser").2, Some(Outcome::Quit));
+    assert_eq!(run("quit the terminal ui").2, Some(Outcome::Quit));
     assert!(run("show or hide").0.is_none());
 }
 

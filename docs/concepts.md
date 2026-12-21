@@ -57,7 +57,7 @@ mychap/
 ## Intent and artifacts
 
 `.chap-devops/` is the **intent**. It is what `models enable`, `models disable`,
-`components enable`, `components disable`, the browser and `update` edit, and it
+`components enable`, `components disable`, the terminal UI and `update` edit, and it
 is small enough to read and to diff.
 
 The compose files at the project root are **artifacts** rendered from it by

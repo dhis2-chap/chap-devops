@@ -42,7 +42,7 @@ Usage: chap-devops init [OPTIONS] [DIR]
 | --- | --- |
 | `<DIR>` | Directory to create. Default: `.`. |
 | `--models <SPEC>` | Models to enable: none, all, or a list of ids. Default: `none`. |
-| `--interactive` | Select the models in the browser instead of with --models. |
+| `--interactive` | Select the models in the terminal UI instead of with --models. |
 | `--chap-tag <TAG>` | chap-core image tag: latest, master, dev or vX.Y.Z. Default: `latest`. |
 | `--force` | Overwrite an existing deployment in the target directory. |
 | `--api-port <PORT>` | Host port to publish chap-core's API on. Default: `8700`. |
@@ -761,7 +761,7 @@ Usage: chap-devops open [OPTIONS] [NAME]
 
 ## chap-devops ui
 
-Open the browser: marketplace models and components.
+Open the terminal UI: marketplace models and components.
 
 ```text
 Usage: chap-devops ui [OPTIONS]
