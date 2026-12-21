@@ -1882,6 +1882,21 @@ takes only a verified version on that channel.
 - To run this version now, enable it with the `--version` in the message.
   The model is then pinned, and `chap-devops update` does not move it.
 
+## `ID has no verified version yet, so it has no stable channel`
+
+```text
+error: `chap_mstl_arima` has no verified version yet, so it has no stable channel; pass `--channel latest` to enable the unverified 0.2.0
+```
+
+The marketplace lists the model, but its maintainers did not review the code
+of any version of it. Such a model has a `latest` channel and no `stable` one.
+`chap-devops models list` shows `unverified` in its `REVIEW` column and `-` as
+its `STABLE` version. See
+[What the REVIEW column means](./models.md#what-the-review-column-means).
+
+- To wait for a verified version, run `chap-devops update` again later.
+- To run the unverified version now, enable it with `--channel latest`.
+
 ## `version VERSION of ID has the image tag TAG, which is not sha- and the start of its commit`
 
 ```text

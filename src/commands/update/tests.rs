@@ -106,7 +106,7 @@ fn plan_moves_a_pin_whose_digest_changed() {
         .iter_mut()
         .find(|m| m.id == "chapkit_ewars_model")
         .unwrap();
-    let stable = model.channels.stable.clone();
+    let stable = model.channels.stable.clone().expect("a stable version");
     let version = model
         .versions
         .iter_mut()

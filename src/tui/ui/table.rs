@@ -17,6 +17,8 @@ pub(super) const KIND_W: usize = 7;
 /// `● experimental`: the dot, and the longest thing the scale means.
 pub(super) const STATUS_W: usize = 14;
 pub(super) const VERSION_W: usize = 8;
+/// `unverified`, the longest thing the review column says.
+pub(super) const REVIEW_W: usize = 10;
 /// `will be disabled`, the longest thing the port column says.
 pub(super) const PORT_W: usize = 16;
 /// Enough for `via chap-core`, when the full column does not fit.
@@ -42,6 +44,7 @@ pub(super) struct Columns {
     pub(super) kind: usize,
     pub(super) id: usize,
     pub(super) status: usize,
+    pub(super) review: usize,
     pub(super) version: usize,
     pub(super) port: usize,
 }
@@ -76,6 +79,13 @@ pub(super) fn columns(inner: usize, kind: bool) -> Columns {
     // terminal gives up.
     let mut port = take(PORT_MIN, 0);
     let kind = if kind { take(KIND_W, 0) } else { 0 };
+    // The review column only where the id keeps its readable width too.
+    let review = if left > REVIEW_W + 1 + ID_MIN + 1 {
+        left -= REVIEW_W + 1;
+        REVIEW_W
+    } else {
+        0
+    };
     let id = if left > ID_MIN {
         (left - 1).min(ID_MAX)
     } else {
@@ -93,6 +103,7 @@ pub(super) fn columns(inner: usize, kind: bool) -> Columns {
         kind,
         id,
         status,
+        review,
         version,
         port,
     }
@@ -105,7 +116,7 @@ pub(super) fn kind_column(app: &App) -> bool {
     app.show_starters || app.rows.iter().any(|row| app.model(row).manual)
 }
 
-/// `MODEL  ID  STATUS  VERSION  ENABLED`, over the columns they label.
+/// `MODEL  ID  STATUS  REVIEW  VERSION  PORT`, over the columns they label.
 pub(super) fn draw_head(frame: &mut Frame, area: Rect, columns: &Columns, theme: &Theme) {
     if area.height == 0 {
         return;
@@ -116,6 +127,7 @@ pub(super) fn draw_head(frame: &mut Frame, area: Rect, columns: &Columns, theme:
         (columns.kind, "KIND"),
         (columns.id, "ID"),
         (columns.status, "STATUS"),
+        (columns.review, "REVIEW"),
         (columns.version, "VERSION"),
         (columns.port, "PORT"),
     ] {
@@ -239,6 +251,21 @@ pub(super) fn row_line<'a>(
             model.assessed_status.label(),
             columns.status - 2,
         )));
+        spans.push(Span::raw(" "));
+    }
+    if columns.review > 0 {
+        // The review of the version the row shows; with none to show (a
+        // stable channel and no verified version), that of the version
+        // `models enable` would take.
+        let review = match model.manual {
+            true => None,
+            false => app.resolved(row).map(|v| v.status).or(model.review()),
+        };
+        let (text, style) = match review {
+            Some(status) => (status.label(), theme.version_style(status)),
+            None => ("-", theme.dim_style()),
+        };
+        spans.push(Span::styled(fit(text, columns.review), style));
         spans.push(Span::raw(" "));
     }
     if columns.version > 0 {

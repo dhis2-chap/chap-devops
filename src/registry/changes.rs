@@ -19,8 +19,8 @@ pub struct Changes {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Changed {
     pub id: String,
-    /// The stable version before and after; the same when only other
-    /// fields of the entry changed.
+    /// The stable version before and after, or the latest one for a model
+    /// with no stable one; the same when only other fields changed.
     pub from: String,
     pub to: String,
 }
@@ -63,8 +63,8 @@ pub fn between(old: &Registry, new: &Registry) -> Changes {
             None => changes.added.push(model.id.clone()),
             Some(before) if as_json(before) != as_json(model) => changes.changed.push(Changed {
                 id: model.id.clone(),
-                from: before.channels.stable.clone(),
-                to: model.channels.stable.clone(),
+                from: before.default_version().to_string(),
+                to: model.default_version().to_string(),
             }),
             Some(_) => {}
         }

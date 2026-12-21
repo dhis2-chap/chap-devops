@@ -82,7 +82,11 @@ fn every_vendored_model_parses() {
         assert!(!m.versions.is_empty(), "{} has no versions", m.id);
         assert!(!m.configurations.is_empty(), "{} has no configs", m.id);
         // Every channel pointer must resolve.
-        assert!(m.version(&m.channels.stable).is_some(), "{}", m.id);
+        assert!(
+            m.version(m.channels.stable.as_deref().unwrap()).is_some(),
+            "{}",
+            m.id
+        );
         assert!(m.version(&m.channels.latest).is_some(), "{}", m.id);
     }
     assert_eq!(models.iter().filter(|m| m.is_starter()).count(), 2);
@@ -123,7 +127,7 @@ fn resolve_stable_yields_a_verified_version() {
     let v = m
         .resolve(&VersionSelector::Channel(Channel::Stable))
         .unwrap();
-    assert_eq!(v.version, m.channels.stable);
+    assert_eq!(m.channels.stable.as_deref(), Some(v.version.as_str()));
     assert_eq!(v.status, VersionStatus::Verified);
     assert_eq!(
         m.image_ref(v),
@@ -136,7 +140,7 @@ fn resolve_exact_and_unknown() {
     let m = model("auto_arima_chapkit");
     // The pin the snapshot carries, asked for by its exact number rather
     // than through a channel.
-    let pinned = m.channels.stable.clone();
+    let pinned = m.channels.stable.clone().expect("a stable version");
     let v = m
         .resolve(&VersionSelector::Exact(pinned.clone()))
         .expect("the pinned version exists");
@@ -168,12 +172,50 @@ fn resolve_rejects_a_yanked_version() {
     ));
 }
 
+/// A model the marketplace lists before any version of it is verified: no
+/// stable channel, and an unverified latest version. It parses, says what it
+/// is, and the stable channel names the way out.
+#[test]
+fn a_model_with_no_verified_version_parses_and_names_the_way_out() {
+    let mut m = model("auto_arima_chapkit");
+    let latest = m.channels.latest.clone();
+    m.channels.stable = None;
+    let at = m
+        .versions
+        .iter()
+        .position(|v| v.version == latest)
+        .expect("the latest version is listed");
+    m.versions[at].status = VersionStatus::Unverified;
+    // As the marketplace writes it: JSON is YAML.
+    let text = serde_json::to_string(&m).unwrap();
+    assert!(text.contains(r#""status":"unverified""#), "{text}");
+    assert!(!text.contains(r#""stable""#), "{text}");
+    let m: Model = yaml_serde::from_str(&text).expect("an unverified listing parses");
+
+    assert_eq!(m.review(), Some(VersionStatus::Unverified));
+    assert_eq!(m.default_version(), latest);
+    let err = m
+        .resolve(&VersionSelector::Channel(Channel::Stable))
+        .expect_err("no stable channel to take");
+    assert_eq!(
+        err.to_string(),
+        format!(
+            "`auto_arima_chapkit` has no verified version yet, so it has no stable channel; \
+             pass `--channel latest` to enable the unverified {latest}"
+        )
+    );
+    let taken = m
+        .resolve(&VersionSelector::Channel(Channel::Latest))
+        .expect("the latest channel takes it");
+    assert_eq!(taken.version, latest);
+}
+
 /// The stable channel takes a verified version only, as `chap-admin install`
 /// does; the version itself, named exactly, is still there to take.
 #[test]
 fn the_stable_channel_refuses_a_version_that_is_not_verified() {
     let mut m = model("auto_arima_chapkit");
-    let stable = m.channels.stable.clone();
+    let stable = m.channels.stable.clone().expect("a stable version");
     let at = m
         .versions
         .iter()
@@ -216,7 +258,7 @@ fn configurations_keep_their_json_shape() {
 #[test]
 fn resolve_refuses_an_image_tag_that_is_not_the_commit() {
     let mut m = model("auto_arima_chapkit");
-    let stable = m.channels.stable.clone();
+    let stable = m.channels.stable.clone().expect("a stable version");
     let at = m
         .versions
         .iter()
@@ -266,7 +308,7 @@ fn the_identity_of_an_entry_matches_its_file() {
 #[test]
 fn resolve_carries_the_digest_and_refuses_a_malformed_one() {
     let mut m = model("auto_arima_chapkit");
-    let stable = m.channels.stable.clone();
+    let stable = m.channels.stable.clone().expect("a stable version");
     let at = m
         .versions
         .iter()

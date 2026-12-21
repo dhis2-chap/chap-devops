@@ -343,7 +343,7 @@ fn adopt_models(
             {
                 match model.version(version) {
                     Some(found) if found.status != crate::registry::VersionStatus::Yanked => {
-                        if model.channels.stable == version {
+                        if model.channels.stable.as_deref() == Some(version) {
                             How::Marketplace(VersionSelector::Channel(Channel::Stable))
                         } else {
                             notes.push(format!(

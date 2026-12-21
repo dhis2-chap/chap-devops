@@ -119,7 +119,7 @@ impl ManualModel {
                 allow_free_additional: false,
             },
             channels: Channels {
-                stable: self.tag.clone(),
+                stable: Some(self.tag.clone()),
                 latest: self.tag.clone(),
             },
             versions: vec![Version {

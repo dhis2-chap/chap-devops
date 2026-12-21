@@ -6,7 +6,6 @@ use super::text::{
     centered, channel_label, fit, overlay, truncate, width_of_line, with_tail, wrap,
 };
 use super::{bar_width, keybar};
-use crate::registry::Channel;
 use crate::tui::app::{App, Command, Page, PortWant};
 use crate::tui::keys::{self, Hint};
 use crate::tui::theme::Theme;
@@ -113,10 +112,10 @@ pub(super) fn draw_channel_dialog(frame: &mut Frame, area: Rect, app: &App, them
     let model = app.model(row);
     let mut lines = Vec::new();
     for (i, channel) in crate::tui::app::CHANNELS.iter().enumerate() {
-        let version = match channel {
-            Channel::Stable => &model.channels.stable,
-            Channel::Latest => &model.channels.latest,
-        };
+        let version = model
+            .channel_version(*channel)
+            .unwrap_or("none: no version is verified yet")
+            .to_string();
         let selected = i == app.channel_cursor.min(1);
         let line = Line::from(vec![
             Span::styled(if selected { " ▸ " } else { "   " }, theme.accent_style()),
@@ -129,7 +128,7 @@ pub(super) fn draw_channel_dialog(frame: &mut Frame, area: Rect, app: &App, them
                 theme.ok_style(),
             ),
             Span::raw(fit(channel_label(*channel), 8)),
-            Span::styled(version.clone(), theme.dim_style()),
+            Span::styled(version, theme.dim_style()),
         ]);
         lines.push(match selected {
             true => line.style(theme.selection_style()),

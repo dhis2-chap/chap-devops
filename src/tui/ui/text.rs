@@ -1,7 +1,7 @@
 //! The shared pieces every part of the screen draws with: boxes, fields,
 //! and fitting text into a width.
 
-use crate::registry::{Channel, Version, VersionStatus};
+use crate::registry::{Channel, Version};
 use crate::tui::app::{App, Row};
 use crate::tui::theme::Theme;
 use ratatui::layout::Rect;
@@ -245,10 +245,5 @@ pub(super) fn channel_label(channel: Channel) -> &'static str {
 }
 
 pub(super) fn version_status(version: &Version) -> &'static str {
-    match version.status {
-        VersionStatus::Verified => "verified",
-        VersionStatus::Unstable => "unstable",
-        VersionStatus::Deprecated => "deprecated",
-        VersionStatus::Yanked => "yanked",
-    }
+    version.status.label()
 }

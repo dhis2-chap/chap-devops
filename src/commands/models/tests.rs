@@ -38,6 +38,22 @@ fn enabled_on(host_port: Option<u16>) -> EnabledModel {
     }
 }
 
+/// The REVIEW cell says the marketplace review; a model this deployment
+/// added itself has none.
+#[test]
+fn the_review_cell_names_the_marketplace_review() {
+    use crate::registry::VersionStatus;
+    let out = Out::default();
+    assert_eq!(review_cell(&out, Some(VersionStatus::Verified)), "verified");
+    assert_eq!(
+        review_cell(&out, Some(VersionStatus::Unverified)),
+        "unverified"
+    );
+    assert_eq!(review_cell(&out, None), "-");
+    let json = serde_json::to_value(row(&model("chapkit_ewars_model"), None)).unwrap();
+    assert_eq!(json["review"], "verified");
+}
+
 #[test]
 fn a_row_carries_the_channels_and_the_stable_image() {
     let m = model("chapkit_ewars_model");
@@ -47,6 +63,7 @@ fn a_row_carries_the_channels_and_the_stable_image() {
     assert_eq!(r.kind, Kind::Model);
     assert_eq!(r.stable, m.channels.stable);
     assert_eq!(r.latest, m.channels.latest);
+    assert_eq!(r.review, Some(crate::registry::VersionStatus::Verified));
     assert_eq!(r.enabled_port, None);
     assert!(!r.enabled);
     assert_eq!(port_cell(&Out::default(), &r), "-");
@@ -319,7 +336,7 @@ fn info_covers_every_documented_section() {
         assert!(text.contains(needle), "{needle} missing from:\n{text}");
     }
     assert!(text.contains("(amd64 only)"), "ewars is an R-INLA model");
-    assert!(text.contains(&m.channels.stable));
+    assert!(text.contains(m.channels.stable.as_deref().unwrap()));
     // Not enabled here, and the page says so on its last lines rather than
     // leaving the missing block to be noticed.
     assert!(text.ends_with(

@@ -259,11 +259,11 @@ and tells you to run it again later.
 enabled:
 
 ```text
-ID                                SERVICE                           NAME                STATUS        STABLE  LATEST  PORT
-chapkit_simple_multistep_model    chapkit-simple-multistep-model    Simple Multistep    limited data  0.1.2   0.1.2   via chap-core
-auto_arima_chapkit                auto-arima-chapkit                Auto-ARIMA          experimental  1.0.2   1.0.2   via chap-core
-chapkit_ghr_model                 chapkit-ghr-model                 GHRmodel            experimental  0.1.3   0.1.3   -
-chapkit_rwanda_malaria_bym_model  chapkit-rwanda-malaria-bym-model  Rwanda Malaria BYM  not for use   0.1.3   0.1.3   -
+ID                                SERVICE                           NAME                STATUS        REVIEW    STABLE  LATEST  PORT
+chapkit_simple_multistep_model    chapkit-simple-multistep-model    Simple Multistep    limited data  verified  0.1.2   0.1.2   via chap-core
+auto_arima_chapkit                auto-arima-chapkit                Auto-ARIMA          experimental  verified  1.0.2   1.0.2   via chap-core
+chapkit_ghr_model                 chapkit-ghr-model                 GHRmodel            experimental  verified  0.1.3   0.1.3   -
+chapkit_rwanda_malaria_bym_model  chapkit-rwanda-malaria-bym-model  Rwanda Malaria BYM  not for use   verified  0.1.3   0.1.3   -
 
 4 listed, 2 enabled in this deployment
 ```

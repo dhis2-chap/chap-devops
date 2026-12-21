@@ -542,7 +542,7 @@ fn version_line<'a>(
         theme.version_style(entry.status),
     ));
     let mut channels: Vec<&str> = Vec::new();
-    if entry.version == model.channels.stable {
+    if model.channels.stable.as_deref() == Some(entry.version.as_str()) {
         channels.push("stable");
     }
     if entry.version == model.channels.latest {

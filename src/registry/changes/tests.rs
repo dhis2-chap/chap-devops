@@ -16,8 +16,12 @@ fn a_new_stable_version_is_a_change_with_both_versions() {
     let old = registry();
     let mut new = registry();
     let id = new.models[0].id.clone();
-    let from = new.models[0].channels.stable.clone();
-    new.models[0].channels.stable = "9.9.9".to_string();
+    let from = new.models[0]
+        .channels
+        .stable
+        .clone()
+        .expect("a stable version");
+    new.models[0].channels.stable = Some("9.9.9".to_string());
     let changes = between(&old, &new);
     assert_eq!(
         changes.changed,

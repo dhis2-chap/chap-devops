@@ -143,12 +143,12 @@ fn state_with_ewars(registry: &Registry, host_port: Option<u16>) -> ProjectState
             service_id: model.service_id.clone(),
             image: model.source.image.clone(),
             image_tag: model
-                .version(&model.channels.stable)
+                .version(model.channels.stable.as_deref().unwrap())
                 .expect("stable resolves")
                 .image_tag
                 .clone(),
             image_digest: None,
-            version: model.channels.stable.clone(),
+            version: model.channels.stable.clone().unwrap(),
             channel: Some(Channel::Stable),
             host_port,
             bind: None,
@@ -457,7 +457,7 @@ fn a_pinned_row_shows_its_pin_and_the_dialog_ticks_no_channel() {
     let older = model
         .versions
         .iter()
-        .find(|v| v.version != model.channels.stable)
+        .find(|v| model.channels.stable.as_deref() != Some(v.version.as_str()))
         .expect("ewars has an older version");
     let entry = state.models.get_mut(EWARS).unwrap();
     entry.channel = None;
@@ -467,7 +467,10 @@ fn a_pinned_row_shows_its_pin_and_the_dialog_ticks_no_channel() {
     let screen = render(&app, 120, 40);
     let row = line_with(&screen, "CHAP-EWARS");
     assert!(row.contains(&older.version), "{row}");
-    assert!(!row.contains(&model.channels.stable), "{row}");
+    assert!(
+        !row.contains(model.channels.stable.as_deref().unwrap()),
+        "{row}"
+    );
 
     app.reduce(Action::ChannelPrompt);
     let screen = render(&app, 120, 40);
@@ -1081,6 +1084,7 @@ fn narrow_tables_drop_columns_instead_of_wrapping() {
     assert_eq!(wide.status, STATUS_W);
     assert_eq!(wide.port, PORT_W);
     assert_eq!(wide.kind, 0);
+    assert_eq!(wide.review, REVIEW_W);
 
     assert_eq!(columns(160, true).kind, KIND_W);
 
@@ -1091,6 +1095,10 @@ fn narrow_tables_drop_columns_instead_of_wrapping() {
     assert!(eighty.id < ID_MAX);
     assert_eq!(eighty.status, STATUS_W, "the assessment keeps its words");
     assert_eq!(eighty.port, PORT_MIN);
+    assert_eq!(
+        eighty.review, 0,
+        "the id keeps the room the review would take"
+    );
 
     // Sixty: the id goes first, then the enabled column narrows.
     let sixty = columns(58, false);
@@ -1107,7 +1115,7 @@ fn narrow_tables_drop_columns_instead_of_wrapping() {
     for inner in 0..200usize {
         let c = columns(inner, inner % 2 == 0);
         let used = MARKER_W
-            + [c.model, c.kind, c.id, c.status, c.version, c.port]
+            + [c.model, c.kind, c.id, c.status, c.review, c.version, c.port]
                 .iter()
                 .map(|w| if *w > 0 { w + 1 } else { 0 })
                 .sum::<usize>();
