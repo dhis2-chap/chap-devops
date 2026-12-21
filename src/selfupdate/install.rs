@@ -54,9 +54,12 @@ pub fn verify(sums: &str, name: &str, bytes: &[u8]) -> Result<()> {
 /// Where the new binary is staged, beside the one it replaces.
 ///
 /// A sibling rather than a temporary directory, because a rename is only
-/// atomic within one filesystem and `/tmp` is routinely a different one.
+/// atomic within one filesystem and `/tmp` is routinely a different one. The
+/// process id makes it this update's own: two updates at the same time do not
+/// write into one file, and one does not rename the other's half-written file
+/// into place.
 pub fn staged_path(current: &Path) -> PathBuf {
-    sibling(current, "new")
+    sibling(current, &format!("new.{}", std::process::id()))
 }
 
 /// Where the outgoing binary is parked on Windows, which cannot rename over a
@@ -116,7 +119,7 @@ pub fn is_replaceable(path: &Path) -> bool {
 /// the move is undone if the second rename fails.
 pub fn replace_executable(current: &Path, contents: &[u8]) -> Result<()> {
     let staged = staged_path(current);
-    std::fs::write(&staged, contents)
+    write_new(&staged, contents)
         .map_err(|e| anyhow::anyhow!("writing {}: {e}", staged.display()))?;
     copy_mode(current, &staged);
 
@@ -140,6 +143,23 @@ pub fn replace_executable(current: &Path, contents: &[u8]) -> Result<()> {
         let _ = std::fs::remove_file(&staged);
         anyhow::anyhow!("replacing {}: {e}", current.display())
     })
+}
+
+/// Write `contents` to a file that must not exist yet. `create_new` refuses a
+/// file or a link that is already there, so the write never goes through a
+/// link to somewhere else.
+fn write_new(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?;
+    if let Err(e) = file.write_all(contents).and_then(|()| file.sync_all()) {
+        drop(file);
+        let _ = std::fs::remove_file(path);
+        return Err(e);
+    }
+    Ok(())
 }
 
 /// Give the staged file the mode the binary it replaces has, and make sure it

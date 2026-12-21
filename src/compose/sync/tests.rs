@@ -749,6 +749,40 @@ fn a_deployment_that_enables_dhis2_later_gets_the_block_appended() {
     assert_eq!(std::fs::read_to_string(&env).unwrap(), mine);
 }
 
+/// `export VAR=` assigns the same thing as `VAR=` to compose, so credentials
+/// written that way are kept: a second, generated line would win, and the
+/// volumes were made with the first.
+#[test]
+fn exported_credentials_are_not_written_again() {
+    let (dir, mut project, registry) = project_with(&[]);
+    let env = dir.path().join(ENV_FILE);
+    let mine = format!(
+        "POSTGRES_PASSWORD=secret\n\
+         export {DHIS2_DB_PASSWORD_ENV_VAR}=mine-db\n\
+         export {DHIS2_ENCRYPTION_PASSWORD_ENV_VAR}=mine-encryption-password-of-length\n\
+         export {S3_ACCESS_KEY_ENV_VAR}=mine-access\n\
+         export {S3_SECRET_KEY_ENV_VAR}=mine-secret\n"
+    );
+    std::fs::write(&env, &mine).unwrap();
+
+    project.state.components.dhis2.enabled = true;
+    project.state.components.s3.enabled = true;
+    sync(&mut project, &registry, false).unwrap();
+    let body = std::fs::read_to_string(&env).unwrap();
+    for var in [
+        DHIS2_DB_PASSWORD_ENV_VAR,
+        DHIS2_ENCRYPTION_PASSWORD_ENV_VAR,
+        S3_ACCESS_KEY_ENV_VAR,
+        S3_SECRET_KEY_ENV_VAR,
+    ] {
+        assert_eq!(body.matches(&format!("{var}=")).count(), 1, "{var}: {body}");
+    }
+    assert_eq!(
+        crate::dotenv::value(&body, DHIS2_DB_PASSWORD_ENV_VAR).as_deref(),
+        Some("mine-db")
+    );
+}
+
 #[test]
 fn the_component_env_lines_are_appended_once() {
     let (dir, mut project, registry) = project_with(&[]);

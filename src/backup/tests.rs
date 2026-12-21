@@ -1,4 +1,4 @@
-use super::files::{is_compose_file, is_contained_relative};
+use super::files::{is_compose_file, is_contained_relative, is_transient};
 use super::pg_restore::{PgRestoreError, pg_restore_error_is_ignorable, pg_restore_ignored_count};
 use super::volumes::{ComponentVolume, volume_create_args, volume_read_args, volume_write_args};
 use super::*;
@@ -330,7 +330,7 @@ fn the_file_list_takes_env_chap_devops_and_the_root_compose_files() {
     write("sub/compose.yml", "someone else's stack");
 
     assert_eq!(
-        project_files(root),
+        project_files(root).unwrap(),
         vec![
             ".env",
             ".chap-devops/compose.chap-core.v2.3.1.yml",
@@ -384,7 +384,7 @@ fn the_file_list_takes_the_directory_of_every_component_that_owns_one() {
         write(&format!("{owned_dir}/plugins/nested.marker"));
     }
 
-    let files = project_files(root);
+    let files = project_files(root).unwrap();
     for owned_dir in &owned {
         let config = format!("{owned_dir}/config.marker");
         for rel in [config.clone(), format!("{owned_dir}/plugins/nested.marker")] {
@@ -401,7 +401,7 @@ fn the_file_list_takes_the_directory_of_every_component_that_owns_one() {
 #[test]
 fn the_file_list_of_an_empty_directory_is_empty() {
     let dir = tempfile::tempdir().unwrap();
-    assert!(project_files(dir.path()).is_empty());
+    assert!(project_files(dir.path()).unwrap().is_empty());
     assert!(is_compose_file("compose.yml"));
     assert!(is_compose_file("compose.marketplace.yml"));
     assert!(!is_compose_file("compose.yaml"));
@@ -1107,6 +1107,96 @@ fn a_manifest_path_outside_the_project_is_refused() {
     let err = copy_file(dir.path(), &to, "../escaped").unwrap_err();
     assert!(err.to_string().contains("refusing to copy"), "{err}");
     assert!(!dir.path().join("escaped").exists());
+}
+
+/// The files of running commands are never deployment files: a backup leaves
+/// them out, and a restore refuses an archive that lists one, because a lock
+/// renamed over the held lock lets a second command in.
+#[test]
+fn a_lock_or_a_scratch_file_is_not_a_deployment_file() {
+    for rel in [
+        ".chap-devops/lock",
+        ".chap-devops/up-chapkit-ewars-model.lock",
+        ".chap-devops/tmp/backup-1/manifest.yaml",
+        ".chap-devops/.models.yaml.tmp",
+        "ogs/.geoservice.yaml.tmp",
+    ] {
+        assert!(is_transient(rel), "{rel}");
+    }
+    for rel in [
+        ".chap-devops/project.yaml",
+        ".chap-devops/models.yaml",
+        "ogs/geoservice.yaml",
+        "compose.yml",
+        ".env",
+    ] {
+        assert!(!is_transient(rel), "{rel}");
+    }
+
+    let manifest: Manifest = yaml_serde::from_str(
+        "schema_version: 1\ncreated_by: chap-devops 0.12.2\ncreated_at: 2026-10-01T00:00:00Z\n\
+         project: p\nfiles: [compose.yml, .chap-devops/lock]\n",
+    )
+    .unwrap();
+    let err = check_manifest_files(&manifest, Path::new("backup.tar.gz")).unwrap_err();
+    assert!(err.to_string().contains("`.chap-devops/lock`"), "{err}");
+}
+
+/// A link in an unpacked archive is refused, as a file and as a directory on
+/// the way to one: a copy through it would put a file from elsewhere on this
+/// machine into the deployment.
+#[cfg(unix)]
+#[test]
+fn a_link_in_an_unpacked_archive_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let from = dir.path().join("files");
+    let outside = dir.path().join("outside");
+    std::fs::create_dir_all(from.join("ogs")).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("secret"), "not the deployment's").unwrap();
+    std::fs::write(from.join("compose.yml"), "services: {}\n").unwrap();
+    std::os::unix::fs::symlink(outside.join("secret"), from.join("ogs/geoservice.yaml")).unwrap();
+    std::os::unix::fs::symlink(&outside, from.join("dhis2")).unwrap();
+    let archive = Path::new("backup.tar.gz");
+
+    check_unpacked_file(&from, "compose.yml", archive).expect("a plain file is taken");
+    for rel in ["ogs/geoservice.yaml", "dhis2/secret"] {
+        let err = check_unpacked_file(&from, rel, archive).unwrap_err();
+        assert!(err.to_string().contains("as a link"), "{rel}: {err}");
+    }
+    assert!(check_unpacked_file(&from, "../outside/secret", archive).is_err());
+}
+
+/// A directory the backup cannot read is an error, not an empty directory:
+/// the archive would look complete and restore without its files. One that
+/// does not exist holds nothing.
+#[cfg(unix)]
+#[test]
+fn a_directory_the_backup_cannot_read_stops_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join(".chap-devops")).unwrap();
+    std::fs::write(
+        root.join(".chap-devops/project.yaml"),
+        "schema_version: 1\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("dhis2")).unwrap();
+    std::fs::write(root.join("dhis2/dhis.conf"), "x\n").unwrap();
+    assert!(project_files(root).is_ok(), "no ogs/ is no files");
+
+    std::fs::set_permissions(root.join("dhis2"), std::fs::Permissions::from_mode(0o000)).unwrap();
+    let readable = std::fs::read_dir(root.join("dhis2")).is_ok();
+    let result = project_files(root);
+    std::fs::set_permissions(root.join("dhis2"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    // Root reads every directory, so there is nothing to refuse.
+    if readable {
+        return;
+    }
+    let err = result.unwrap_err().to_string();
+    assert!(err.contains("could not read"), "{err}");
+    assert!(err.contains("chap-devops backup create"), "{err}");
 }
 
 /// The DHIS2 dump leaves out what DHIS2 makes again, and keeps the metadata

@@ -28,7 +28,9 @@ mod tar;
 mod volumes;
 
 pub use dhis2::*;
-pub use files::{Stage, check_manifest_files, copy_file, join_relative, project_files};
+pub use files::{
+    Stage, check_manifest_files, check_unpacked_file, copy_file, join_relative, project_files,
+};
 pub use pg_restore::{
     PgRestore, pg_restore_error_entries, pg_restore_outcome, pg_restore_warnings, tail_lines,
 };

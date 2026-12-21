@@ -136,6 +136,13 @@ warning:
 warning: chapkit-simple-multistep-model: no ck_chapkit_simple_multistep_model_data volume yet, so there is no data to back up; the service has never started
 ```
 
+`chap-devops backup create` holds the state lock of the deployment to the end.
+A command that changes the deployment, such as `up` or `models enable`, waits
+for the backup and says `` `chap-devops backup create` is changing this
+deployment; waiting for it to finish ``. Commands that only read, such as
+`status`, do not wait. See
+[One change at a time](./concepts.md#one-change-at-a-time).
+
 A service that is running is paused for the seconds its volume takes to read,
 as the `paused for 1.3 s` above shows.
 

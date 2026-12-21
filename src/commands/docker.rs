@@ -83,6 +83,12 @@ pub fn run(ctx: &Ctx, cmd: &DockerCmd) -> Result<()> {
         if !args.no_preflight {
             preflight(ctx, &project, args.replace)?;
         }
+        // Let go before compose runs, on purpose: a first `up` pulls images
+        // of several GB, and holding the lock through that would make every
+        // `models enable` on this deployment wait for minutes. The cost is a
+        // window: a command that changes the state now renders new files
+        // before compose reads them, and this run reports from the state it
+        // read. See "One change at a time" in docs/concepts.md.
         lock.take();
     }
     warn_about_old_compose();

@@ -251,21 +251,22 @@ fn verification_passes_for_the_listed_bytes_and_fails_otherwise() {
 #[test]
 fn the_staged_and_backup_files_sit_beside_the_binary() {
     let unix = Path::new("/usr/local/bin/chap-devops");
+    let pid = std::process::id();
     assert_eq!(
         staged_path(unix),
-        Path::new("/usr/local/bin/chap-devops.new")
+        PathBuf::from(format!("/usr/local/bin/chap-devops.new.{pid}"))
     );
     assert_eq!(
         backup_path(unix),
         Path::new("/usr/local/bin/chap-devops.old")
     );
 
-    // The `.exe` is dropped, so Windows stages `chap-devops.new`, not
-    // `chap-devops.exe.new`.
+    // The `.exe` is dropped, so Windows stages `chap-devops.new.PID`, not
+    // `chap-devops.exe.new.PID`.
     let windows: PathBuf = ["bin", "chap-devops.exe"].iter().collect();
     assert_eq!(
         staged_path(&windows).file_name().unwrap(),
-        std::ffi::OsStr::new("chap-devops.new")
+        std::ffi::OsString::from(format!("chap-devops.new.{pid}")).as_os_str()
     );
     assert_eq!(
         backup_path(&windows).file_name().unwrap(),
@@ -995,4 +996,23 @@ fn the_build_day_is_the_day_of_the_build_not_of_the_release() {
         ..parsed
     };
     assert_eq!(bare.built_day(), "");
+}
+
+/// A file or a link already at the staging path is refused, not written
+/// through: the update stops, and the file the link points at is untouched.
+#[cfg(unix)]
+#[test]
+fn a_link_at_the_staging_path_is_not_written_through() {
+    let tmp = tempfile::tempdir().unwrap();
+    let binary = tmp.path().join("chap-devops");
+    std::fs::write(&binary, b"the old binary").unwrap();
+    set_mode(&binary, 0o755);
+    let elsewhere = tmp.path().join("elsewhere");
+    std::fs::write(&elsewhere, b"not a binary").unwrap();
+    std::os::unix::fs::symlink(&elsewhere, staged_path(&binary)).unwrap();
+
+    let err = replace_executable(&binary, b"the new binary").unwrap_err();
+    assert!(err.to_string().contains("writing"), "{err}");
+    assert_eq!(std::fs::read(&elsewhere).unwrap(), b"not a binary");
+    assert_eq!(std::fs::read(&binary).unwrap(), b"the old binary");
 }

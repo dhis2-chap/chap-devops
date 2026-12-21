@@ -35,9 +35,8 @@ impl StateLock {
         match file.try_lock() {
             Ok(()) => {}
             Err(TryLockError::WouldBlock) => {
-                crate::output::notice(
-                    "another chap-devops command is changing this deployment; waiting for it to finish",
-                );
+                let holder = std::fs::read_to_string(&path).unwrap_or_default();
+                crate::output::notice(&waiting_line(&holder));
                 file.lock()
                     .map_err(|e| anyhow::anyhow!("locking `{}`: {e}", path.display()))?;
             }
@@ -45,8 +44,31 @@ impl StateLock {
                 return Err(anyhow::anyhow!("locking `{}`: {e}", path.display()));
             }
         }
+        // A name the last holder wrote is not this holder's.
+        let _ = file.set_len(0);
         Ok(StateLock { _file: file })
     }
+
+    /// Name the command that holds the lock, for a command that has to wait
+    /// for it: a backup holds it for minutes, and the wait should say why.
+    pub fn name_holder(&self, command: &str) {
+        use std::io::{Seek, Write};
+        let mut file = &self._file;
+        let _ = file.set_len(0);
+        let _ = file.rewind();
+        let _ = file.write_all(command.as_bytes());
+    }
+}
+
+/// The line a command prints when another one holds the lock; `holder` is what
+/// that one wrote with [`StateLock::name_holder`], if anything.
+pub(crate) fn waiting_line(holder: &str) -> String {
+    let holder = holder.trim();
+    let who = match holder.is_empty() || holder.contains(['\n', '\r']) {
+        true => "another chap-devops command".to_string(),
+        false => holder.to_string(),
+    };
+    format!("{who} is changing this deployment; waiting for it to finish")
 }
 
 impl Project {
