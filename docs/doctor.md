@@ -129,7 +129,23 @@ directory in `deployments.yaml` in its data directory (`$CHAP_DEVOPS_DATA_DIR`,
 else `$XDG_DATA_HOME/chap-devops`, else `~/.local/share/chap-devops`). A recorded
 deployment is removed when its directory was deleted from a parent directory
 that is still there, or when the directory now holds a deployment of another
-name (`chap-devops init --force` wrote over it). Only the name in
+name (`chap-devops init --force` wrote over it).
+
+If the parent directory is missing too, `cleanup` looks at the nearest
+directory above it that is still there. If that directory holds other files,
+the whole tree was deleted, for example a temporary directory, and the
+deployment is removed. The deployment is kept when its directory could be on
+a disk that is not mounted:
+
+- the directory is under `/Volumes`, `/mnt`, `/media`, `/run/media`, `/net`
+  or `/Network`;
+- the nearest directory that remains is empty, like a mount point with no
+  disk on it;
+- the nearest directory that remains is the filesystem root, as for a disk
+  that mounts at `/data`.
+
+Two or more such deployments make one warning, and `chap-devops cleanup -v`
+lists each one. Only the name in
 `.chap-devops/project.yaml` is read, so a typo in another state file never makes a
 deployment look removed. Everything else is kept and named in a warning of
 its own: a `project.yaml` that cannot be read, a directory missing along with its

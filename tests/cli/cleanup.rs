@@ -222,3 +222,87 @@ fn a_removed_deployment_with_containers_is_kept_and_says_how_to_stop_them() {
     );
     assert!(!read(&log).contains("volume rm"));
 }
+
+/// A deployment deleted with a whole tree, such as a temporary directory, is
+/// cleaned up: the nearest directory that remains still holds other files. Two
+/// below an empty directory, like a mount point with no disk, are kept, and
+/// they make one warning; `-v` names each one.
+#[test]
+fn a_deleted_tree_is_cleaned_up_and_possible_unmounted_disks_make_one_warning() {
+    let sandbox = Sandbox::new();
+    let (kept, _) = one_kept_one_gone(&sandbox);
+    let mut names = Vec::new();
+    for (name, dir) in [
+        ("tree", "session/scratchpad/tree"),
+        ("disk-a", "mountpoint/deploy-a/disk-a"),
+        ("disk-b", "mountpoint/deploy-b/disk-b"),
+    ] {
+        let dir = sandbox.home.path().join(dir);
+        sandbox
+            .chap()
+            .args(["init"])
+            .arg(&dir)
+            .args(["--only", "none", "--models", "none"])
+            .assert()
+            .success();
+        names.push((
+            name,
+            state(&dir)["compose_project"].as_str().unwrap().to_string(),
+        ));
+    }
+    std::fs::remove_dir_all(sandbox.home.path().join("session")).unwrap();
+    std::fs::remove_dir_all(sandbox.home.path().join("mountpoint")).unwrap();
+    std::fs::create_dir(sandbox.home.path().join("mountpoint")).unwrap();
+    let (_fake, bin, _log) = docker_with_leftovers();
+
+    let doc = json(&sandbox, &bin, &["cleanup", "--dry-run"]);
+    let gone: Vec<&str> = doc["leftovers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|l| l["project"].as_str())
+        .collect();
+    assert!(gone.contains(&names[0].1.as_str()), "{doc}");
+    assert_eq!(doc["kept"].as_array().unwrap().len(), 2, "{doc}");
+    assert!(!doc.to_string().contains(&format!("\"{kept}\"")), "{doc}");
+
+    let out = chap_with_docker(
+        &sandbox,
+        sandbox.home.path(),
+        &bin,
+        &["cleanup", "--dry-run"],
+    )
+    .assert()
+    .success()
+    .get_output()
+    .clone();
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    let warnings: Vec<&str> = stderr
+        .lines()
+        .filter(|l| l.starts_with("warning:"))
+        .collect();
+    assert_eq!(
+        warnings,
+        [
+            "warning: kept 2 deployments whose directory and its parent are missing, as on a disk \
+          that is not mounted; mount it, or see `chap-devops cleanup -v` for the list"
+        ],
+        "{stderr}"
+    );
+
+    let verbose = chap_with_docker(
+        &sandbox,
+        sandbox.home.path(),
+        &bin,
+        &["-v", "cleanup", "--dry-run"],
+    )
+    .assert()
+    .success()
+    .get_output()
+    .clone();
+    let text = String::from_utf8_lossy(&verbose.stdout).to_string()
+        + &String::from_utf8_lossy(&verbose.stderr);
+    for (_, name) in &names[1..] {
+        assert!(text.contains(&format!("hint: kept {name} (was ")), "{text}");
+    }
+}

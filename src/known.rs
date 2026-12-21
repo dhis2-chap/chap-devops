@@ -79,9 +79,14 @@ pub enum Presence {
     /// The directory holds it.
     Present,
     /// Provably gone: the directory was deleted from a parent that is still
-    /// there, or it now holds a deployment of another name (`chap-devops init
-    /// --force` wrote over it).
+    /// there, or from a tree whose nearest remaining directory cannot be an
+    /// unmounted disk (see [`could_be_unmounted`]), or it now holds a
+    /// deployment of another name (`chap-devops init --force` wrote over it).
     Gone,
+    /// The directory and its parent are missing, and the nearest directory
+    /// that remains could be where a disk mounts. Kept, like
+    /// [`Presence::Unsure`]; told apart so that many of them make one line.
+    Unmounted(String),
     /// Neither can be proven, and why. Kept, because deleting a live
     /// deployment's data is the one mistake that cannot be undone.
     Unsure(String),
@@ -105,11 +110,45 @@ pub fn presence(name: &str, dir: &Path) -> Presence {
     }
     match dir.parent() {
         Some(parent) if parent.exists() => Presence::Gone,
-        _ => Presence::Unsure(format!(
+        _ if !could_be_unmounted(dir) => Presence::Gone,
+        _ => Presence::Unmounted(format!(
             "{} is missing along with its parent directory, as on a disk that is not mounted; \
              mount it, or remove its volumes with `docker volume rm` once you are sure",
             dir.display()
         )),
+    }
+}
+
+/// Whether the missing `dir` could be on a disk that is not mounted.
+///
+/// It could when `dir` is under a place where disks mount (`/Volumes` on
+/// macOS; `/mnt`, `/media` and `/run/media` on Linux; the network mounts),
+/// and otherwise when the nearest directory above it that is still there is
+/// a filesystem root (a disk can mount at `/data`) or empty (a mount point
+/// with no disk on it). Any other directory that still holds files means the
+/// tree was deleted, for example a whole temporary directory: a disk does not
+/// mount inside a directory that has other files beside the mount point.
+pub fn could_be_unmounted(dir: &Path) -> bool {
+    const MOUNT_ROOTS: [&str; 6] = [
+        "/Volumes",
+        "/mnt",
+        "/media",
+        "/run/media",
+        "/net",
+        "/Network",
+    ];
+    if MOUNT_ROOTS.iter().any(|root| dir.starts_with(root)) {
+        return true;
+    }
+    let Some(nearest) = dir.ancestors().skip(1).find(|a| a.exists()) else {
+        return true;
+    };
+    if nearest.parent().is_none() {
+        return true;
+    }
+    match std::fs::read_dir(nearest) {
+        Ok(mut entries) => entries.next().is_none(),
+        Err(_) => true,
     }
 }
 

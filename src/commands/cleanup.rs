@@ -35,6 +35,9 @@ pub struct Kept {
     pub project: String,
     pub dir: PathBuf,
     pub reason: String,
+    /// Kept because its directory could be on a disk that is not mounted.
+    #[serde(skip)]
+    pub unmounted: bool,
 }
 
 /// What looking found.
@@ -90,6 +93,16 @@ pub fn find() -> Option<Findings> {
                     project,
                     dir,
                     reason,
+                    unmounted: false,
+                });
+                continue;
+            }
+            crate::known::Presence::Unmounted(reason) => {
+                findings.kept.push(Kept {
+                    project,
+                    dir,
+                    reason,
+                    unmounted: true,
                 });
                 continue;
             }
@@ -103,6 +116,7 @@ pub fn find() -> Option<Findings> {
                 ),
                 project,
                 dir,
+                unmounted: false,
             });
             continue;
         }
@@ -268,16 +282,37 @@ fn in_place(present: usize) -> String {
     )
 }
 
-fn summary(report: &CleanupReport, lines: &mut Report) {
-    let findings = &report.findings;
-    for kept in &findings.kept {
-        lines.warning(format!(
+/// One warning for each kept deployment, except those that could be on a disk
+/// that is not mounted: two or more of them make one warning, and the hints
+/// (`-v`) name each one.
+fn kept_lines(kept: &[Kept], lines: &mut Report) {
+    let line = |kept: &Kept| {
+        format!(
             "kept {} (was {}): {}",
             kept.project,
             kept.dir.display(),
             kept.reason
-        ));
+        )
+    };
+    let unmounted = kept.iter().filter(|k| k.unmounted).count();
+    for kept in kept.iter().filter(|k| unmounted < 2 || !k.unmounted) {
+        lines.warning(line(kept));
     }
+    if unmounted < 2 {
+        return;
+    }
+    lines.warning(format!(
+        "kept {unmounted} deployments whose directory and its parent are missing, as on a disk \
+         that is not mounted; mount it, or see `chap-devops cleanup -v` for the list"
+    ));
+    for kept in kept.iter().filter(|k| k.unmounted) {
+        lines.hint(line(kept));
+    }
+}
+
+fn summary(report: &CleanupReport, lines: &mut Report) {
+    let findings = &report.findings;
+    kept_lines(&findings.kept, lines);
     for warning in &report.warnings {
         lines.warning(warning.as_str());
     }
