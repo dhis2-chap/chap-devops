@@ -72,11 +72,36 @@ fn an_unreadable_name_or_a_missing_parent_is_not_proof() {
     .unwrap();
     assert!(matches!(presence("demo-1a2b3c", &dir), Presence::Unsure(_)));
 
+    // The nearest remaining directory is empty, like a mount point with no
+    // disk on it.
     let unmounted = temp.path().join("Volumes").join("Ext").join("demo");
+    std::fs::create_dir_all(temp.path().join("Volumes")).unwrap();
     assert!(matches!(
         presence("demo-1a2b3c", &unmounted),
-        Presence::Unsure(_)
+        Presence::Unmounted(_)
     ));
+}
+
+/// A tree deleted whole, such as a temporary directory, leaves a directory
+/// that still holds other files: the deployment is gone, not unmounted. A
+/// known mount place or a filesystem root keeps it.
+#[test]
+fn a_deleted_tree_is_gone_and_a_mount_place_is_not_proof() {
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::write(temp.path().join("other-file"), "still here").unwrap();
+    let deep = temp.path().join("session").join("scratchpad").join("demo");
+    assert!(!could_be_unmounted(&deep));
+    assert_eq!(presence("demo-1a2b3c", &deep), Presence::Gone);
+
+    for dir in [
+        "/Volumes/chap-devops-no-such-disk/deploy/demo",
+        "/mnt/chap-devops-no-such-disk/deploy/demo",
+        "/media/chap-devops-no-such-disk/deploy/demo",
+        "/run/media/someone/chap-devops-no-such-disk/demo",
+        "/chap-devops-no-such-dir/deploy/demo",
+    ] {
+        assert!(could_be_unmounted(Path::new(dir)), "{dir}");
+    }
 }
 
 #[test]

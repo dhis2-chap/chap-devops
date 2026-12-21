@@ -1190,6 +1190,24 @@ after asking. A deployment you moved rather than deleted counts as removed
 until a chap-devops command runs in its new directory; run `chap-devops sync` there first.
 See [Cleaning up after removed deployments](./doctor.md#cleaning-up-after-removed-deployments).
 
+## `kept N deployments whose directory and its parent are missing, as on a disk that is not mounted`
+
+```text
+warning: kept 2 deployments whose directory and its parent are missing, as on a disk that is not mounted; mount it, or see `chap-devops cleanup -v` for the list
+```
+
+`chap-devops cleanup` keeps the volumes of these deployments, because their
+directories could be on a disk that is not mounted. It cannot tell that from a
+deleted directory (see
+[Cleaning up after removed deployments](./doctor.md#cleaning-up-after-removed-deployments)).
+
+1. Run `chap-devops cleanup -v --dry-run` to see each directory.
+2. If a directory is on a disk, mount the disk. The deployment is then in
+   place again.
+3. If you deleted a directory, remove its volumes with `docker volume rm`.
+   `docker volume ls --filter label=com.docker.compose.project=NAME` lists the
+   volumes of the deployment `NAME`.
+
 ## `--json cannot ask before deleting data` from `chap-devops cleanup`
 
 `chap-devops cleanup` deletes data and asks first, and a `--json` run (or one with
