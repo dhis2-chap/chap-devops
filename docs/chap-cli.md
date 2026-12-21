@@ -98,7 +98,11 @@ machine has at the tag of the run, and downloads nothing:
 fails in the core image with `Rscript: not found`.
 
 The first run pulls the image. The line before the run says so, with the
-size.
+size. chap-devops pulls the image before `docker run`, through `docker compose
+pull`, so the progress looks the same as in `chap-devops up`. If the pull
+fails, chap-devops stops with `could not pull IMAGE`, and the message from
+docker is above that line. With `--offline`, chap-devops does not pull, and
+`docker run` uses the image on this machine.
 
 ## Which version
 

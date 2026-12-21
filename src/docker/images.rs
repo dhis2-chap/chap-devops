@@ -273,7 +273,7 @@ fn is_flag_unsupported(stderr: &str) -> bool {
         || lower.contains("requires api version")
 }
 
-/// Pull one image, showing docker's own progress, and say whether it worked.
+/// Pull one image, showing the progress, and say whether it worked.
 ///
 /// The progress goes to stderr, stdout included: it is narration, and stdout
 /// belongs to the command's answer, which under `--json` has to parse.
@@ -282,20 +282,56 @@ fn is_flag_unsupported(stderr: &str) -> bool {
 /// the model images are published for amd64 only, and an Apple Silicon host
 /// asked for its own architecture is told there is no matching manifest.
 pub fn pull_image(reference: &str) -> bool {
-    let args = [
-        "pull".to_string(),
-        "--platform".to_string(),
-        crate::compose::AMD64_PLATFORM.to_string(),
-        reference.to_string(),
-    ];
+    pull_image_for(reference, Some(crate::compose::AMD64_PLATFORM))
+}
+
+/// [`pull_image`] for `platform`, or for the platform of this machine.
+///
+/// The pull goes through `docker compose pull` with a file of one service on
+/// stdin, so it draws the same progress as `chap-devops up`: in colour and in
+/// place on a terminal. `docker pull` draws a list of layers with no colour.
+pub fn pull_image_for(reference: &str, platform: Option<&str>) -> bool {
+    use std::io::Write;
+
+    let args = pull_args();
     trace_command(&args);
-    Command::new("docker")
+    let child = Command::new("docker")
         .args(&args)
-        .stdin(Stdio::null())
+        .env("DOCKER_CLI_HINTS", "false")
+        .stdin(Stdio::piped())
         .stdout(std::io::stderr())
-        .status()
-        .map(|status| status.success())
-        .unwrap_or(false)
+        .spawn();
+    let Ok(mut child) = child else {
+        return false;
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        let file = pull_file(reference, platform);
+        if stdin.write_all(file.as_bytes()).is_err() {
+            let _ = child.kill();
+        }
+    }
+    child.wait().map(|status| status.success()).unwrap_or(false)
+}
+
+/// The compose project a pull runs under. A pull makes no container, network
+/// or volume, so the name is only what compose needs to have one.
+const PULL_PROJECT: &str = "chap-devops-pull";
+
+/// The arguments after `docker` for a pull of the file on stdin.
+pub(crate) fn pull_args() -> Vec<String> {
+    ["compose", "-p", PULL_PROJECT, "-f", "-", "pull"]
+        .map(str::to_string)
+        .to_vec()
+}
+
+/// The compose file of one service with `reference` as its image. JSON is
+/// YAML, and serde quotes the values.
+pub(crate) fn pull_file(reference: &str, platform: Option<&str>) -> String {
+    let mut service = serde_json::json!({ "image": reference });
+    if let Some(platform) = platform {
+        service["platform"] = serde_json::json!(platform);
+    }
+    serde_json::json!({ "services": { "pull": service } }).to_string()
 }
 
 /// `config.Entrypoint` then `config.Cmd` of a local image, for the

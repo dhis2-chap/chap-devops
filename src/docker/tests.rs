@@ -1,6 +1,6 @@
 use super::images::{
     image_config_with, parse_command, parse_container_builds, parse_image_config,
-    parse_repo_digest, parse_uid_gid, short_digest,
+    parse_repo_digest, parse_uid_gid, pull_args, pull_file, short_digest,
 };
 use super::plain::strip_ansi;
 use super::ps::{containers, parse_ps_json};
@@ -755,6 +755,32 @@ fn compose_prints_no_progress_without_a_terminal() {
         "a terminal keeps the progress"
     );
     assert!(!quiet_progress(false, true), "-vv keeps the lines");
+}
+
+/// A pull is a compose pull of one service, read from stdin, so it draws the
+/// progress `up` draws.
+#[test]
+fn a_pull_is_a_compose_pull_of_one_service() {
+    assert_eq!(
+        pull_args(),
+        ["compose", "-p", "chap-devops-pull", "-f", "-", "pull"].map(str::to_string)
+    );
+    let file: serde_json::Value = serde_json::from_str(&pull_file(
+        "ghcr.io/dhis2-chap/chap-core:v2.9.0",
+        Some("linux/amd64"),
+    ))
+    .expect("the pull file is JSON, which is YAML");
+    assert_eq!(
+        file,
+        serde_json::json!({ "services": { "pull": {
+            "image": "ghcr.io/dhis2-chap/chap-core:v2.9.0",
+            "platform": "linux/amd64",
+        } } })
+    );
+    // Without a platform, compose pulls the one of this machine.
+    let file: serde_json::Value =
+        serde_json::from_str(&pull_file("chapkit-py-data:latest", None)).expect("JSON");
+    assert_eq!(file["services"]["pull"].get("platform"), None);
 }
 
 /// A teed run draws its progress in place on a terminal; a log gets compose's
