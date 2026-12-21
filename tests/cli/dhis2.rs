@@ -56,8 +56,11 @@ fn status_calls_dhis2_up_once_api_ping_answers() {
     let out = status.assert().get_output().stdout.clone();
     let text = String::from_utf8_lossy(&out).into_owned();
     assert!(
-        // Padded to chap-core's `down`, so the two addresses line up.
-        text.contains(&format!("dhis2       up     http://localhost:{port}")),
+        // Padded to chap-core's `not running` (no `chap` container), so the
+        // two addresses line up.
+        text.contains(&format!(
+            "dhis2       up            http://localhost:{port}"
+        )),
         "{text}"
     );
 }
@@ -87,7 +90,7 @@ fn status_does_not_claim_another_deployments_chap_core() {
     let out = cmd.assert().failure().get_output().clone();
     let text = String::from_utf8_lossy(&out.stdout);
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(text.contains("chap-core   down"), "{text}");
+    assert!(text.contains("chap-core   not running"), "{text}");
     assert!(
         err.contains("this deployment's chap-core is not running"),
         "{err}"

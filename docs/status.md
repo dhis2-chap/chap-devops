@@ -101,6 +101,23 @@ the same token, so the model table is left out rather than filled with
 the token. `status` exits non-zero, and `--json` carries `"state": "rejected"`.
 See [401 from the Modeling App](./troubleshooting.md#401-from-the-modeling-app).
 
+The STATE cell of the chap-core line uses the same words as the component
+lines where the state is the same:
+
+| State | Meaning |
+| --- | --- |
+| `up` | chap-core answered as chap-core. |
+| `up, token rejected` | chap-core answered and refused the API token. |
+| `starting` | Its container started moments ago, or its health check is still starting. |
+| `down (container unhealthy)` | Its container runs, it does not answer, and the health check of the container failed. |
+| `down` | It does not answer, and its container runs, chap-core runs elsewhere, or docker could not be asked. |
+| `not running` | Its container is stopped or does not exist. `chap-devops up` starts it. |
+
+Under `--json`, `api.state` is `up`, `rejected`, `down`, `not-running` or
+`off` (no chap-core in the deployment). `not-running` is the word a component
+in that state gets. A starting chap-core is `down`
+there, and `api_starting` is `true`.
+
 Each enabled [component](./components.md) other than chap-core gets a line of
 its own, directly under it and in the order the compose files are rendered. OGS
 is asked over HTTP at `http://localhost:<port>/health`; the object store

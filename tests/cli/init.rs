@@ -814,13 +814,15 @@ fn the_api_port_reaches_the_env_file_the_state_and_status() {
     );
 
     // `status --url` defaults to the port the project records. The API is not
-    // running, so the report is a down one - at the right URL.
+    // running, so the report is a down one - at the right URL. With a docker
+    // to ask, the missing `chap` container makes it `not-running`.
     let mut status = sandbox.chap();
     status.arg("-C").arg(&dir).args(["status", "--json"]);
     let out = status.assert().failure().get_output().stdout.clone();
     let value: Json = serde_json::from_slice(&out).expect("status --json is JSON");
     assert_eq!(value["api_url"], format!("http://localhost:{port}"));
-    assert_eq!(value["api"]["state"], "down");
+    let api_state = &value["api"]["state"];
+    assert!(api_state == "down" || api_state == "not-running", "{value}");
 }
 
 #[test]

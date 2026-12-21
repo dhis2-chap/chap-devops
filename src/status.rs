@@ -201,6 +201,13 @@ pub enum ApiHealth {
     Down {
         error: String,
     },
+    /// chap-core does not answer and its container is stopped or does not
+    /// exist: the state a component in the same place reports as
+    /// `not-running`. Set by `chap-devops status`, which has docker.
+    #[serde(rename = "not-running")]
+    NotRunning {
+        error: String,
+    },
     /// chap-core answered and refused the API token: it is up, and nothing it
     /// guards - the service registry among it - could be read. Kept apart from
     /// [`ApiHealth::Down`] because the cure is the token, not the container,
@@ -567,7 +574,7 @@ pub fn exit_failure(report: &StatusReport) -> bool {
         .iter()
         .any(|component| component.state.is_problem());
     match report.api {
-        ApiHealth::Down { .. } | ApiHealth::Rejected { .. } => true,
+        ApiHealth::Down { .. } | ApiHealth::NotRunning { .. } | ApiHealth::Rejected { .. } => true,
         ApiHealth::Up { .. } => {
             !report.missing.is_empty()
                 || components_failing

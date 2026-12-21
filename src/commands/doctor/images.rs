@@ -443,7 +443,7 @@ pub fn stack_verdict(report: &StatusReport) -> (Status, String, Option<String>) 
                 ),
             )
         }
-        ApiHealth::Down { error } => (
+        ApiHealth::Down { error } | ApiHealth::NotRunning { error } => (
             Status::Fail,
             // Whatever its container last said about itself beats the
             // connection error out here, which is only the symptom.
