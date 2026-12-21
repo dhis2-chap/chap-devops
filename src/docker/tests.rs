@@ -757,6 +757,14 @@ fn compose_prints_no_progress_without_a_terminal() {
     assert!(!quiet_progress(false, true), "-vv keeps the lines");
 }
 
+/// A teed run draws its progress in place on a terminal; a log gets compose's
+/// own choice.
+#[test]
+fn a_teed_run_draws_progress_in_place_on_a_terminal() {
+    assert_eq!(teed_progress(true), ["--progress", "tty"]);
+    assert!(teed_progress(false).is_empty());
+}
+
 /// `Publishers` lists a binding per address family; a port of 0 is a
 /// container port that is not published on the host.
 #[test]
