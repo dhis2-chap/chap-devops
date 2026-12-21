@@ -3,7 +3,7 @@ CHAP model marketplace snapshot
 
 upstream:       https://github.com/dhis2-chap/chap-marketplace
 ref:            main
-commit:         3e17134eb1fee839cb392c164ce9ce0432b7a169
+commit:         66ad9c3713671910131552e2ae59e360503aa60e
 
 Files in this directory are verbatim copies of the upstream YAML. build.rs
 generates the table src/registry/embedded.rs compiles into the binary, which
