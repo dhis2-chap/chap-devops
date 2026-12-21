@@ -85,8 +85,8 @@ missing, `sync` leaves `compose.yml` alone rather than guessing.
 Every command that changes `.chap-devops/` takes an exclusive lock on
 `.chap-devops/lock` before it reads the state and keeps it until it has written it
 back: `models enable`, `disable`, `add`, `remove`, `expose`, the `components`
-commands, `sync`, `update`, `restore`, `auth`, `dhis2 use`, `down`, and `up`
-while it renders the compose files. A second such command on the same
+commands, `sync`, `update`, `backup create`, `restore`, `auth`, `dhis2 use`,
+`down`, and `up` while it renders the compose files. A second such command on the same
 deployment waits for the first, and says so on stderr:
 
 ```text
@@ -96,8 +96,12 @@ another chap-devops command is changing this deployment; waiting for it to finis
 So two `models enable --port auto` started together, from two terminals or
 from a tool that runs chap-devops for its users, end with both models enabled on
 different ports. `up` lets go of the lock once the files are written, so a
-long image pull does not hold up the next `models enable`. Commands that only
-read - `status`, `models list`, `logs` - never wait. The operating system
+long image pull does not hold up the next `models enable`. `backup create` keeps the lock to the end, because state files, compose files
+and volumes from before and after a change would not agree in one archive. A
+backup can take minutes, so a command that waits for one names it: ``
+`chap-devops backup create` is changing this deployment; waiting for it to
+finish ``. Commands that only read - `status`, `models list`, `logs` - never
+wait. The operating system
 releases the lock when the command exits, however it exits, so there is no
 stale lock file to clear; `.chap-devops/lock` is left in place and is not part of a
 backup.

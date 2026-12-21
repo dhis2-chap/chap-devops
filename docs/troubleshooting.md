@@ -1151,7 +1151,10 @@ out a newer commit.
 Another chap-devops command on the same deployment holds the state lock (see
 [One change at a time](./concepts.md#one-change-at-a-time)), and this one waits
 until it exits. It is usually a `chap-devops up` rendering its files or an
-`chap-devops update` checking the marketplace, and it ends on its own. If it does not,
+`chap-devops update` checking the marketplace, and it ends on its own. A
+backup names itself: `` `chap-devops backup create` is changing this
+deployment; waiting for it to finish `` waits for the dump of the database and
+the copy of the volumes, which can take minutes. If it does not,
 find the command still running against this directory (`ps aux | grep chap-devops`)
 and let it finish or stop it; the lock goes with the process.
 

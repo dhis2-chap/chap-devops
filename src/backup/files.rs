@@ -30,7 +30,11 @@ use std::path::{Path, PathBuf};
 /// directory is left alone because it is the operator's, and a backup that
 /// dropped it the moment the component went off would lose it at the one moment
 /// nothing else is looking after it.
-pub fn project_files(dir: &Path) -> Vec<String> {
+///
+/// A directory that does not exist holds nothing. A directory or an entry that
+/// cannot be read is an error: an archive without the files in it would look
+/// complete and restore without them.
+pub fn project_files(dir: &Path) -> Result<Vec<String>> {
     let mut out = Vec::new();
     if dir.join(crate::project::ENV_FILE).is_file() {
         out.push(crate::project::ENV_FILE.to_string());
@@ -38,7 +42,7 @@ pub fn project_files(dir: &Path) -> Vec<String> {
 
     let chap_devops = dir.join(crate::project::CHAP_DEVOPS_DIR);
     let mut state = Vec::new();
-    collect_under(&chap_devops, crate::project::CHAP_DEVOPS_DIR, &mut state);
+    collect_under(&chap_devops, crate::project::CHAP_DEVOPS_DIR, &mut state)?;
     state.sort();
     out.extend(state);
 
@@ -47,23 +51,56 @@ pub fn project_files(dir: &Path) -> Vec<String> {
         .filter_map(|component| component.dir())
     {
         let mut files = Vec::new();
-        collect_under(&dir.join(owned), owned, &mut files);
+        collect_under(&dir.join(owned), owned, &mut files)?;
         files.sort();
         out.extend(files);
     }
 
     let mut compose = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(dir) {
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if is_compose_file(&name) && entry.path().is_file() {
-                compose.push(name);
-            }
+    for entry in read_dir(dir)? {
+        let entry = entry.map_err(|e| unreadable(dir, &e))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if is_compose_file(&name) && entry.path().is_file() {
+            compose.push(name);
         }
     }
     compose.sort();
     out.extend(compose);
-    out
+    Ok(out)
+}
+
+/// `read_dir`, with the error that says which directory and what to do.
+fn read_dir(dir: &Path) -> Result<std::fs::ReadDir> {
+    std::fs::read_dir(dir).map_err(|e| unreadable(dir, &e))
+}
+
+/// The error for a directory the backup cannot read.
+fn unreadable(dir: &Path, err: &std::io::Error) -> anyhow::Error {
+    anyhow::anyhow!(
+        "could not read {}: {err}; the archive would miss its files, so make it readable and \
+         run `chap-devops backup create` again",
+        dir.display()
+    )
+}
+
+/// Whether `rel` is a file that belongs to a running command and not to the
+/// deployment: the state lock, a `chap-devops run` lock, the scratch directory
+/// `.chap-devops/tmp/`, or a half-written `.NAME.tmp`. A backup leaves these out,
+/// and a restore refuses an archive that has them.
+pub fn is_transient(rel: &str) -> bool {
+    let name = rel.rsplit('/').next().unwrap_or(rel);
+    if name.starts_with('.') && name.ends_with(".tmp") {
+        return true;
+    }
+    let Some(state) = rel
+        .strip_prefix(crate::project::CHAP_DEVOPS_DIR)
+        .and_then(|rest| rest.strip_prefix('/'))
+    else {
+        return false;
+    };
+    state == crate::project::LOCK_FILE
+        || state.starts_with(&format!("{TMP_DIR}/"))
+        || (!state.contains('/') && state.ends_with(".lock"))
 }
 
 /// Whether a project-root file name is one of the compose files: `compose*.yml`.
@@ -72,11 +109,17 @@ pub fn is_compose_file(name: &str) -> bool {
 }
 
 /// Every file under `dir`, as `prefix/...` paths with forward slashes.
-fn collect_under(dir: &Path, prefix: &str, out: &mut Vec<String>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
+///
+/// A `dir` that does not exist holds nothing; one that cannot be read is an
+/// error. The files of running commands are left out: see [`is_transient`].
+fn collect_under(dir: &Path, prefix: &str, out: &mut Vec<String>) -> Result<()> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(unreadable(dir, &e)),
     };
-    for entry in entries.flatten() {
+    for entry in entries {
+        let entry = entry.map_err(|e| unreadable(dir, &e))?;
         let name = entry.file_name().to_string_lossy().into_owned();
         let path = format!("{prefix}/{name}");
         if entry.path().is_dir() {
@@ -84,20 +127,12 @@ fn collect_under(dir: &Path, prefix: &str, out: &mut Vec<String>) {
             if prefix == crate::project::CHAP_DEVOPS_DIR && name == TMP_DIR {
                 continue;
             }
-            collect_under(&entry.path(), &path, out);
-        } else if name.starts_with('.') && name.ends_with(".tmp") {
-            continue;
-        } else if prefix == crate::project::CHAP_DEVOPS_DIR
-            && (name == crate::project::LOCK_FILE || name.ends_with(".lock"))
-        {
-            // The locks of whichever commands are running - the state lock and
-            // `chap-devops run`'s `up-<service>.lock` - belong to this machine's
-            // processes, not to the deployment.
-            continue;
-        } else {
+            collect_under(&entry.path(), &path, out)?;
+        } else if !is_transient(&path) {
             out.push(path);
         }
     }
+    Ok(())
 }
 
 /// Whether an archive-style `a/b/c` path stays inside the directory it is
@@ -126,10 +161,12 @@ pub fn check_manifest_files(manifest: &Manifest, archive: &Path) -> Result<()> {
             archive.display()
         ))
     };
+    // A lock in the archive would be renamed over the lock this restore
+    // holds, and a second command could then take the new one.
     if let Some(rel) = manifest
         .files
         .iter()
-        .find(|rel| !is_contained_relative(rel))
+        .find(|rel| !is_contained_relative(rel) || is_transient(rel))
     {
         return refuse("the deployment file", rel);
     }
@@ -156,6 +193,40 @@ pub fn check_manifest_files(manifest: &Manifest, archive: &Path) -> Result<()> {
         }
         if crate::compose::apply::check_data_dir(&model.data_dir).is_err() {
             return refuse("the data directory", &model.data_dir);
+        }
+    }
+    Ok(())
+}
+
+/// Refuse a file in the unpacked archive that is not a plain file, or that is
+/// reached through a symbolic link. `tar` unpacks a link as a link, and a copy
+/// through it would put a file from elsewhere on this machine into the
+/// deployment. `chap-devops backup create` copies files, never links.
+pub fn check_unpacked_file(from: &Path, rel: &str, archive: &Path) -> Result<()> {
+    let refuse = || {
+        Err(anyhow::anyhow!(
+            "{} has `{rel}` as a link or as something other than a file, which chap-devops \
+             never writes; this archive was changed after `chap-devops backup create` made it - \
+             restore from another one",
+            archive.display()
+        ))
+    };
+    if !is_contained_relative(rel) {
+        return refuse();
+    }
+    let mut path = from.to_path_buf();
+    let parts: Vec<&str> = rel.split('/').collect();
+    for (i, part) in parts.iter().enumerate() {
+        path.push(part);
+        let meta = std::fs::symlink_metadata(&path)
+            .map_err(|e| anyhow::anyhow!("reading {}: {e}", path.display()))?;
+        let last = i + 1 == parts.len();
+        let plain = match last {
+            true => meta.file_type().is_file(),
+            false => meta.file_type().is_dir(),
+        };
+        if !plain {
+            return refuse();
         }
     }
     Ok(())

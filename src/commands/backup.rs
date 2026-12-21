@@ -48,8 +48,14 @@ pub struct BackupReport {
 /// Ctrl-C stops the run at the next step: the service held still is let go,
 /// no archive is written and the stage is removed. A second Ctrl-C exits at
 /// once, and `chap-devops up` then resumes what is still paused.
+///
+/// The state lock is held to the end: a `models disable` or an `update` in
+/// the middle would give an archive whose state files, compose files and
+/// volumes do not agree. Commands that only read, such as `status`, do not
+/// wait for it.
 pub fn run(ctx: &Ctx, args: &BackupCreateArgs) -> Result<()> {
-    let project = ctx.project()?;
+    let (project, lock) = ctx.project_mut()?;
+    lock.name_holder("`chap-devops backup create`");
     let out = destination(&project, args.out.as_deref())?;
     crate::interrupt::install();
     let mut running = Running::new(&project);
@@ -102,7 +108,7 @@ fn create(
 
     // Files. Always: without them the archive says nothing about what it is a
     // backup of, and they are the cheapest part by orders of magnitude.
-    let files = backup::project_files(&project.dir);
+    let files = backup::project_files(&project.dir)?;
     for rel in &files {
         let dst = stage.path(&format!("{FILES_MEMBER}/{rel}"))?;
         std::fs::copy(backup::join_relative(&project.dir, rel), &dst)

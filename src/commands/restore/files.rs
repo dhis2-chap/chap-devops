@@ -31,6 +31,11 @@ pub(super) fn restore_files(
     let unpacked = stage.dir.join("unpacked");
     backup::tar_extract_into(archive, &unpacked, &[FILES_MEMBER.to_string()])?;
     let from = unpacked.join(FILES_MEMBER);
+    // Before any file is read or lands: a link in the archive is refused
+    // whole, so the restore never stops half-way on one.
+    for rel in &report.plan.files {
+        backup::check_unpacked_file(&from, rel, archive)?;
+    }
 
     // The operator's secrets are the one thing here that cannot be rebuilt, so
     // a different .env is kept beside the new one rather than dropped.

@@ -274,10 +274,14 @@ pub fn set_env_chap_tag(dir: &Path, old: &str, new: &str) -> Result<EnvTag> {
     Ok(EnvTag::Updated)
 }
 
-/// Whether any line, commented or not, assigns `var`.
+/// Whether any line, commented or not, assigns `var`, with or without the
+/// `export ` prefix that [`crate::dotenv`] reads as the same assignment. A
+/// credential that is there in any form is never written a second time: the
+/// second line would win, and the volume was made with the first.
 fn mentions_var(body: &str, var: &str) -> bool {
     body.lines().any(|line| {
         let line = line.trim_start().trim_start_matches('#').trim_start();
+        let line = line.strip_prefix("export ").map_or(line, str::trim_start);
         line.starts_with(&format!("{var}="))
     })
 }
