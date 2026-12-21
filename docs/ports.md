@@ -50,7 +50,7 @@ says the same in its `REACH` column, and
 own. In `chap-devops ui`, `p` opens a prompt on the row under the cursor that takes
 a port number, `auto`, or nothing at all, and `P` takes the port away.
 
-`p` works the same way on the browser's components page, with a narrower
+`p` works the same way on the components page of `chap-devops ui`, with a narrower
 prompt: a number, or an empty line or `none`, and **not** `auto`. `auto` means
 the lowest free port in the model range, and a component publishes a well-known
 port of its own outside it, so there is nothing for `auto` to pick from. `p` on
@@ -264,7 +264,7 @@ address Chap could be published on is tried in turn.
 ## Internal-only models and the proxy URL
 
 `via chap-core` - in `chap-devops status`, in `chap-devops models list` and in the
-browser's `PORT` column - means the model publishes no host port of its own.
+`PORT` column of `chap-devops ui` - means the model publishes no host port of its own.
 The way in is chap-core:
 
 ```text

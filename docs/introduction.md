@@ -56,8 +56,8 @@ chap-devops init mychap --models chapkit_simple_multistep_model   # writes the d
 cd mychap
 chap-devops up                             # sync the compose files, docker compose up -d
 chap-devops status                         # chap-core health and registered models
-chap-devops ui                             # browse the marketplace, toggle models
-chap-devops up                             # apply what the browser changed
+chap-devops ui                             # select models and components, then save
+chap-devops up                             # start the deployment as it is saved now
 chap-devops update                         # move the pins to what upstream publishes now
 chap-devops restart                        # apply them to the services that are running
 ```

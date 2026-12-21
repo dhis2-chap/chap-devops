@@ -27,7 +27,7 @@ pub fn run(ctx: &Ctx, _args: &UiArgs) -> Result<()> {
     let Some(selection) = run_tui(ctx, &project, &registry)? else {
         return ctx.out.report(&serde_json::json!({}), |lines| {
             lines
-                .info("left the browser; nothing was written")
+                .info("closed `chap-devops ui`; nothing was saved")
                 .hint("`chap-devops ui` opens it again");
         });
     };
@@ -35,7 +35,7 @@ pub fn run(ctx: &Ctx, _args: &UiArgs) -> Result<()> {
         return ctx.out.report(&serde_json::json!({}), |lines| {
             lines
                 .info("no changes to save")
-                .hint("`chap-devops ui` opens the browser again");
+                .hint("`chap-devops ui` opens it again");
         });
     }
 

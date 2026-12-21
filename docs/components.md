@@ -421,14 +421,14 @@ the shape to read from a script, and it never opens a
 browser: `no_browser` is always `true` under `--json`. `chap-devops open --json` carries
 the listing under `components`.
 
-### From the browser
+### From the terminal UI
 
-`o` on the browser's components page does the same thing for the row under the
+`o` on the components page of `chap-devops ui` does the same thing for the row under the
 cursor, and `Open web interface` in the palette does it by name. It opens what
 this deployment publishes **now**, so a component enabled in this session, or one
 whose port was changed and not yet saved, is said in the footer rather than
 opened: nothing is running behind an address `chap-devops sync` has not written yet.
-The browser reads no `.env`, so `CHAP_ROOT_PATH` is `chap-devops open`'s to honour and
+The terminal UI reads no `.env`, so `CHAP_ROOT_PATH` is `chap-devops open`'s to honour and
 not the page's. See [The components page](./models.md#the-components-page).
 
 ## OGS
@@ -878,8 +878,8 @@ is often deployed with DHIS2 and not always, so this is one way to get one rathe
 than something a deployment needs.
 
 It is the largest component here - four services, three volumes, a mandatory
-instance config and a seeded database - and the only one with settings the browser
-and the `--port` flag do not cover. It has a chapter of its own:
+instance config and a seeded database - and the only one with settings the terminal
+UI and the `--port` flag do not cover. It has a chapter of its own:
 
 - **[DHIS2](./dhis2.md)**, which covers why it brings its own PostgreSQL,
   `dhis2/dhis.conf` and what DHIS2 will not start without, the seed dump and the

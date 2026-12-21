@@ -278,7 +278,7 @@ impl TerminalGuard {
         let inner = ratatui::try_init().map_err(|e| {
             anyhow::anyhow!(
                 "could not take over the terminal: {e}. \
-                 The model browser needs an interactive terminal; \
+                 The terminal UI needs an interactive terminal; \
                  use `chap-devops models enable` and `chap-devops models disable` in a script."
             )
         })?;

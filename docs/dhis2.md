@@ -627,8 +627,8 @@ be undone:
 warning: the DHIS2 image moves from 2.41 to 2.42 and `dhis2_db` is already there: the next `chap-devops up` migrates the database to 2.42, and DHIS2 migrates a schema forward only, so run `chap-devops backup create` first - the migration cannot be undone
 ```
 
-Moving the seed does not need this care and moving the tag does. So the browser
-edits the tag only through the `v` prompt, which states the forward-only rule.
+Moving the seed does not need this care and moving the tag does. So the terminal
+UI edits the tag only through the `v` prompt, which states the forward-only rule.
 It does not edit the seed: its `i` overlay sends you to `chap-devops components
 enable dhis2 --seed SPEC`.
 

@@ -108,7 +108,7 @@ the marketplace to move and not something a deployment can fix.
 
 Entries with `kind: starter` are scaffolding for writing your own model, not
 forecasting models. They are hidden from `chap-devops models list` and from the
-browser by default, `--starters` and `--all` show them, and enabling one needs
+terminal UI by default, `--starters` and `--all` show them, and enabling one needs
 `--allow-starter`.
 
 The marketplace calls them starters, not templates, because a model template
@@ -206,7 +206,7 @@ more than one id.
 `enable` and `disable` edit `.chap-devops/models.yaml` and then re-render the compose
 files; `expose` and `unexpose` only rewrite the overlay's `ports:`, so they
 never re-resolve the version and are safe on a deployment running a build you
-do not want moved. The browser is the same: moving a port there keeps the
+do not want moved. The terminal UI is the same: moving a port there keeps the
 version the model is pinned to, and only a toggle or a new channel resolves the
 marketplace again.
 
@@ -1138,7 +1138,7 @@ The two forms differ in one thing, and it is the important one:
 Either way the entry is a full definition, so everything else treats it like a
 marketplace model: it is enabled by the same write path, rendered into the same
 kind of overlay, listed by `models list`, described by `models info`, moved (or
-not) by `chap-devops update`, seen by `chap-devops doctor` and shown in the browser.
+not) by `chap-devops update`, seen by `chap-devops doctor` and shown in the terminal UI.
 
 ```text
 $ chap-devops -v models add https://github.com/my-org/chapkit_dengue_model --port 5001
@@ -1284,7 +1284,7 @@ was added, and a `follows` line naming the branch or reading
 `nothing (pinned)` - and leaves out every field a
 marketplace entry would have filled in (the horizon, the covariates, the
 period types, the assessment) rather than reporting them as zeroes. The
-browser shows `manual` in its `KIND` column.
+terminal UI shows `manual` in its `KIND` column.
 
 ### Removing one
 
@@ -1336,11 +1336,11 @@ has already added. The marketplace always wins a collision, so an id it
 publishes later shadows nothing: the local entry is reported and ignored until
 it is removed or renamed.
 
-## The browser
+## The terminal UI
 
 `chap-devops ui` opens two pages: **models**, the marketplace catalogue, and
 **components**, what this deployment is made of. `Tab` goes to the next page
-and `shift-Tab` back; one `s` saves both and leaves the browser, so the two
+and `shift-Tab` back; one `s` saves both and closes the terminal UI, so the two
 are a single sitting rather than two commands.
 
 The models page is the catalogue as one table across the width of the terminal,
@@ -1376,7 +1376,7 @@ is what the row's channel resolves to; and `PORT` is how the model is reached.
 A `KIND` column appears when the list holds something that is not a plain
 marketplace model: a starter, or an entry `chap-devops models add` created. The
 rows are in the same maturity order `chap-devops models list` uses, with starters
-last when `t` shows them; nothing done in the browser reorders them, so the
+last when `t` shows them; nothing done in the terminal UI reorders them, so the
 cursor stays on the row it was on.
 
 The keys, none of which need Alt on a Norwegian keyboard:
@@ -1719,7 +1719,7 @@ and `Open the web interface of the ogs component` where the models page offers
 the channel, the starter filter and `Open the repository of <model>`.
 
 It offers everything the keys do, plus three the keys do not: refreshing the
-catalogue from the marketplace without leaving the browser, the way
+catalogue from the marketplace without closing the terminal UI, the way
 `chap-devops registry update` does, opening this documentation - the chapter for the
 page you are on - and `Save a screenshot (SVG)`, which writes the frame the
 palette just closed over to `chap-devops-ui-<date>-<time>.svg` in the directory
@@ -1728,8 +1728,8 @@ commands are separate, so "set a host port" never takes one away.
 
 Every component is also in the palette by name, from either page - `Turn the
 dhis2 component on or off` and one such entry per component - because that is
-where somebody looking for OGS, an object store or a DHIS2 finds out the browser
-has them at all. Running one turns it on or off and moves the components page's
+where somebody looking for OGS, an object store or a DHIS2 finds out the terminal
+UI has them at all. Running one turns it on or off and moves the components page's
 cursor to it, without moving the page you are on.
 
 ### Saving
@@ -1739,7 +1739,7 @@ line per change, and the key bar grows a filled `[s] save N changes` and a
 `[u] discard` next to it. Both pages are in that count and in that one save:
 `s` writes the model changes through the same path as `chap-devops models enable` and
 the component changes through the same path as `chap-devops components enable`. Then
-the browser closes and prints what changed:
+the terminal UI closes and prints what changed:
 
 ```text
 updated chapkit_simple_multistep_model v0.1.2 on http://localhost:5001
@@ -1750,13 +1750,14 @@ run `chap-devops up` to apply
 A save writes the files and starts nothing: run `chap-devops up` to apply it. The
 help line of `s` says `` save the changes; `chap-devops up` applies them ``, and the
 palette entry says `` Save the changes; `chap-devops up` applies them ``. With nothing pending, `s` prints `no
-changes to save` and closes the browser.
+changes to save` and closes the terminal UI.
 
 Nothing is written until you save, and quitting with unsaved changes asks
-first, on either page and for either kind of change: `Quit anyway? y / n`.
+first, on either page and for either kind of change: `Quit anyway? y / n`. Quitting without changes prints
+``closed `chap-devops ui`; nothing was saved``.
 `chap-devops ui` owns the terminal, so it rejects `--json`.
 
-`chap-devops init --interactive` opens the same browser to pick the initial model
+`chap-devops init --interactive` opens the same terminal UI to pick the initial model
 set instead of reading `--models`.
 
 ## How a model overlay looks
@@ -1907,8 +1908,8 @@ See [Backup and restore](./backup.md).
 ## Data directories and users
 
 Both differ per image, and both are read off the image itself when the model
-is enabled - `chap-devops models enable`, `chap-devops init --models`, the browser's
-toggle. The answers go into `.chap-devops/models.yaml`, so `chap-devops sync` renders the
+is enabled - `chap-devops models enable`, `chap-devops init --models`, the toggle in
+the terminal UI. The answers go into `.chap-devops/models.yaml`, so `chap-devops sync` renders the
 overlay from what is recorded and never asks the network: the same state
 renders the same bytes on any machine.
 
@@ -1917,7 +1918,7 @@ renders the same bytes on any machine.
 | data dir | `--data-dir`, else `<WorkingDir>/data` from the image config, else the built-in table, else `/work/data`. |
 | user | `--user`, else `config.User` from the image config on its registry, else the same field from an image already pulled here (`docker image inspect --platform linux/amd64`), else the built-in table. |
 
-`chap-devops models info <id>` and the browser's details overlay name which of those
+`chap-devops models info <id>` and the details overlay of the terminal UI name which of those
 answered: `image config`, `docker probe`, `--user` or `table`. A run that could
 reach neither the registry nor a local copy says so, because the table is a snapshot
 this binary was built with and an image can change what it runs as.

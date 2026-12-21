@@ -16,7 +16,7 @@ pub struct InitArgs {
     #[arg(long, value_name = "SPEC", default_value = "none")]
     pub models: String,
 
-    /// Select the models in the browser instead of with --models
+    /// Select the models in the terminal UI instead of with --models
     #[arg(long)]
     pub interactive: bool,
 

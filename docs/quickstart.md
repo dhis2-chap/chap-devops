@@ -63,8 +63,8 @@ first. See [Components](./components.md).
 `--models chapkit_simple_multistep_model` enables Simple Multistep on its
 `stable` channel, and `--models a,b` takes a list of marketplace ids. Without
 `--models`, `init` enables no model and says `no models are enabled; run
-\`chap-devops models enable ID\` to add one`. `--interactive` opens the model
-browser instead of reading `--models`.
+\`chap-devops models enable ID\` to add one`. `--interactive` opens the terminal
+UI instead of reading `--models`.
 
 A model the marketplace does not list yet is added from its repository or
 image: `chap-devops models add https://github.com/my-org/chapkit_dengue_model` (see
@@ -181,13 +181,13 @@ Chap is not running; start it with `chap-devops up`
 chap-devops ui
 ```
 
-The browser shows the catalogue as one table, with a one-line summary of the
+The terminal UI shows the catalogue as one table, with a one-line summary of the
 selected row under it. `space` enables or disables, `p` publishes a host port,
 `v` switches channel, and `s` saves. `Enter` or `i` shows the full entry, and
 `q` quits. Nothing is written until you save. See
-[The browser](./models.md#the-browser).
+[The terminal UI](./models.md#the-terminal-ui).
 
-The same thing without the browser:
+The same thing without the terminal UI:
 
 ```sh
 chap-devops models search arima

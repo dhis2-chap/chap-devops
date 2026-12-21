@@ -93,7 +93,7 @@ that reaches the passthrough (`chap-devops down -- -v`) is refused and told to u
 | `chap-devops models disable ID [--purge] [--retire]` | Drop the model from `.chap-devops/models.yaml` and remove its overlay, keeping its data volume and naming it; `--purge` removes that volume too, `--retire` retires the model in chap-core. |
 | `chap-devops models expose ID [--port N\|auto] [--bind ADDR]` | Publish a host port for an enabled model, without touching the version it is pinned to; `--bind 127.0.0.1` keeps it on this machine. See [Ports](./ports.md#which-address-a-model-port-is-published-on). |
 | `chap-devops models unexpose ID` | Remove the host port of an enabled model. |
-| `chap-devops ui` | Open the browser: marketplace models and components, on two pages `Tab` moves between. One `s` saves both. |
+| `chap-devops ui` | Open the terminal UI: marketplace models and components, on two pages `Tab` moves between. One `s` saves both. |
 
 `list`, `search` and `info` read the catalogue and work outside a project. The
 rest need a project; of them, only `test`, `configs list` and `configs export`
@@ -118,7 +118,7 @@ off, `ogs` (Open Geo Service), `s3` (the object store OGS will use) and
 `dhis2` (a demo or development DHIS2 with its own database). The set lives in
 `.chap-devops/components.yaml`. `chap-devops init --with ogs,s3`, `--without chap-core` and
 `--only ogs,s3` set it at creation time. `chap-devops open NAME` opens one of them in a browser, and
-`o` does the same from the browser's components page. See
+`o` does the same from the components page of `chap-devops ui`. See
 [Components](./components.md),
 [Reaching a component from a browser](./components.md#reaching-a-component-from-a-browser)
 and [DHIS2](./dhis2.md).

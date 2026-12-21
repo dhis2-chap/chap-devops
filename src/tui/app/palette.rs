@@ -216,11 +216,16 @@ impl App<'_> {
             ),
             entry(
                 CommandId::Help,
-                "Show every key the browser binds".to_string(),
+                "Show every key the terminal UI binds".to_string(),
                 "?",
                 "Help",
             ),
-            entry(CommandId::Quit, "Quit the browser".to_string(), "q", "Quit"),
+            entry(
+                CommandId::Quit,
+                "Quit the terminal UI".to_string(),
+                "q",
+                "Quit",
+            ),
         ]);
         commands
     }
