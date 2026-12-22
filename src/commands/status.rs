@@ -92,6 +92,7 @@ pub fn run(ctx: &Ctx, args: &StatusArgs) -> Result<()> {
             .map(|c| c.service.clone())
             .collect();
         crate::status::mark_unhealthy(&mut report.components, &unhealthy);
+        warnings.extend(stale::dhis2_image(&project, &mut report, &running));
         let paused: BTreeSet<String> = containers
             .iter()
             .filter(|c| c.state.eq_ignore_ascii_case("paused"))
@@ -589,6 +590,7 @@ fn dash(value: &str) -> String {
 }
 
 mod closing;
+mod stale;
 #[cfg(test)]
 mod tests;
 

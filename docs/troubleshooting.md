@@ -1400,6 +1400,30 @@ while one of them is there.
 
 See [Dataset plugins](./components.md#dataset-plugins).
 
+## `Detected applied migration not resolved locally` in `chap-devops logs dhis2`
+
+DHIS2 does not start, and its log has one such line for each migration:
+
+```text
+Detected applied migration not resolved locally: 2.42.52.
+```
+
+The DHIS2 image on this machine is older than the database. `2.42` is a moving
+tag: it names the newest patch release of 2.42. Docker keeps the image that it
+pulled first, so it can be months old. The demo database is newer.
+`chap-devops status` names the cause:
+
+```text
+warning: the DHIS2 image `2.42` on this machine is older than the database, which has migration 2.42.52, so DHIS2 does not start; run `chap-devops up --pull` to get the newest build of `2.42`
+```
+
+`chap-devops up --pull` gets the newest image and keeps the data. If the tag is
+a full version such as `2.42.4.0`, a pull does not change it. The warning then
+names the command that sets the tag to `2.42`.
+
+The first `chap-devops up` of a deployment pulls the DHIS2 image, so a new
+deployment does not start on an old one. With `--offline` it does not pull.
+
 ## A DHIS2 that answers but 404s every API request
 
 The login page loads, `chap-devops status` may even say `dhis2  up`, and every
