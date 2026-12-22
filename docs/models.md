@@ -1096,7 +1096,7 @@ MLproject a chapkit service, use `chap-devops chapkit mlproject migrate DIR`; se
 After a change, raise the version (`version` in `main.py`, or in `MLproject`)
 before you build again. chap-core stores each version of a model only once,
 and refuses a new git revision under a version it has. Then build, run
-`chap-devops restart`, and test again. See
+`chap-devops up --wait`, and test again. See
 [`is stored from revision ..., but its source now reports revision ...`](./troubleshooting.md#is-stored-from-revision--but-its-source-now-reports-revision-).
 
 To run the model service alone, with no deployment: `chap-devops run dengue-lags:dev`.

@@ -116,7 +116,7 @@ an MLproject type), for example to `0.1.1`. Then commit, and build with the
 same `docker build` line. In `lab`:
 
 ```sh
-chap-devops restart
+chap-devops up --wait
 chap-devops models test dengue_lags --backtest --seed 7
 ```
 
@@ -124,12 +124,11 @@ chap-devops models test dengue_lags --backtest --seed 7
 dengue-lags    pass      13s   crps 39.5  mae 39.5  rmse 42.3
   configured model: default (id 16)
 
-created configured models in chap-core for dengue_lags (default)
 1 of 1 model passes
 ```
 
 In this run, the change was `window: int = 4` in `main.py`, so the score is
-different. The backtest created the configured model `default` of version 0.1.1. A configured
+different. `chap-devops up` created the configured model `default` of version 0.1.1. A configured
 model belongs to one version, so `long` is not there for 0.1.1: add it again
 with `chap-devops models configs add`.
 
