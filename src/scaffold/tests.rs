@@ -50,6 +50,34 @@ fn the_template_names_are_the_option_values() {
 }
 
 #[test]
+fn the_readme_waits_for_the_new_version_before_the_test() {
+    // `restart` returns before the model registers again, and a test directly
+    // after it skips the model.
+    for template in all() {
+        let files = rendered(template, false);
+        let readme = file(&files, "README.md");
+        assert!(!readme.contains("chap-devops restart"), "{template:?}");
+        let (_, after) = readme.split_once("## After a change").unwrap();
+        assert!(after.contains("chap-devops up --wait\nchap-devops models test"));
+    }
+}
+
+#[test]
+fn an_r_dockerfile_installs_packages_with_pak() {
+    // pak stops the build when a package fails; `install.packages` only warns.
+    for template in all() {
+        let files = rendered(template, false);
+        let docker = file(&files, "Dockerfile");
+        assert!(!docker.contains("install.packages"), "{template:?}");
+        assert_eq!(
+            docker.contains("pak::pkg_install"),
+            template.as_str().contains("-r"),
+            "{template:?}"
+        );
+    }
+}
+
+#[test]
 fn every_template_renders_with_no_template_syntax_left() {
     for template in all() {
         for with_validation in [false, true] {
