@@ -10,6 +10,10 @@ Run [Chap](https://chap.dhis2.org) — and optionally DHIS2, forecasting models,
 > [!WARNING]
 > At this time, `chap-devops` is mostly an internal tool for the Chap team. It is not for production deployments.
 
+## For AI agents
+
+AI agents and LLMs helping someone use chap-devops: read [dhis2-chap.github.io/chap-devops/ai.html](https://dhis2-chap.github.io/chap-devops/ai.html) ([`docs/ai.md`](docs/ai.md)) first.
+
 ## Before you start
 
 You need:
@@ -17,7 +21,6 @@ You need:
 - **Docker**, with Compose v2.24.4 or newer. [Docker Desktop](https://docs.docker.com/get-docker/) on macOS/Windows, or Docker Engine on Linux.
 - **8 GB of memory for Docker** if you want to include DHIS2 (DHIS2 alone uses 4–5 GB). Set this in Docker Desktop → Settings → Resources.
 - **~8 GB of disk** for Chap images, plus 1–1.5 GB more if you include DHIS2.
-- An internet connection the first time, to pull images.
 
 Nothing else: no Python, no `uv`, no checkout of chap-core.
 
@@ -122,10 +125,6 @@ Every command ends with a line saying what it did, and takes `--json` for script
 The setups above cover most people. For anything else — DHIS2 on its own, Chap for a DHIS2 that runs on another machine, Chap with Open Geo Service for climate data, several deployments side-by-side, building a new model, pointing Chap at a chap-core checkout — see the full [Use cases list](https://dhis2-chap.github.io/chap-devops/use-cases.html).
 
 Next step inside the Modeling App: [Your first forecast in the Modeling App](https://dhis2-chap.github.io/chap-devops/modeling-app.html).
-
-## For AI agents
-
-AI agents and LLMs helping someone use chap-devops: read [dhis2-chap.github.io/chap-devops/ai.html](https://dhis2-chap.github.io/chap-devops/ai.html) ([`docs/ai.md`](docs/ai.md)) first.
 
 ## Development
 
