@@ -990,7 +990,7 @@ chap-devops models new rain-model --template mlproject-r
 
 ```text
 created dengue-lags in dengue-lags (fn-py template, service id dengue-lags)
-next: build the image as `dengue-lags/README.md` says, then run `chap-devops run dengue-lags:dev`
+next: commit it, then run `chap-devops models dev dengue-lags` from a deployment to use it with no build, or build the image as `dengue-lags/README.md` says
 ```
 
 With `-v`, two hints follow: the files it wrote, and the base image.
@@ -1100,6 +1100,32 @@ and refuses a new git revision under a version it has. Then build, run
 [`is stored from revision ..., but its source now reports revision ...`](./troubleshooting.md#is-stored-from-revision--but-its-source-now-reports-revision-).
 
 To run the model service alone, with no deployment: `chap-devops run dengue-lags:dev`.
+
+## A model from its checkout
+
+`chap-devops models dev [DIR]` runs a chapkit model from its checkout with `uv
+run`, registered with the chap-core of the deployment. No image is built. It
+runs until Ctrl-C. In order, it:
+
+1. finds the app: the `app` in `main.py` at the top, or in the one package;
+2. checks that chap-core answers;
+3. installs the dependencies with uv;
+4. starts the model on a free port, or on `--port`, with the address of
+   chap-core, the address where chap-core calls it back, the git revision and
+   the registration key of the deployment;
+5. waits until chap-core lists the model, and makes its configured model, as
+   `chap-devops models configs sync` does.
+
+The model needs uv on this machine, and R for R scripts. With a chap-core
+elsewhere (`components enable chap-core --url`), the model registers there, and
+chap-core calls it back at the `--models-host` of the deployment.
+
+If the deployment also enables the model as an image, both have one service id,
+and chap-core uses the one that registered last. The command warns, and names
+the `chap-devops compose stop` command for the other one.
+
+The steps, for a first time: [Your model from its checkout, with
+Chap](./use-cases/model-on-host.md).
 
 ## Models outside the marketplace
 

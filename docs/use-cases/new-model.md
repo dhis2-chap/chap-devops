@@ -1,9 +1,13 @@
 # A new model of your own
 
 For starting a new forecasting model: `chap-devops models new` makes the project,
-Docker builds its image, and a chap-devops deployment trains it, predicts with it
-and scores it through chap-core. Python, uv, R and the chapkit CLI are not
-necessary on the machine.
+and a chap-devops deployment trains it, predicts with it and scores it through
+chap-core. There are two ways to run it:
+
+- **With no image**, from its folder. You need uv, and R for an R model. A change
+  is live in seconds, so this is the fast way while you write the model.
+- **As an image** that Docker builds. Python, uv and R are not necessary on the
+  machine, and the image is what you publish in the end.
 
 ## Make the project
 
@@ -13,7 +17,7 @@ chap-devops models new dengue-lags
 
 ```text
 created dengue-lags in dengue-lags (fn-py template, service id dengue-lags)
-next: build the image as `dengue-lags/README.md` says, then run `chap-devops run dengue-lags:dev`
+next: commit it, then run `chap-devops models dev dengue-lags` from a deployment to use it with no build, or build the image as `dengue-lags/README.md` says
 ```
 
 The default type, `fn-py`, is a chapkit service with the model in Python, in
@@ -24,6 +28,32 @@ mlproject-r`. [The types](../models.md#the-types) lists all nine.
 The example model predicts, for each location, the mean of `disease_cases` in
 the last `window` periods. Replace it with your model. `README.md` in the
 project lists the files to change.
+
+## Run it with no image
+
+This is for a chapkit service (`fn-py` and the `shell-*` types). For an
+MLproject type, use `chap-devops chapkit mlproject run DIR` in place of `models
+dev`.
+
+```sh
+cd dengue-lags
+git init && git add . && git commit -m "feat: first version"
+cd ..
+chap-devops init lab --models none
+cd lab
+chap-devops up --wait
+chap-devops models dev ../dengue-lags --reload
+```
+
+It worked when a line says `dengue-lags 0.1.0 is ready in chap-core`. In another
+terminal, in `lab`:
+
+```sh
+chap-devops models test dengue-lags --backtest --seed 7
+```
+
+[Your model from its checkout, with Chap](./model-on-host.md) explains each step,
+and what to do after a change. When the model is good, build its image.
 
 ## Build the image
 
@@ -40,7 +70,10 @@ chap-core stores a model only if the image has a git revision, so build from
 a commit with `GIT_REVISION`. The first build pulls the base image,
 `ghcr.io/dhis2-chap/chapkit-py`. A rebuild takes some seconds.
 
-## Run it with chap-core
+## Run the image with chap-core
+
+Stop `models dev` first, if it runs. If you made `lab` above, leave the first
+line out.
 
 ```sh
 chap-devops init lab --models none

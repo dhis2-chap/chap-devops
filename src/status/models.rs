@@ -311,17 +311,12 @@ pub fn revision_warnings(
         .filter(|row| matches!(row.state, ModelState::Unmanaged | ModelState::NotConfigured))
         .filter_map(|row| {
             let service = registered.iter().find(|s| s.id == row.id)?;
-            let prefix = format!("{}:", row.id);
             let managed = row.state == ModelState::NotConfigured;
             let problem = if service.reports_no_revision(sends_revision) {
                 RevisionProblem::NoRevision
             } else if managed {
                 return None;
-            } else if configured.iter().any(|model| {
-                !model.archived
-                    && (model.name == row.id || model.name.starts_with(&prefix))
-                    && model.health.as_deref() == Some("revision_mismatch")
-            }) {
+            } else if revision_mismatch(configured, &row.id) {
                 RevisionProblem::RevisionMismatch
             } else if crate::configs::sync::is_configured(configured, &row.id, None)
                 && !crate::configs::sync::is_configured(configured, &row.id, Some(&service.version))
@@ -339,6 +334,21 @@ pub fn revision_warnings(
         })
         .collect()
 }
+
+/// Whether chap-core refuses a configured model of the service `id`, because
+/// it stored the template from another git revision.
+pub(crate) fn revision_mismatch(
+    configured: &[crate::modeltest::ConfiguredModel],
+    id: &str,
+) -> bool {
+    let prefix = format!("{id}:");
+    configured.iter().any(|model| {
+        !model.archived
+            && (model.name == id || model.name.starts_with(&prefix))
+            && model.health.as_deref() == Some("revision_mismatch")
+    })
+}
+
 /// The models of this deployment that registered a `git_revision` that is
 /// not the commit of their pin, as `chap-admin` checks after an install. Only
 /// a `sha-` image tag names a commit, so another tag is not checked.

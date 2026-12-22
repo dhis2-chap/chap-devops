@@ -68,8 +68,8 @@ pub fn run(ctx: &Ctx, args: &ModelsNewArgs) -> Result<()> {
                  build the image as `{shown}/README.md` says"
             ),
             false => format!(
-                "next: build the image as `{shown}/README.md` says, then run `chap-devops run {}:dev`",
-                report.names.service_id
+                "next: commit it, then run `chap-devops models dev {shown}` from a deployment to use it with \
+                 no build, or build the image as `{shown}/README.md` says"
             ),
         });
         r.hint(format!("files: {}", report.files.join(", ")));

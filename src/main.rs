@@ -159,6 +159,7 @@ fn dispatch(ctx: &Ctx, cli: &Cli) -> error::Result<()> {
                 Some(ConfigsCmd::Sync(args)) => commands::configs::sync::run(ctx, args),
             },
             ModelsCmd::New(args) => commands::models_new::run(ctx, args),
+            ModelsCmd::Dev(args) => commands::models_dev::run(ctx, args),
             ModelsCmd::Add(args) => commands::manual_models::add(ctx, args),
             ModelsCmd::Remove(args) => commands::manual_models::remove(ctx, args),
             ModelsCmd::Enable(args) => commands::enable::enable(ctx, args),

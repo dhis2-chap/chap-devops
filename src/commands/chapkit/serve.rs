@@ -30,7 +30,7 @@ pub(super) use image::list;
 use image::{amd64_only, default_flavour, ensure_image, image_for};
 
 /// The file names chapkit looks for in an MLproject directory.
-const MLPROJECT_FILES: &[&str] = &["MLproject", "MLproject.yaml", "MLproject.yml"];
+pub(crate) const MLPROJECT_FILES: &[&str] = &["MLproject", "MLproject.yaml", "MLproject.yml"];
 
 /// The port the service listens on in the container.
 const SERVICE_PORT: u16 = 8000;
@@ -445,14 +445,14 @@ fn help(choice: Option<&str>) -> Result<()> {
 
 /// The git commit of a model directory, and whether it has changes that
 /// are not committed.
-struct Revision {
-    commit: String,
-    dirty: bool,
+pub(crate) struct Revision {
+    pub commit: String,
+    pub dirty: bool,
 }
 
 /// The revision of `dir`; `None` when it is not a git checkout, or git is
 /// not there.
-fn git_revision(dir: &Path) -> Option<Revision> {
+pub(crate) fn git_revision(dir: &Path) -> Option<Revision> {
     let git = |args: &[&str]| {
         Command::new("git")
             .arg("-C")
@@ -504,7 +504,7 @@ fn registration_of(project: &Project) -> Option<Registration> {
 }
 
 /// The registration key that `.env` of the deployment sets, if any.
-fn registration_key(project: &Project) -> Option<String> {
+pub(crate) fn registration_key(project: &Project) -> Option<String> {
     let body = std::fs::read_to_string(project.dir.join(".env")).ok()?;
     crate::auth::active_value(&body, crate::auth::REGISTRATION_KEY_ENV_VAR)
 }

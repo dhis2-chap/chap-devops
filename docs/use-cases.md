@@ -46,9 +46,9 @@ enable` / `disable`. See [Growing a deployment](./use-cases/growing.md).
 
 ## Developing Chap, a model or DHIS2
 
-- [A new model of your own](./use-cases/new-model.md): `chap-devops models new` makes a model project in Python or R, and Docker builds it.
+- [A new model of your own](./use-cases/new-model.md): `chap-devops models new` makes a model project in Python or R, which you run from its folder or as an image.
 - [An MLproject model, with no image to build](./use-cases/mlproject-model.md): `chap-devops chapkit mlproject run` serves the directory, chap-core tests it, and `migrate` and `export` change it to a chapkit service and back.
-- [Your model from its checkout, with Chap](./use-cases/model-on-host.md): chap-devops runs chap-core; you run your model with `uv run` and it registers.
+- [Your model from its checkout, with Chap](./use-cases/model-on-host.md): `chap-devops models dev` runs your model with uv and registers it, with no image to build.
 - [A model image you built yourself](./use-cases/local-model-image.md): `docker build` a model and run it in Chap without publishing it.
 - [chap-core from its checkout, with the models](./use-cases/chap-core-on-host.md): you run chap-core; chap-devops runs the models and registers them with it.
 - [chap-core built from its checkout](./use-cases/chap-core-from-checkout.md): chap-devops builds chap-core from your clone and runs it with everything else.

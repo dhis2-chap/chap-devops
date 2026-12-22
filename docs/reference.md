@@ -141,7 +141,7 @@ Usage: chap-devops models [OPTIONS] <COMMAND>
 
 Registry options: `--registry-url <URL>`, `--offline`, `--cache-dir <DIR>` (see [chap-devops](#chap-devops)).
 
-Subcommands: [`chap-devops models list`](#chap-devops-models-list), [`chap-devops models search`](#chap-devops-models-search), [`chap-devops models info`](#chap-devops-models-info), [`chap-devops models test`](#chap-devops-models-test), [`chap-devops models configs`](#chap-devops-models-configs), [`chap-devops models new`](#chap-devops-models-new), [`chap-devops models add`](#chap-devops-models-add), [`chap-devops models remove`](#chap-devops-models-remove), [`chap-devops models enable`](#chap-devops-models-enable), [`chap-devops models disable`](#chap-devops-models-disable), [`chap-devops models expose`](#chap-devops-models-expose), [`chap-devops models unexpose`](#chap-devops-models-unexpose)
+Subcommands: [`chap-devops models list`](#chap-devops-models-list), [`chap-devops models search`](#chap-devops-models-search), [`chap-devops models info`](#chap-devops-models-info), [`chap-devops models test`](#chap-devops-models-test), [`chap-devops models configs`](#chap-devops-models-configs), [`chap-devops models new`](#chap-devops-models-new), [`chap-devops models dev`](#chap-devops-models-dev), [`chap-devops models add`](#chap-devops-models-add), [`chap-devops models remove`](#chap-devops-models-remove), [`chap-devops models enable`](#chap-devops-models-enable), [`chap-devops models disable`](#chap-devops-models-disable), [`chap-devops models expose`](#chap-devops-models-expose), [`chap-devops models unexpose`](#chap-devops-models-unexpose)
 
 ## chap-devops models list
 
@@ -336,6 +336,21 @@ Usage: chap-devops models new [OPTIONS] <DIR>
 | `<DIR>` | Directory to create; its name becomes the model name. |
 | `--template <TYPE>` | The kind of project and its base image. Values: `fn-py`, `shell-py`, `shell-r`, `shell-r-tidyverse`, `shell-r-inla`, `mlproject-py`, `mlproject-r`, `mlproject-r-tidyverse`, `mlproject-r-inla`. Default: `fn-py`. |
 | `--with-validation` | Add $validate hooks to main.py (chapkit service types only). |
+
+## chap-devops models dev
+
+Run a model from its checkout with uv, registered with chap-core.
+
+```text
+Usage: chap-devops models dev [OPTIONS] [DIR]
+```
+
+| Argument | Description |
+| --- | --- |
+| `<DIR>` | Checkout of a chapkit model. Default: `.`. |
+| `--port <PORT>` | Port for the model on this machine [default: a free one]. |
+| `--app <MODULE:APP>` | The app to serve, such as main:app [default: found in main.py]. |
+| `--reload` | Start the model again when its Python code changes. |
 
 ## chap-devops models add
 

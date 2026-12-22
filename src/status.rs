@@ -18,6 +18,7 @@ pub use lines::{
     external_registration_hints, hints, revision_line, standalone_closing_lines, standalone_hints,
     test_hint,
 };
+pub(crate) use models::revision_mismatch;
 pub use models::{
     MODEL_HEALTH_PATH, ModelState, ModelStatus, RegisteredService, RevisionProblem,
     RevisionWarning, enabled_models, link_strays, mark_unconfigured, mark_unreachable, missing_ids,

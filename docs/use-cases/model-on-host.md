@@ -1,30 +1,115 @@
 # Your model from its checkout, with Chap
 
-For developing a chapkit model: chap-devops runs chap-core, and you run the model
-from its own checkout on this machine (with `uv run`, a debugger, hot reload),
-registered with that chap-core like any deployed model. Nothing about the model
-has to be built into an image.
+For developing a chapkit model: chap-devops runs chap-core in Docker, and you run
+the model from its own checkout on this machine. You do not build an image. The
+model registers with chap-core, like any deployed model.
+
+## What you need
+
+- Docker and chap-devops, for chap-core.
+- [uv](https://docs.astral.sh/uv/), which installs Python and the packages of
+  the model.
+- For a model with R scripts, [R](https://cran.r-project.org) and the R packages
+  of the model. uv does not install them.
+- A checkout of the model with at least one git commit. chap-core stores a model
+  only with a git revision.
+
+If you do not have a model yet, `chap-devops models new` makes one. See
+[A new model of your own](./new-model.md).
+
+## Step 1: start chap-core
 
 ```sh
 chap-devops init mychap --models none
 cd mychap
 chap-devops up --wait
-chap-devops status
 ```
 
-`chap-devops up --wait` returns once chap-core answers. Without `--wait`, `chap-devops up`
-returns when the containers start, and for some seconds `chap-devops status` says
-`starting`. Then `chap-devops status` shows chap-core up and no models yet:
+It worked when the last lines say `ready in ...` and show chap-core as `up`.
+
+## Step 2: run the model
+
+In the `mychap` folder, give the path of the model's checkout:
+
+```sh
+chap-devops models dev ../my-model
+```
+
+The command stays in the foreground and shows the logs of the model. The first
+run installs the packages, which can take some minutes. It worked when a line
+says that the model is ready:
 
 ```text
-chap-core   up   http://localhost:8700   2.4.0   auth: off
-
-no models enabled; run `chap-devops models enable ID` to add one
+installing the dependencies of /home/me/my-model with uv
+starting main:app of /home/me/my-model on http://localhost:5001; the logs follow, and Ctrl-C stops it
+...
+created configured models in chap-core for my-model (default)
+my-model 1.0.0 is ready in chap-core; run `chap-devops models test my-model --backtest` in another terminal to test it
 ```
 
-## Start the model
+The Modeling App can use the model from now on, until you stop it.
 
-Then, in the model's checkout, start it on a port of its own and tell it where
+## Step 3: test it
+
+In another terminal, in the `mychap` folder, use the id from the `is ready`
+line:
+
+```sh
+chap-devops models test my-model --backtest
+```
+
+It worked when the last line says `1 of 1 model passes`.
+
+`chap-devops status` lists the model as `unmanaged`, because the deployment did
+not start it. That is expected.
+
+## Step 4: change the model
+
+| What you changed | What to do |
+| --- | --- |
+| An R or Python script that the model runs for each job | Nothing: the next job uses the new script. |
+| `main.py`, or other code of the service | Press Ctrl-C and run `models dev` again. With `--reload`, the model starts again by itself. |
+| You made a git commit | Raise `version` in `main.py`, then run `models dev` again. |
+
+chap-core stores each version of a model once, with its git commit. Changes that
+you do not commit keep the revision, so you can work on one version for as long
+as you like. After a commit with the same version, `models dev` warns, and
+chap-core refuses to run the model:
+
+```text
+warning: my-model: chap-core stores its model template 1.0.0 from another git revision and refuses to run it; set a new version in the model, then start it again
+```
+
+## Stop it
+
+Press Ctrl-C. The model removes its registration, and `chap-devops status` does
+not list it any more. chap-core keeps the results of its jobs.
+
+## Options
+
+| Option | What it does |
+| --- | --- |
+| `DIR` | The checkout. The default is the current directory; then give the deployment with `-C ../mychap`. |
+| `--port PORT` | The port of the model on this machine. The default is a free one. |
+| `--reload` | Starts the model again when its Python code changes, and makes the configured model of a new version. |
+| `--app MODULE:APP` | The app to serve. The default is the `app` in `main.py`, at the top of the checkout or in its one package. |
+
+`models dev` is for chapkit models. For a model in the MLproject format, use
+`chap-devops chapkit mlproject run`; see
+[An MLproject model, with no image to build](./mlproject-model.md).
+
+If a package does not build in the first step, uv probably took a newer Python
+than the model supports. The `Dockerfile` of the model shows the right one. Set
+it with `UV_PYTHON=3.13 chap-devops models dev ../my-model`. Other messages are
+in [Troubleshooting](../troubleshooting.md).
+
+## Without `models dev`
+
+To start the model from an IDE or a debugger, set the same environment by hand.
+`models dev` sets these variables, waits for the registration, and runs
+`chap-devops models configs sync`.
+
+In the model's checkout, start the model on a port of its own. Tell it where
 chap-core is and where chap-core can call it back:
 
 ```sh
@@ -96,7 +181,7 @@ has configured models of it of other versions only, not of VERSION; run
 `chap-devops models configs sync SERVICE_ID` ``. The backtest skips with `chap-core
 has no configured model for SERVICE_ID VERSION`.
 
-## Test it through chap-core
+### The configured model
 
 The model level of `chap-devops models test` (`chapkit test` in a container) is for
 models that chap-devops runs. For this model, `chap-devops models test SERVICE_ID` skips,
@@ -161,10 +246,10 @@ configured model for SERVICE_ID VERSION`, and names `chap-devops models configs
 sync`. The backtest uses only a configured model of the version that the model
 registered with.
 
-## A registration key
+### A registration key
 
-If the deployment has a registration key (`chap-devops auth show` says
-`Registration key    on`), export `SERVICEKIT_REGISTRATION_KEY` before you
+`models dev` reads the key itself. By hand, if the deployment has a registration
+key (`chap-devops auth show` says `Registration key    on`), export `SERVICEKIT_REGISTRATION_KEY` before you
 start the model. Its value is the line of that name in the deployment's `.env`:
 
 ```sh
@@ -176,7 +261,7 @@ Without the key, chap-core answers `401 Unauthorized`. The model log shows
 model does not try again until you start it again. `chap-devops status` does not
 list the model.
 
-## Restarts
+### Restarts
 
 The model keeps its registration alive with a ping every 10 seconds. chap-core
 keeps the registrations in `redis`, so a restart of `chap` alone keeps them.
