@@ -20,16 +20,25 @@ bug that is fixed leaves the file.
 
 ### A prediction setup stops when its model gets a new version
 
-- Seen: Modeling App 7.9.0, DHIS2 2.42.7.1, chap-core v2.9.0, 2026-12-22.
-- A setup was made from an evaluation of `my-model` 0.1.0, and a prediction ran.
-  Then `my-model` 0.2.0 registered. **Run prediction** on the setup now shows
-  `Cannot run prediction` and `Missing prediction setup details. Open the setup
-  configuration and ensure model, period type, training start, and data
-  mappings are configured.` A setup of a model with no new version still runs.
-- `GET /v1/crud/configured-models` lists only the configured model of 0.2.0, so
-  the app likely does not find the one that the setup names. The setup page
-  still shows version 0.1.0.
-- Fix: say that the model has a newer version, and offer to move the setup to it.
+- Seen: Modeling App 7.9.0, DHIS2 2.42.7.1, chap-core v2.9.0, 2026-12-22, with
+  `my-model` 0.1.0 to 0.2.0, and with the marketplace model
+  `chapkit_simple_multistep_model` 0.1.4 to 0.1.5 through `chap-devops update`.
+- A setup of the old version ran. After the new version registered, **Run
+  prediction** shows `Cannot run prediction` and `Missing prediction setup
+  details. Open the setup configuration and ensure model, period type, training
+  start, and data mappings are configured.`
+- chap-core refuses the setup too (tested with the marketplace model). `POST
+  /v1/crud/prediction-setups/1/run` gives a job, and the job fails: `Model
+  template 'chapkit-simple-multistep-model' version '0.1.4' is stored from
+  revision '82dbe6a...', but its source now reports revision '409ec80...'`. A
+  setup with a schedule likely fails in the same way; that is not tested.
+- `GET /v1/crud/configured-models` lists only the configured models of the new
+  version, so the app likely does not find the one that the setup names.
+- The way back: `chap-devops models enable ID --version OLD`, then `chap-devops
+  up --wait`. The setup then runs again. This pins the model.
+- Fix: in chap-core, move a setup to the live version of its model, or refuse
+  the run with a message that names the new version. In the app, say that the
+  model has a newer version, and offer to move the setup to it.
 
 ### An evaluation of about 570 org units or more shows `Unable to load data`
 
