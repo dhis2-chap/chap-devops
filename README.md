@@ -5,182 +5,137 @@
 [![license](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
 [![docs](https://img.shields.io/badge/docs-dhis2--chap.github.io%2Fchap--devops-informational)](https://dhis2-chap.github.io/chap-devops/)
 
+Run [Chap](https://chap.dhis2.org) — and optionally DHIS2, forecasting models, and Open Geo Service — on your own machine with one command. `chap-devops` is a small binary that writes a Docker Compose deployment and manages it for you.
+
 > [!WARNING]
-> At this time, `chap-devops` is mostly an internal tool for the Chap team.
-> It is not for production deployments.
+> At this time, `chap-devops` is an internal tool for the Chap team. It is not for production deployments.
 
-> **AI agents and LLMs helping someone use chap-devops: read
-> [dhis2-chap.github.io/chap-devops/ai.html](https://dhis2-chap.github.io/chap-devops/ai.html)
-> ([`docs/ai.md`](docs/ai.md)) first.**
+## For AI agents
 
-[Chap](https://chap.dhis2.org) forecasts
-cases of climate-sensitive diseases such as dengue and malaria from past case
-counts, climate data and population, and scores how well each forecasting model
-would have done on the past before anyone relies on it. It is often used
-together with [DHIS2](https://dhis2.org), through the Modeling App.
+AI agents and LLMs helping someone use chap-devops: read [dhis2-chap.github.io/chap-devops/ai.html](https://dhis2-chap.github.io/chap-devops/ai.html) ([`docs/ai.md`](docs/ai.md)) first.
 
-`chap-devops` deploys and manages Chap and the services around it, as Docker Compose
-deployments: [chap-core](https://github.com/dhis2-chap/chap-core), the forecasting model
-services published in the
-[Chap Marketplace](https://github.com/dhis2-chap/chap-marketplace),
-[Open Geo Service](https://github.com/dhis2/open-geo-service) with an
-S3 store, and [DHIS2](https://dhis2.org). They deploy together or any of them
-on its own. One command writes a self-contained deployment directory, and after
-that `chap-devops` is a thin wrapper around `docker compose` that always passes the
-explicit `-f` list, plus a model manager that can add or remove models without
-you hand-editing YAML. A machine that runs it needs Docker and one binary: no
-Python, no uv, no checkout of chap-core.
+## Before you start
 
-## Use cases
+You need:
 
-An AI agent helping someone starts at [`docs/ai.md`](docs/ai.md): a short
-explanation of Chap, a question that finds the right option, and for each
-option the exact commands and how to tell that it worked. The pages below are
-the detail behind each option.
+- **Docker**, with Compose v2.24.4 or newer. [Docker Desktop](https://docs.docker.com/get-docker/) on macOS/Windows, or Docker Engine on Linux.
+- **8 GB of memory for Docker** if you want to include DHIS2 (DHIS2 alone uses 4–5 GB). Set this in Docker Desktop → Settings → Resources.
+- **~20 GB of disk** for the Chap images (about 6 GB to download), plus 1–1.5 GB more if you include DHIS2.
 
-To learn Chap by clicking through it, start with
-[Chap with a local DHIS2 and the Modeling App](https://dhis2-chap.github.io/chap-devops/use-cases/chap-with-local-dhis2.html)
-and then
-[Your first forecast in the Modeling App](https://dhis2-chap.github.io/chap-devops/modeling-app.html):
-an evaluation and a three-month dengue forecast on demo data from Laos.
+**Windows:** install [WSL 2](https://learn.microsoft.com/en-us/windows/wsl/install) and Docker Desktop, turn on Docker Desktop's WSL integration (Settings → Resources → WSL integration), then run everything below from inside WSL.
 
-- [Chap with forecasting models](https://dhis2-chap.github.io/chap-devops/use-cases/chap-with-models.html): chap-core and the forecasting models it runs. The default.
-- [Chap with climate data from OGS](https://dhis2-chap.github.io/chap-devops/use-cases/chap-with-ogs.html): chap-core with Open Geo Service beside it for climate data.
-- [Chap with a local DHIS2 and the Modeling App](https://dhis2-chap.github.io/chap-devops/use-cases/chap-with-local-dhis2.html): chap-core, models and a demo DHIS2, connected for the Modeling App.
-- [Chap for a DHIS2 that runs elsewhere](https://dhis2-chap.github.io/chap-devops/use-cases/chap-for-external-dhis2.html): chap-core on a server, used by a DHIS2 that runs elsewhere.
-- [An OGS server on its own](https://dhis2-chap.github.io/chap-devops/use-cases/ogs-alone.html): Open Geo Service and its object store, no Chap.
-- [A DHIS2 on its own](https://dhis2-chap.github.io/chap-devops/use-cases/dhis2-alone.html): A DHIS2 and its database, nothing else; 2.41, 2.42, 2.43 or the next one.
-- [A chapkit model service on its own](https://dhis2-chap.github.io/chap-devops/use-cases/model-alone.html): One chapkit model service answering on its own port, no chap-core.
-- [Several model services side by side](https://dhis2-chap.github.io/chap-devops/use-cases/models-alone.html): Several model services, each on its own port, no chap-core.
-- [Any number of model services, no folder](https://dhis2-chap.github.io/chap-devops/use-cases/models-with-run.html): one `chap-devops run` per model, each on its own port.
-- [Your model from its checkout, with Chap](https://dhis2-chap.github.io/chap-devops/use-cases/model-on-host.html): chap-devops runs chap-core; you run your model with `uv run` and it registers.
-- [chap-core from its checkout, with the models](https://dhis2-chap.github.io/chap-devops/use-cases/chap-core-on-host.html): you run chap-core; chap-devops runs the models and registers them with it.
-- [chap-core built from its checkout](https://dhis2-chap.github.io/chap-devops/use-cases/chap-core-from-checkout.html): chap-devops builds chap-core from your clone and runs it with everything else.
-- [A DHIS2 you run yourself, with Chap from chap-devops](https://dhis2-chap.github.io/chap-devops/use-cases/dhis2-dev-with-chap.html): your DHIS2 and a chap-core from chap-devops, connected.
-- [A DHIS2 from chap-devops, with a chap-core elsewhere](https://dhis2-chap.github.io/chap-devops/use-cases/dhis2-with-chap-core-elsewhere.html): a DHIS2 from chap-devops and your chap-core, connected.
-- [A new model of your own](https://dhis2-chap.github.io/chap-devops/use-cases/new-model.html): `chap-devops models new` makes a model project in Python or R, and Docker builds it.
-- [An MLproject model as a chapkit service](https://dhis2-chap.github.io/chap-devops/chapkit-cli.html#migrate-an-mlproject-model): `chap-devops chapkit mlproject migrate` changes the model, and Docker builds it, with no Python or uv.
-- [A model image you built yourself](https://dhis2-chap.github.io/chap-devops/use-cases/local-model-image.html): `docker build` a model and run it in Chap without publishing it.
-- [Evaluating a model on your own data](https://dhis2-chap.github.io/chap-devops/use-cases/evaluate-with-chap-cli.html): `chap eval` on your CSV through `chap-devops chap`, with no Python or uv.
-- [Combinations](https://dhis2-chap.github.io/chap-devops/use-cases/combinations.html): OGS and DHIS2 without Chap, a model beside OGS, everything at once.
-- [Several deployments on one machine](https://dhis2-chap.github.io/chap-devops/use-cases/several-deployments.html): taking turns on the default ports, or giving each its own.
-- [Growing a deployment](https://dhis2-chap.github.io/chap-devops/use-cases/growing.html): Moving a deployment from one shape to another.
+## 1. Install chap-devops
 
-Licensed under the AGPL-3.0, like chap-core.
-
-## Install
-
-On macOS and Linux:
+**macOS and Linux (and Windows via WSL):**
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/dhis2-chap/chap-devops/main/install.sh | sh
 ```
 
-Or `... | sh -s -- --here` for the binary alone, as `./chap-devops` in the current
-directory and nothing else.
+If the script prints `... is not on your PATH`, copy the `export PATH=...` line into your shell profile and open a new terminal.
 
-That works out the platform, downloads the release archive for it, checks it
-against the release's `SHA256SUMS` and installs the binary into
-`/usr/local/bin` when that is writable and `~/.local/bin` otherwise.
-`CHAP_DEVOPS_INSTALL_DIR=/somewhere sh` or `--dir` picks the directory,
-`CHAP_DEVOPS_VERSION=v0.2.0` or `--version` picks the release, and `--dry-run` says
-what it would do. Shell completions are installed alongside when the
-directories a shell reads already exist.
+The installer also adds `cdx` as a short alias for `chap-devops` — so `cdx up` is the same as `chap-devops up`.
 
-Or download an archive and put `chap-devops` on your `PATH` yourself. These links
-always point at the newest release:
+Then check that everything the deployment needs is there:
 
-| Platform | Download | Notes |
-| --- | --- | --- |
-| Linux x86_64 | [`chap-devops-x86_64-unknown-linux-musl.tar.gz`](https://github.com/dhis2-chap/chap-devops/releases/latest/download/chap-devops-x86_64-unknown-linux-musl.tar.gz) | static, any distro |
-| macOS | [`chap-devops-universal-apple-darwin.tar.gz`](https://github.com/dhis2-chap/chap-devops/releases/latest/download/chap-devops-universal-apple-darwin.tar.gz) | universal, unsigned |
-| Windows x86_64 | [`chap-devops-x86_64-pc-windows-msvc.zip`](https://github.com/dhis2-chap/chap-devops/releases/latest/download/chap-devops-x86_64-pc-windows-msvc.zip) | unsigned, untested |
+```sh
+chap-devops doctor
+```
 
 <details>
-<summary>Other platforms</summary>
+<summary>Other ways to install (manual download, from source)</summary>
 
-| Platform | Download | Notes |
-| --- | --- | --- |
-| Linux arm64 | [`chap-devops-aarch64-unknown-linux-musl.tar.gz`](https://github.com/dhis2-chap/chap-devops/releases/latest/download/chap-devops-aarch64-unknown-linux-musl.tar.gz) | static, any distro |
-| macOS, Apple silicon | [`chap-devops-aarch64-apple-darwin.tar.gz`](https://github.com/dhis2-chap/chap-devops/releases/latest/download/chap-devops-aarch64-apple-darwin.tar.gz) | unsigned |
-| macOS, Intel | [`chap-devops-x86_64-apple-darwin.tar.gz`](https://github.com/dhis2-chap/chap-devops/releases/latest/download/chap-devops-x86_64-apple-darwin.tar.gz) | unsigned |
-| Windows arm64 | [`chap-devops-aarch64-pc-windows-msvc.zip`](https://github.com/dhis2-chap/chap-devops/releases/latest/download/chap-devops-aarch64-pc-windows-msvc.zip) | unsigned, untested |
+See the [Install docs](https://dhis2-chap.github.io/chap-devops/install.html) for direct archive downloads per platform, `cargo install --path .` from a checkout, Windows notes, and the macOS quarantine workaround (`xattr -d com.apple.quarantine chap-devops`) if a browser-extracted binary refuses to run.
 
 </details>
 
-An archive holds one directory, `chap-devops-<version>-<target>/`, with the binary,
-`README.md`, `LICENSE` and shell completions. The name of the archive carries
-no version, so the links above keep working after the next release, and
-`SHA256SUMS` in the release covers every one of them.
+## 2. Pick a setup
 
-The macOS binaries are unsigned. macOS runs them from the install script, from
-`chap-devops self update`, and after `tar -xzf` in a terminal. If Finder or
-Safari extracted the archive, macOS blocks the binary; run
-`xattr -d com.apple.quarantine chap-devops` in the extracted directory first. The Windows binaries are
-unsigned and published untested; on Windows, run the Linux binary inside WSL 2
-with Docker Desktop's WSL integration (see the install chapter).
+Each setup runs `chap-devops init <name>`, which creates a self-contained deployment directory (named `<name>`, e.g. `mychap` below) that you can start, stop, and delete. Pick one:
 
-Once installed, `chap-devops self update` replaces the binary with the newest
-release, `chap-devops self version` says which build this is, and `chap-devops completions
-<bash|zsh|fish|powershell|elvish>` prints a completion script.
+### a. Chap only (no DHIS2)
 
-Or, from a checkout, `cargo install --path .` or `make install`. Requires
-Docker with Compose v2.24.4 or newer. See
-[Install](https://dhis2-chap.github.io/chap-devops/install.html).
-
-## Quickstart
+Just chap-core and one forecasting model, for trying the API or running `chap eval` on your own CSV.
 
 ```sh
-chap-devops doctor                         # is this machine ready: docker, compose, disk, network
-chap-devops init mychap --models chapkit_simple_multistep_model   # writes the deployment directory
+chap-devops init mychap --models chapkit_simple_multistep_model
 cd mychap
-chap-devops up                             # sync the compose files, docker compose up -d
-chap-devops status                         # chap-core health and registered models
-chap-devops ui                             # browse the marketplace, toggle models
-chap-devops up                             # apply what the browser changed
-chap-devops models add https://github.com/<org>/<model>   # a model not in the marketplace
+chap-devops up --wait              # returns when chap-core and the model are ready
+chap-devops status
 ```
 
-chap-core's API is on <http://localhost:8700>; model services are reached
-through it, or given a port of their own with `chap-devops models expose ID`. Every
-command takes `--json`, and every command ends with a line saying what it did.
+chap-core answers on <http://localhost:8700>.
 
-## The three words to remember
+### b. Chap with a local DHIS2 (Laos demo data)
 
-- **`chap-devops up`** starts what is on disk. It never moves a pin. Only
-  `chap-devops up --pull` downloads a newer build, and only for an image on a moving
-  tag such as the `main` tag of OGS.
-- **`chap-devops update`** fetches newer versions: it asks the marketplace and the
-  chap-core release feed what they publish today, moves the pins and pulls the
-  images. It never touches a container; it says which ones are now out of date.
-- **`chap-devops restart`** applies them, recreating the running services whose image
-  or configuration changed and leaving the rest alone.
+The fastest way to try Chap end-to-end. You get chap-core, a model, and a DHIS2 that comes preloaded with Laos demo data. `chap-devops dhis2 connect` installs the Modeling App in it.
+
+```sh
+chap-devops init mychap --models chapkit_simple_multistep_model --with dhis2
+cd mychap
+chap-devops up                     # first start can take several minutes
+chap-devops status                 # wait until the dhis2 line says "up"
+chap-devops dhis2 connect          # install Modeling App and wire it to Chap
+chap-devops open dhis2             # http://localhost:8780, admin / district
+```
+
+On an Apple-silicon Mac, `up` returns in seconds once images are pulled, and DHIS2 is reachable in under a minute. Under x86 emulation, DHIS2 can take 8–15 minutes to come up — watch `chap-devops logs -f dhis2`.
+
+### c. Chap with a local DHIS2 (empty, bring your own metadata)
+
+Same as (b), but starts DHIS2 with an empty database so you can import your own metadata (org units, data elements, programs, users, …):
+
+```sh
+chap-devops init mychap --models chapkit_simple_multistep_model \
+  --with dhis2 --dhis2-seed none
+cd mychap
+chap-devops up
+chap-devops status                 # wait until dhis2 says "up"
+chap-devops open dhis2             # log in as admin / district
+```
+
+The `admin` / `district` login still works on an empty DHIS2 and is a superuser. From there, import metadata the usual way — through **Import/Export** in the DHIS2 UI, or `POST /api/metadata` — then run:
+
+```sh
+chap-devops dhis2 connect          # install Modeling App and wire it to Chap
+```
+
+To seed from your own SQL dump instead, put it in the deployment directory and pass `--dhis2-seed dumps/mine.sql.gz` to `init`. For a different DHIS2 version, add `--dhis2-tag 2.43`. See [A DHIS2 on its own → Picking the data](https://dhis2-chap.github.io/chap-devops/use-cases/dhis2-alone.html#picking-the-data).
+
+### d. Other setups
+For additional setup configurations, see the full [Use cases list](https://dhis2-chap.github.io/chap-devops/use-cases.html).
+
+Next step inside the Modeling App: [Your first forecast in the Modeling App](https://dhis2-chap.github.io/chap-devops/modeling-app.html).
+
+## 3. Day-to-day commands
+
+Run these inside the deployment directory:
+
+| Command | What it does |
+| --- | --- |
+| `chap-devops up` | Start what is on disk. Does not pull newer images. |
+| `chap-devops status` | Health of each service and the registered models. |
+| `chap-devops logs -f <service>` | Follow logs for one service (e.g. `dhis2`, or `chap` for chap-core). |
+| `chap-devops ui` | Browse the marketplace, toggle models on/off. |
+| `chap-devops models add <repo-or-image>` | Add a model that isn't in the marketplace. |
+| `chap-devops update` | Fetch newer versions of Chap and the models (moves pins). |
+| `chap-devops restart` | Apply updates to running services. |
+| `chap-devops down` | Stop the deployment (keeps data). |
+| `chap-devops down --volumes --yes` | Stop and delete all data. |
+
+Every command ends with a line saying what it did, and takes `--json` for scripting.
 
 ## Development
 
 ```sh
-make test      # run the test suite
-make check     # formatting and clippy, fixing nothing
-make release   # universal (arm64+x86_64) macOS binary at bin/chap-devops
-make install   # copy bin/chap-devops to $PREFIX/bin (PREFIX defaults to ~/.local)
-make vendor    # refresh the embedded marketplace snapshot
-make docs      # build the documentation into site/
-make docs-serve  # serve it locally at http://localhost:3000
+make test            # run the test suite
+make check           # formatting and clippy
+make release         # universal macOS binary at bin/chap-devops
+make install         # copy bin/chap-devops to $PREFIX/bin (default ~/.local)
+make vendor          # refresh the embedded marketplace snapshot
+make docs-serve      # build and serve the docs at http://localhost:3000
 ```
 
-`make help` lists every target. The underlying commands are `cargo test`,
-`cargo clippy --all-targets -- -D warnings`, `cargo fmt --all --check` and
-`scripts/vendor-marketplace.sh`.
+`make help` lists every target. See [Development](https://dhis2-chap.github.io/chap-devops/development.html) for CI, releases, and architecture.
 
-CI runs the same three checks on Linux and macOS, and shellcheck over
-`install.sh` and `scripts/`. Tagging `vX.Y.Z` builds release binaries for six
-targets (Linux, macOS and Windows, on x86_64 and aarch64), fuses the two macOS
-builds into a seventh universal archive, and attaches all seven to a GitHub
-release together with one `SHA256SUMS`, each archive carrying the shell
-completion scripts. `make vendor` refreshes the embedded marketplace snapshot;
-no workflow does it on a schedule. A weekly workflow runs `scripts/e2e.sh`,
-which starts OGS, chap-core, DHIS2 and the models for real.
-
-The documentation lives in `docs/` and is built with
-[mdbook](https://rust-lang.github.io/mdBook/); `docs/reference.md` is generated
-from the `--help` texts by `make docs-reference` and checked by `cargo test`.
+Licensed under AGPL-3.0, like chap-core.
