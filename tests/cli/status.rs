@@ -360,3 +360,43 @@ fn status_without_chap_core_names_no_model_as_missing() {
     assert_eq!(report["missing"], serde_json::json!([]), "{report}");
     assert_eq!(report["models"][0]["id"], "chapkit-ewars-model", "{report}");
 }
+
+/// A DHIS2 whose image does not know the migrations of its database never
+/// starts, so `status` names the cause and not `starting`.
+#[cfg(unix)]
+#[test]
+fn status_names_a_dhis2_image_that_is_older_than_the_database() {
+    use std::os::unix::fs::PermissionsExt;
+    let sandbox = Sandbox::new();
+    sandbox
+        .init(&["--only", "dhis2", "--dhis2-port", "18797"])
+        .assert()
+        .success();
+    let fake = tempfile::tempdir().expect("a directory for the fake docker");
+    let docker = fake.path().join("docker");
+    std::fs::write(
+        &docker,
+        "#!/bin/sh\n\
+         case \"$*\" in\n\
+         *' ps '*) echo '{\"Service\":\"dhis2\",\"State\":\"running\"}';;\n\
+         *' logs '*) echo 'Detected applied migration not resolved locally: 2.42.52.';;\n\
+         esac\n",
+    )
+    .expect("the fake docker");
+    std::fs::set_permissions(&docker, std::fs::Permissions::from_mode(0o755))
+        .expect("an executable fake docker");
+
+    let out = chap_with_docker(&sandbox, &sandbox.project(), fake.path(), &["status"])
+        .assert()
+        .failure()
+        .get_output()
+        .clone();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stdout.contains("unhealthy"), "{stdout}");
+    assert!(!stdout.contains("starting"), "{stdout}");
+    assert!(
+        stderr.contains("older than the database") && stderr.contains("`chap-devops up --pull`"),
+        "{stderr}"
+    );
+}

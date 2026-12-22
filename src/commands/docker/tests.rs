@@ -1045,23 +1045,52 @@ fn chap_core_at(tag: &str) -> Project {
 
 #[test]
 fn the_first_up_on_a_moving_tag_pulls_the_chap_core_images() {
+    let pulled = |project: &Project, before: &[docker::Container], offline: bool| {
+        fresh::pulls(project, before, false, offline)
+            .into_iter()
+            .flat_map(|pull| pull.services)
+            .collect::<Vec<_>>()
+    };
     let fresh = chap_core_at("master");
-    assert_eq!(fresh::pulls(&fresh, &[], false), vec!["chap", "worker"]);
+    assert_eq!(pulled(&fresh, &[], false), vec!["chap", "worker"]);
     assert_eq!(
-        fresh::pull_args(&fresh::pulls(&fresh, &[], false)),
-        vec!["pull", "--quiet", "chap", "worker"]
+        fresh::pull_args(&pulled(&fresh, &[], false)),
+        vec!["pull", "chap", "worker"]
     );
     // Any later up keeps the images that run.
     let started = [container("worker", "a1", "2026-11-06 10:00:00 +0100 CET")];
-    assert!(fresh::pulls(&fresh, &started, false).is_empty());
+    assert!(pulled(&fresh, &started, false).is_empty());
     // --offline never pulls.
-    assert!(fresh::pulls(&fresh, &[], true).is_empty());
+    assert!(pulled(&fresh, &[], true).is_empty());
     // A release tag names one image, so what is on the machine is it.
-    assert!(fresh::pulls(&chap_core_at("v2.6.0"), &[], false).is_empty());
+    assert!(pulled(&chap_core_at("v2.6.0"), &[], false).is_empty());
     // A deployment without its own chap-core has nothing to pull.
     let mut elsewhere = chap_core_at("master");
     elsewhere.state.components.chap_core.enabled = false;
-    assert!(fresh::pulls(&elsewhere, &[], false).is_empty());
+    assert!(pulled(&elsewhere, &[], false).is_empty());
+}
+
+/// An old `2.42` on the machine does not know the migrations of the demo
+/// database, so a new database gets the newest image. A database that exists
+/// keeps its image: a newer one would migrate it.
+#[test]
+fn a_new_dhis2_database_pulls_the_dhis2_image() {
+    let mut project = chap_core_at("v2.9.0");
+    project
+        .state
+        .components
+        .set_enabled(crate::components::Component::Dhis2, true);
+    assert_eq!(
+        fresh::pulls(&project, &[], true, false),
+        vec![fresh::Pull {
+            services: vec!["dhis2".to_string()],
+            tag: "2.42".to_string(),
+        }]
+    );
+    assert!(fresh::pulls(&project, &[], false, false).is_empty());
+    assert!(fresh::pulls(&project, &[], true, true).is_empty());
+    project.state.components.dhis2.image_tag = "2.42.7.1".to_string();
+    assert!(fresh::pulls(&project, &[], true, false).is_empty());
 }
 
 /// The unstable Modeling App lives in `dhis2_home`: a `down --volumes` that

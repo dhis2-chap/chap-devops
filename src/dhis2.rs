@@ -30,6 +30,7 @@ mod analytics;
 mod apps;
 mod client;
 mod credentials;
+pub mod image;
 mod route;
 mod unstable;
 

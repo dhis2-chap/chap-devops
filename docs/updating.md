@@ -336,6 +336,12 @@ machine starts, and the API and the worker can come from different days. See
 `--offline` skips the pull. A pull that fails is a warning, and the images on
 the machine start.
 
+The DHIS2 tag moves too: `2.42` is the newest patch release of 2.42. While the
+database does not exist yet, `up` pulls the DHIS2 image first, because the demo
+database can be newer than an old image on the machine. After that, `up` keeps
+the image, because a newer one migrates the database. A full version such as
+`2.42.7.1` does not move, so `up` does not pull it.
+
 The plan row of `update` says so:
 
 ```text
