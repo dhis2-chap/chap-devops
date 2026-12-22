@@ -47,6 +47,12 @@ pub(super) fn follow(ctx: &Ctx, report: &RunReport, purge: bool) -> Result<()> {
         return Ok(());
     }
     let by_itself = !crate::interrupt::requested();
+    let gone = Project::load(&report.project_dir)
+        .map_or(true, |project| !project.state.models.contains_key(id));
+    if by_itself && gone {
+        output::notice(&format!("another command stopped {id}"));
+        return Ok(());
+    }
     match stop_in(ctx, &report.project_dir, id, purge) {
         Ok(_) if purge => {
             output::notice(&format!("stopped {id}, and removed its data"));

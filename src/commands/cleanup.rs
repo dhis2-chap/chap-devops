@@ -103,6 +103,15 @@ pub fn find() -> Option<Findings> {
                 findings.present += 1;
                 continue;
             }
+            // Another directory can still need the volumes, but there are none.
+            crate::known::Presence::Unsure(_)
+                if !dir.exists()
+                    && !docker::project_has_containers(&project)?
+                    && docker::volumes_of_project(&project)?.is_empty() =>
+            {
+                findings.forgotten.push(project);
+                continue;
+            }
             crate::known::Presence::Unsure(reason) => {
                 findings.kept.push(Kept {
                     project,

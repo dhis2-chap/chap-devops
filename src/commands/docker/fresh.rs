@@ -99,11 +99,16 @@ pub(super) fn dhis2_db_is_new(project: &Project) -> bool {
 }
 
 /// Record what the DHIS2 database that this start creates is made from. The
-/// seed applies once, so the settings can say something else later.
-pub(super) fn record_dhis2_db(project: &mut Project) -> Result<()> {
+/// seed applies once, so the settings can say something else later. `locked` is
+/// whether this command holds the state lock already.
+pub(super) fn record_dhis2_db(project: &mut Project, locked: bool) -> Result<()> {
     let record = Some(project.state.components.new_dhis2_database());
     if project.state.components.dhis2.database == record {
         return Ok(());
+    }
+    if locked {
+        project.state.components.dhis2.database = record;
+        return project.save();
     }
     project.update_saved(|state| state.components.dhis2.database = record.clone())
 }

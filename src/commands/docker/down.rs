@@ -136,10 +136,8 @@ pub(super) fn confirm_volumes(
 /// it.
 ///
 /// Every volume under the deployment's prefix, because that is the set at
-/// risk as docker sees it - and a statement of what docker holds rather than
-/// a promise about what will go, since compose removes the volumes its files
-/// still declare and a leftover under the same prefix may well outlive the
-/// run. What did go is the closing line's to report.
+/// risk as docker sees it: `remove_leftovers` also removes the ones that no
+/// compose file declares. What did go is the closing line's to report.
 ///
 /// An empty list is a line of its own rather than a silence: a deployment
 /// that was never started has nothing to lose, and a docker that could not be

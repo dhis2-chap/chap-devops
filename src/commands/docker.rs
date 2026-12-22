@@ -64,6 +64,12 @@ pub fn run(ctx: &Ctx, cmd: &DockerCmd) -> Result<()> {
             let (project, lock) = ctx.project_mut()?;
             (project, Some(lock))
         }
+        // Before anything is read: a backup or a restore that runs now has services
+        // stopped for their data, and can change the compose files.
+        DockerCmd::Restart(_) => {
+            let lock = crate::project::StateLock::acquire(&ctx.project()?.dir)?;
+            (ctx.project()?, Some(lock))
+        }
         _ => (ctx.project()?, None),
     };
     if let DockerCmd::Up(args) = cmd {
@@ -122,7 +128,7 @@ pub fn run(ctx: &Ctx, cmd: &DockerCmd) -> Result<()> {
     let new_dhis2_db =
         matches!(cmd, DockerCmd::Up(_) | DockerCmd::Restart(_)) && fresh::dhis2_db_is_new(&project);
     if new_dhis2_db {
-        fresh::record_dhis2_db(&mut project)?;
+        fresh::record_dhis2_db(&mut project, lock.is_some())?;
     }
     if let DockerCmd::Up(args) = cmd
         && !args.pull
@@ -160,12 +166,6 @@ pub fn run(ctx: &Ctx, cmd: &DockerCmd) -> Result<()> {
     }
 
     let args = args_for(cmd, Shell::detect(ctx.out.json));
-    // A backup or a restore that runs now has services stopped for their data.
-    // `up` can pull for minutes, so it does not wait for one here.
-    let restarting = match cmd {
-        DockerCmd::Restart(_) => Some(crate::project::StateLock::acquire(&project.dir)?),
-        _ => None,
-    };
     // `up -d` and `restart` are the two that can end on "dependency failed to
     // start", and compose says which container that was on stderr and nowhere
     // else, so those two are run with stderr read as it goes. The rest keep
@@ -183,7 +183,9 @@ pub fn run(ctx: &Ctx, cmd: &DockerCmd) -> Result<()> {
     } else {
         docker::run_compose(&project, &args)?
     };
-    drop(restarting);
+    if matches!(cmd, DockerCmd::Restart(_)) {
+        lock.take();
+    }
     if code != 0 {
         return Err(docker_failed(code, unasked));
     }

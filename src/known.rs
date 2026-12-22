@@ -51,12 +51,18 @@ pub fn record(project: &Project) {
     };
     let dir = std::path::absolute(&project.dir).unwrap_or_else(|_| project.dir.clone());
     let path = file();
+    let _lock = locked();
     let mut known: BTreeMap<String, PathBuf> = load_from(&path);
     if known.get(&name) == Some(&dir) {
         return;
     }
-    if let Some(before) = known.insert(name.clone(), dir) {
-        record_other(&name, &before);
+    // Without the record of the directory that goes, its data has no protection,
+    // so the record then stays as it is.
+    if let Some(before) = known.insert(name.clone(), dir)
+        && let Err(err) = add_other(&name, &before)
+    {
+        crate::output::verbose(&format!("could not record this deployment: {err:#}"));
+        return;
     }
     // Best effort: the record only helps `top` and `cleanup` find the
     // deployment later, so a failure is a trace line, not an error.
@@ -76,20 +82,47 @@ pub fn record_other(name: &str, dir: &Path) {
     if cfg!(test) {
         return;
     }
-    let path = others_file();
-    let dir = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
-    let mut others: BTreeMap<String, Vec<PathBuf>> = load_from(&path);
-    let dirs = others.entry(name.to_string()).or_default();
-    if dirs.contains(&dir) {
-        return;
-    }
-    dirs.push(dir);
-    if let Err(err) = write(&path, &others) {
-        crate::output::verbose(&format!(
-            "could not record this deployment in {}: {err:#}",
-            path.display()
+    let _lock = locked();
+    if let Err(err) = add_other(name, dir) {
+        crate::output::warn(&format!(
+            "{} is not in the record of `chap-devops cleanup`, so do not run that command while you \
+             need its data: {err:#}",
+            dir.display()
         ));
     }
+}
+
+fn add_other(name: &str, dir: &Path) -> crate::error::Result<()> {
+    let path = others_file();
+    let dir = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let mut others = load_others(&path)?;
+    let dirs = others.entry(name.to_string()).or_default();
+    if dirs.contains(&dir) {
+        return Ok(());
+    }
+    dirs.push(dir);
+    write(&path, &others)
+}
+
+/// The other directories of each name. A file that cannot be read is an error,
+/// not an empty record: each entry protects data.
+fn load_others(path: &Path) -> crate::error::Result<BTreeMap<String, Vec<PathBuf>>> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(e) => return Err(anyhow::anyhow!("reading {}: {e}", path.display())),
+    };
+    yaml_serde::from_str(&text).map_err(|e| anyhow::anyhow!("reading {}: {e}", path.display()))
+}
+
+/// Hold the records still while they are read and written again, so two
+/// commands do not lose an entry of each other. Best effort.
+fn locked() -> Option<std::fs::File> {
+    let dir = crate::paths::data_dir();
+    std::fs::create_dir_all(&dir).ok()?;
+    let lock = std::fs::File::create(dir.join(".deployments.lock")).ok()?;
+    lock.lock().ok()?;
+    Some(lock)
 }
 
 /// The first of `others` that may still use the volumes of `name`: every one
@@ -97,14 +130,15 @@ pub fn record_other(name: &str, dir: &Path) {
 fn still_used_by<'a>(name: &str, others: &'a [PathBuf]) -> Option<&'a Path> {
     others
         .iter()
-        .find(|dir| absence(name, dir).is_err())
+        .find(|dir| absence(name, dir).is_err() || moved_to(name, dir).is_some())
         .map(PathBuf::as_path)
 }
 
 /// Drop these projects from the record: what `chap-devops cleanup` took away.
 pub fn forget(names: &[String]) -> crate::error::Result<()> {
+    let _lock = locked();
     let path = others_file();
-    let mut others: BTreeMap<String, Vec<PathBuf>> = load_from(&path);
+    let mut others = load_others(&path)?;
     let before = others.len();
     others.retain(|name, _| !names.contains(name));
     if others.len() != before {
@@ -148,7 +182,12 @@ pub fn presence(name: &str, dir: &Path) -> Presence {
         Ok(evidence) => evidence,
         Err(other) => return other,
     };
-    let others: BTreeMap<String, Vec<PathBuf>> = load_from(&others_file());
+    let others = match load_others(&others_file()) {
+        Ok(others) => others,
+        Err(err) => {
+            return Presence::Unsure(format!("{err:#}; fix that file, then run this again"));
+        }
+    };
     if let Some(other) = still_used_by(name, others.get(name).map_or(&[], Vec::as_slice)) {
         return Presence::Unsure(format!(
             "{} used the same volumes and may still need them; remove them with `docker volume \

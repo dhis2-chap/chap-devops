@@ -296,6 +296,8 @@ impl<'a> Quiesce<'a> {
                     "{service} could not be stopped, so its data is read while the service may be \
                      writing to it: {why}"
                 ));
+                // Docker can have stopped it all the same.
+                let _ = compose_step(project, &["start", service]);
                 None
             }
         };

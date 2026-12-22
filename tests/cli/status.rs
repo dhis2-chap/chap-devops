@@ -54,12 +54,9 @@ fn status_does_not_call_something_that_is_not_chap_core_up() {
     assert!(!stdout.contains("   up   "), "{stdout}");
 
     // And --json stays one document, with the same verdict in it.
-    let mut status = sandbox.chap();
-    status
-        .arg("-C")
-        .arg(&dir)
-        .args(["--json", "status", "--url"])
-        .arg(&url);
+    let (_fake, bin) = docker_running_services(&[]);
+    let args = ["--json", "status", "--url", url.as_str()];
+    let mut status = chap_with_docker(&sandbox, &dir, &bin, &args);
     let out = status.assert().failure().get_output().stdout.clone();
     let report: Json = serde_json::from_slice(&out).expect("status --json is one document");
     assert_eq!(report["api"]["state"], "down");

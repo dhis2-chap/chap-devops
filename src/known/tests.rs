@@ -258,13 +258,13 @@ fn another_directory_with_the_name_keeps_the_volumes() {
     assert_eq!(still_used_by(name, std::slice::from_ref(&gone)), None);
     deployment_in(&prod, name);
     assert_eq!(
-        still_used_by(name, &[gone.clone(), prod.clone()]),
+        still_used_by(name, &[prod.clone(), gone]),
         Some(prod.as_path())
     );
     // A deployment that chap-devops did not write has no name to compare.
     std::fs::create_dir(&old).unwrap();
     assert_eq!(
-        still_used_by(name, &[gone, old.clone()]),
+        still_used_by(name, std::slice::from_ref(&old)),
         Some(old.as_path())
     );
 }
@@ -283,4 +283,26 @@ fn the_top_of_a_disk_is_no_proof() {
         assert!(can_be_a_mount_point(Path::new(dir)), "{dir}");
     }
     assert!(!can_be_a_mount_point(Path::new("/home/user/chap")));
+}
+
+/// Each entry protects data, so a damaged file is not an empty record.
+#[test]
+fn a_damaged_record_of_other_directories_is_an_error() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("deployments-shared.yaml");
+    assert!(load_others(&path).unwrap().is_empty());
+    std::fs::write(&path, "[not, a, map").unwrap();
+    assert!(load_others(&path).is_err());
+}
+
+/// The other directory moved too, and nobody ran `sync` in it.
+#[test]
+fn another_directory_that_moved_keeps_the_volumes() {
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::write(temp.path().join("notes.txt"), "").unwrap();
+    let old = temp.path().join("prod");
+    let new = temp.path().join("prod-new");
+    deployment_in(&new, "demo-1a2b3c");
+    let others = std::slice::from_ref(&old);
+    assert_eq!(still_used_by("demo-1a2b3c", others), Some(old.as_path()));
 }

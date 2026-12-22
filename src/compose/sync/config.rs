@@ -362,15 +362,22 @@ pub(super) fn ensure_plugins_key(project: &Project, check: bool) -> Result<Optio
     Ok(Some(path))
 }
 /// Replace a file of the operator through a temporary file beside it, so a full
-/// disk or a stop part-way leaves the old one. The file mode stays, and a
-/// symbolic link stays a link.
+/// disk or a stop part-way leaves the old one. The mode and the owner stay, and
+/// a symbolic link stays a link.
 fn replace_file(path: &Path, body: &str) -> Result<()> {
     let real = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let name = real.file_name().unwrap_or_default().to_string_lossy();
     let tmp = real.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
     let written = std::fs::write(&tmp, body)
         .and_then(|()| std::fs::metadata(&real))
-        .and_then(|meta| std::fs::set_permissions(&tmp, meta.permissions()))
+        .and_then(|meta| {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                std::os::unix::fs::chown(&tmp, Some(meta.uid()), Some(meta.gid()))?;
+            }
+            std::fs::set_permissions(&tmp, meta.permissions())
+        })
         .and_then(|()| std::fs::rename(&tmp, &real));
     written.map_err(|e| {
         let _ = std::fs::remove_file(&tmp);

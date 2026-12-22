@@ -106,3 +106,23 @@ fn a_forced_init_touches_nothing_while_another_command_holds_the_lock() {
     assert!(!overlay.is_file(), "the model is not in the new selection");
     assert_eq!(state(&dir)["compose_project"], "chapx-changed");
 }
+
+/// A backup or a restore holds services still for their data, so a `restart`
+/// waits for it before it reads what runs.
+#[test]
+fn a_restart_waits_for_the_command_that_holds_the_lock() {
+    use std::io::{BufRead, BufReader};
+    let sandbox = Sandbox::new();
+    sandbox.init(&["--only", "ogs"]).assert().success();
+    let lock = std::fs::File::create(sandbox.project().join(".chap-devops").join("lock")).unwrap();
+    lock.lock().unwrap();
+    let mut child = spawn(&sandbox, &["restart"]);
+    let mut said = String::new();
+    BufReader::new(child.stderr.take().unwrap())
+        .read_line(&mut said)
+        .unwrap();
+    assert!(said.contains("waiting"), "{said}");
+    assert!(child.try_wait().unwrap().is_none(), "it still waits");
+    drop(lock);
+    child.wait().unwrap();
+}
