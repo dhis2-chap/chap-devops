@@ -20,7 +20,7 @@ You need:
 
 - **Docker**, with Compose v2.24.4 or newer. [Docker Desktop](https://docs.docker.com/get-docker/) on macOS/Windows, or Docker Engine on Linux.
 - **8 GB of memory for Docker** if you want to include DHIS2 (DHIS2 alone uses 4–5 GB). Set this in Docker Desktop → Settings → Resources.
-- **~8 GB of disk** for Chap images, plus 1–1.5 GB more if you include DHIS2.
+- **~20 GB of disk** for the Chap images (about 6 GB to download), plus 1–1.5 GB more if you include DHIS2.
 
 **Windows:** install [WSL 2](https://learn.microsoft.com/en-us/windows/wsl/install) and Docker Desktop, turn on Docker Desktop's WSL integration (Settings → Resources → WSL integration), then run everything below from inside WSL.
 
@@ -60,7 +60,7 @@ Just chap-core and one forecasting model, for trying the API or running `chap ev
 ```sh
 chap-devops init mychap --models chapkit_simple_multistep_model
 cd mychap
-chap-devops up
+chap-devops up --wait              # returns when chap-core and the model are ready
 chap-devops status
 ```
 
@@ -68,18 +68,18 @@ chap-core answers on <http://localhost:8700>.
 
 ### b. Chap with a local DHIS2 (Laos demo data)
 
-The fastest way to try Chap end-to-end. You get chap-core, a model, and a DHIS2 that comes preloaded with Laos demo data and the Modeling App.
+The fastest way to try Chap end-to-end. You get chap-core, a model, and a DHIS2 that comes preloaded with Laos demo data. `chap-devops dhis2 connect` installs the Modeling App in it.
 
 ```sh
 chap-devops init mychap --models chapkit_simple_multistep_model --with dhis2
 cd mychap
 chap-devops up                     # first start can take several minutes
 chap-devops status                 # wait until the dhis2 line says "up"
-chap-devops dhis2 connect          # wires the Modeling App to Chap
+chap-devops dhis2 connect          # install Modeling App and wire it to Chap
 chap-devops open dhis2             # http://localhost:8780, admin / district
 ```
 
-On an Apple-silicon Mac, `up` returns in seconds once images are pulled, and DHIS2 is reachable in under a minute. Under x86 emulation, DHIS2 can take 8–15 minutes to come up — watch `chap-devops logs dhis2`.
+On an Apple-silicon Mac, `up` returns in seconds once images are pulled, and DHIS2 is reachable in under a minute. Under x86 emulation, DHIS2 can take 8–15 minutes to come up — watch `chap-devops logs -f dhis2`.
 
 ### c. Chap with a local DHIS2 (empty, bring your own metadata)
 
@@ -115,7 +115,7 @@ Run these inside the deployment directory:
 | --- | --- |
 | `chap-devops up` | Start what is on disk. Does not pull newer images. |
 | `chap-devops status` | Health of each service and the registered models. |
-| `chap-devops logs <service>` | Follow logs for one service (e.g. `dhis2`, `chap-core`). |
+| `chap-devops logs -f <service>` | Follow logs for one service (e.g. `dhis2`, or `chap` for chap-core). |
 | `chap-devops ui` | Browse the marketplace, toggle models on/off. |
 | `chap-devops models add <repo-or-image>` | Add a model that isn't in the marketplace. |
 | `chap-devops update` | Fetch newer versions of Chap and the models (moves pins). |
