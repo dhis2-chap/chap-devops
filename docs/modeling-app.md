@@ -233,7 +233,7 @@ elements in DHIS2's Maintenance app and pick those.
 | The model list does not have the model `chap-devops` enabled | Look at **Not supported** on the dataset page first. Then `chap-devops status`: the model must be `registered`. If it says `registered, not configured`, run `chap-devops models configs sync`. Otherwise the line under the table says why. |
 | `Oops! Sorry, an unexpected error`, or `Unnamed evaluation` rows, after the deployment was recreated | The browser holds a login to the DHIS2 that was removed: open DHIS2 again and log in. See [Troubleshooting](./troubleshooting.md#oops-sorry-an-unexpected-error-or-unnamed-evaluation-in-the-modeling-app). |
 | **Clear and import** does nothing | Scroll down: the page names each quantile box that is still empty, for example `Quantile high is required`. Fill all five. |
-| **Run prediction** says `Cannot run prediction` and `Missing prediction setup details` | The model probably has a new version since the setup was made. Evaluate the new version, and make a new prediction setup from that evaluation. |
+| **Run prediction** says `Cannot run prediction` and `Missing prediction setup details` | The model probably has a new version since the setup was made. Evaluate the new version, and make a new prediction setup from that evaluation. Or go back to the old version: see [Prediction setups and model updates](./updating.md#prediction-setups-and-model-updates). |
 | A job in **Jobs** says it failed | `chap-devops jobs`, then `chap-devops jobs logs ID` with the id it prints: the model's own error is at the end. |
 
 More on connecting DHIS2 and Chap: [DHIS2](./dhis2.md). The Modeling App's own

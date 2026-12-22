@@ -692,3 +692,67 @@ fn update_names_a_newer_unstable_modeling_app() {
             "hint: the unstable Modeling App 9a1b2c3 is the newest build",
         ));
 }
+
+/// A prediction setup belongs to one version of its model, so an update that
+/// moves the model names the setups before the new version starts. The dry run
+/// says it too, and a chap-core that does not answer is a hint.
+#[cfg(unix)]
+#[test]
+fn update_warns_about_the_prediction_setups_of_a_model_that_moves() {
+    let sandbox = Sandbox::new();
+    let dir = sandbox.project();
+    let hub = Hub::new().start();
+    let chap_core = chap_core_server().to_string();
+    let init = ["--models", "chapkit_ewars_model", "--api-port", &chap_core];
+    sandbox.online_init(hub, &init).assert().success();
+    let (_temp, bin, _) = quiet_docker();
+
+    // The deployment runs an older version, as the service that the stand-in
+    // has a configured model and a setup for.
+    let models = dir.join(".chap-devops/models.yaml");
+    let old = read(&models)
+        .replace("version: 1.0.0", "version: 0.9.0")
+        .replace("image_tag: sha-fa880a1", "image_tag: sha-0000001")
+        .replace(
+            "service_id: chapkit-ewars-model",
+            &format!("service_id: {FAILING_MODEL}"),
+        );
+    assert!(
+        old.contains("0.9.0") && old.contains(FAILING_MODEL),
+        "{old}"
+    );
+    std::fs::write(&models, &old).expect("the older pin");
+
+    let expected = "1 prediction setup uses chapkit_ewars_model 0.9.0, and chap-core can refuse \
+                    to run it when 1.0.0 starts; to keep it, run `chap-devops models enable \
+                    chapkit_ewars_model --version 0.9.0` before you start the new version";
+    online_update(&sandbox, hub, &bin, &["--dry-run"])
+        .assert()
+        .success()
+        .stderr(predicates::str::contains(expected));
+    assert_eq!(read(&models), old, "a dry run writes nothing");
+    online_update(&sandbox, hub, &bin, &[])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("updated 1 model pin"))
+        .stderr(predicates::str::contains(expected));
+    // The second run moves nothing, so it has nothing to warn about.
+    online_update(&sandbox, hub, &bin, &[])
+        .assert()
+        .success()
+        .stderr(predicates::str::contains("prediction setup").not());
+
+    // With no chap-core to ask, the update goes on, and only `-v` says it.
+    std::fs::write(&models, &old).expect("the older pin");
+    let env = sandbox
+        .env()
+        .replace(&format!("CHAP_API_PORT={chap_core}"), "CHAP_API_PORT=1");
+    std::fs::write(dir.join(".env"), env).expect("a port nothing answers on");
+    online_update(&sandbox, hub, &bin, &["-v"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains(
+            "could not check for prediction setups",
+        ))
+        .stderr(predicates::str::contains("warning: could not check for prediction").not());
+}

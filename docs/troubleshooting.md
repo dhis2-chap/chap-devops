@@ -1964,6 +1964,25 @@ line names no service, and `chap-devops up` starts it with the new versions (wit
 `-v`, a hint says so). See
 [Updating](./updating.md).
 
+## `N prediction setups use MODEL VERSION, and chap-core can refuse to run them`
+
+```text
+warning: 1 prediction setup uses chapkit_simple_multistep_model 0.1.4, and chap-core can refuse to run it when 0.1.5 starts; to keep it, run `chap-devops models enable chapkit_simple_multistep_model --version 0.1.4` before you start the new version; to move to 0.1.5, evaluate it and make a new prediction setup
+```
+
+`chap-devops update` moved the pin of a model that has prediction setups in the
+Modeling App. The setups run until the new version starts. After that, chap-core
+fails their runs with `is stored from revision ..., but its source now reports
+revision ...`, and the app shows `Cannot run prediction`.
+
+1. To keep the setups, run the `chap-devops models enable` command from the
+   warning.
+2. If the new version runs already, run `chap-devops up --wait` after that.
+3. To use the new version, evaluate it, and make a new prediction setup.
+
+See [Prediction setups and model
+updates](./updating.md#prediction-setups-and-model-updates).
+
 ## `chap-devops update` fails offline
 
 ```text
