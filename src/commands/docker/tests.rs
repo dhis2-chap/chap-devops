@@ -17,6 +17,7 @@ fn text(build: impl FnOnce(&mut Report)) -> String {
 /// A `docker compose ps` that ran and was refused.
 fn refused_ps() -> docker::QueryFailure {
     docker::QueryFailure {
+        timed_out: false,
         query: "ps -a --format json".to_string(),
         code: Some(1),
         detail: "error during connect: the daemon is not running".to_string(),
@@ -953,7 +954,7 @@ fn logs_names_the_services_there_are() {
 fn the_empty_state_line_says_what_to_do_about_it() {
     assert_eq!(
         NOTHING_RUNNING,
-        "nothing is running for this deployment; start Chap with `chap-devops up`"
+        "nothing is running for this deployment; start it with `chap-devops up`"
     );
 }
 
@@ -1061,7 +1062,7 @@ fn chap_core_at(tag: &str) -> Project {
 #[test]
 fn the_first_up_on_a_moving_tag_pulls_the_chap_core_images() {
     let pulled = |project: &Project, before: &[docker::Container], offline: bool| {
-        fresh::pulls(project, before, false, offline)
+        fresh::pulls(project, before, true, false, offline)
             .into_iter()
             .flat_map(|pull| pull.services)
             .collect::<Vec<_>>()
@@ -1075,6 +1076,8 @@ fn the_first_up_on_a_moving_tag_pulls_the_chap_core_images() {
     // Any later up keeps the images that run.
     let started = [container("worker", "a1", "2026-11-06 10:00:00 +0100 CET")];
     assert!(pulled(&fresh, &started, false).is_empty());
+    // And so does an up after a down: no container is left, but its database is.
+    assert!(fresh::pulls(&fresh, &[], false, false, false).is_empty());
     // --offline never pulls.
     assert!(pulled(&fresh, &[], true).is_empty());
     // A release tag names one image, so what is on the machine is it.
@@ -1096,16 +1099,19 @@ fn a_new_dhis2_database_pulls_the_dhis2_image() {
         .components
         .set_enabled(crate::components::Component::Dhis2, true);
     assert_eq!(
-        fresh::pulls(&project, &[], true, false),
+        fresh::pulls(&project, &[], false, true, false),
         vec![fresh::Pull {
             services: vec!["dhis2".to_string()],
             tag: "2.42".to_string(),
         }]
     );
-    assert!(fresh::pulls(&project, &[], false, false).is_empty());
-    assert!(fresh::pulls(&project, &[], true, true).is_empty());
+    assert!(fresh::pulls(&project, &[], false, false, false).is_empty());
+    assert!(fresh::pulls(&project, &[], false, true, true).is_empty());
+    // DHIS2 builds a version of four numbers again too.
     project.state.components.dhis2.image_tag = "2.42.7.1".to_string();
-    assert!(fresh::pulls(&project, &[], true, false).is_empty());
+    assert_eq!(fresh::pulls(&project, &[], false, true, false).len(), 1);
+    project.state.components.dhis2.image_tag = "42.7.1-20261211T150435Z".to_string();
+    assert!(fresh::pulls(&project, &[], false, true, false).is_empty());
 }
 
 /// The unstable Modeling App lives in `dhis2_home`: a `down --volumes` that
@@ -1130,11 +1136,15 @@ fn down_volumes_forgets_the_modeling_app_build_with_dhis2_home() {
     });
     project.save().unwrap();
 
-    forget_modeling_app_build(&mut project, &["demo-1ab2c3_dhis2_db".to_string()]);
-    assert!(project.state.components.dhis2.modeling_app_build.is_some());
+    project.state.components.dhis2.database = Some(project.state.components.new_dhis2_database());
+    project.save().unwrap();
 
-    forget_modeling_app_build(&mut project, &["demo-1ab2c3_dhis2_home".to_string()]);
-    assert!(project.state.components.dhis2.modeling_app_build.is_none());
-    let reloaded = Project::load(temp.path()).unwrap();
-    assert!(reloaded.state.components.dhis2.modeling_app_build.is_none());
+    forget_dhis2_volumes(&mut project, &["demo-1ab2c3_dhis2_db".to_string()]);
+    let kept = Project::load(temp.path()).unwrap().state.components.dhis2;
+    assert!(kept.modeling_app_build.is_some());
+    assert!(kept.database.is_none(), "it went with its volume");
+
+    forget_dhis2_volumes(&mut project, &["demo-1ab2c3_dhis2_home".to_string()]);
+    let kept = Project::load(temp.path()).unwrap().state.components.dhis2;
+    assert!(kept.modeling_app_build.is_none());
 }

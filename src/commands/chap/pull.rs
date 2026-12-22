@@ -5,6 +5,7 @@
 //! rather than as a run that failed.
 
 use super::plan;
+use crate::cli::ChapImage;
 use crate::commands::Ctx;
 use crate::docker;
 use crate::error::Result;
@@ -30,15 +31,33 @@ pub(crate) fn pull_moving_tag(ctx: &Ctx, asked: Option<&str>, reference: &str) {
     }
 }
 
-/// Pull `reference` when this docker does not have it.
-///
-/// With `--offline` nothing is pulled here, and `docker run` does what it
-/// does with an image it does not have.
-pub(crate) fn pull_missing(ctx: &Ctx, reference: &str) -> Result<()> {
-    if ctx.registry.offline || docker::image_is_local(reference) {
+/// Refuse a run under `--offline` that needs an image this docker does not
+/// have: docker would pull it.
+pub(crate) fn refuse_offline(ctx: &Ctx, reference: &str) -> Result<()> {
+    if !ctx.registry.offline || docker::image_is_local(reference) {
         return Ok(());
     }
-    if docker::pull_image(reference) {
+    Err(anyhow::anyhow!(
+        "--offline pulls nothing, and this docker does not have {reference}; run this once \
+         without --offline"
+    ))
+}
+
+/// The end of the line before a run that pulls its image: its size.
+pub(crate) fn size_note(reference: &str, image: ChapImage) -> String {
+    match docker::image_is_local(reference) {
+        true => String::new(),
+        false => format!(
+            "; the first run pulls it, about {} on disk",
+            plan::approximate_size(image)
+        ),
+    }
+}
+
+/// Pull `reference` when this docker does not have it. Under `--offline`,
+/// [`refuse_offline`] comes first.
+pub(crate) fn pull_missing(reference: &str) -> Result<()> {
+    if docker::image_is_local(reference) || docker::pull_image(reference) {
         return Ok(());
     }
     Err(anyhow::anyhow!(

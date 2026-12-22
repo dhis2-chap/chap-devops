@@ -72,7 +72,7 @@ external DHIS2 2.42.6 at http://localhost:8080, as `admin`
 repointed the `chap` route at http://host.docker.internal:8700/**; chap-core answered through it
 skipped: installing apps on a DHIS2 chap-devops does not run (the Modeling App is not installed, the Climate App is not installed); `chap-devops dhis2 apps` installs them if its admin agrees
 skipped: generating analytics tables on a DHIS2 chap-devops does not run; `chap-devops dhis2 analytics` starts a run if its admin agrees
-the Modeling App can reach Chap once it is installed; open DHIS2 with `chap-devops open dhis2`
+the Modeling App can reach Chap after the admin of this DHIS2 installs the Modeling App and the Climate App; `chap-devops dhis2 show` says when they are there
 ```
 
 On a DHIS2 with no `chap` route, the second line starts with `created`.
@@ -113,13 +113,12 @@ tables:
 ```sh
 chap-devops dhis2 apps
 chap-devops dhis2 analytics
-chap-devops dhis2 connect
 ```
 
 `apps` needs the network: DHIS2 downloads the apps from the App Hub. On the
 demo database, `analytics` took 30 seconds; a larger database can take hours.
-The second `connect` records the connect in `.chap-devops/components.yaml`. Until
-then, `chap-devops up` ends with this line:
+`chap-devops dhis2 connect` records the connect in `.chap-devops/components.yaml` when
+chap-core answers through the route. Until then, `chap-devops up` prints this line:
 
 ```text
 chap-devops has not connected this DHIS2 to Chap; run `chap-devops dhis2 connect` once DHIS2 answers
@@ -133,7 +132,7 @@ external DHIS2 2.42.6 at http://localhost:8080, as `admin`
 route      http://host.docker.internal:8700/** (healthy)
 target     http://host.docker.internal:8700/**
 analytics  2026-10-08 01:14 (a run finished on this deployment)
-apps       Modeling App 7.3.0, DHIS2 Climate App 1.16.2
+apps       Modeling App 7.9.0, DHIS2 Climate App 1.16.2
 the Modeling App can reach Chap; open DHIS2 with `chap-devops open dhis2`
 ```
 

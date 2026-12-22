@@ -51,7 +51,7 @@ past that, split it by concern.
 be tested that way: they resolve a repository, a release or a compose file over
 HTTP. Those tests stand a local server in for everything they would reach -
 GitHub's REST API, the raw file host, ghcr and the marketplace index - through
-four hooks nothing on the command line can set:
+hooks that nothing on the command line can set:
 
 | Variable | What it moves |
 | --- | --- |
@@ -59,7 +59,9 @@ four hooks nothing on the command line can set:
 | `CHAP_DEVOPS_GITHUB_RAW` | The raw file base URL, normally `https://raw.githubusercontent.com`: chap-core's `compose.ghcr.yml` at a ref. |
 | `CHAP_DEVOPS_GHCR_URL` | The registry base URL, normally `https://ghcr.io`. |
 | `CHAP_DEVOPS_OCI_URL` | The base URL of every other image registry, normally the host in the image name. |
+| `CHAP_DEVOPS_DOCKER_QUERY_SECONDS` | How long one question to docker can take, normally 30 seconds. |
 | `CHAP_DEVOPS_NO_DOCKER_PROBE` | `1` turns off the uid probe, which would otherwise `docker pull` an image the test has not got. |
+| `CHAP_DEVOPS_APP_HUB` | The base URL of the DHIS2 App Hub, normally `https://apps.dhis2.org/api/v1/apps`. |
 
 The registry itself moves with the ordinary `--registry-url` flag. The hooks
 exist for the tests: an operator who wants another registry wants another image
@@ -270,10 +272,10 @@ belongs to.
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs the same three checks as `make check` plus
-`make test` on Linux and macOS, on every push to `main` and every pull
-request, and a shellcheck job over `install.sh` (as POSIX `sh`) and
-`scripts/*.sh` (as bash). Windows is not in the matrix: the release still
+`.github/workflows/ci.yml` runs `make check` and `make test` on Linux and
+macOS, on every push to `main` and every pull request. It also builds with the
+oldest supported Rust (`rust-version` in `Cargo.toml`), and runs shellcheck over
+`install.sh` (as POSIX `sh`) and `scripts/*.sh` (as bash). Windows is not in the matrix: the release still
 builds the two Windows targets, but nothing tests them, and Windows users are
 pointed at WSL with the Linux binary.
 
@@ -473,8 +475,7 @@ match is not optional: `dev` is a tag too, it sits on a `main` commit, and
 without the glob it is what `describe` finds.
 
 GitHub's own `generate_release_notes` is off. It lists merged pull requests,
-and everything here is pushed straight to `main`, so all it ever added was a
-"Full changelog" link. Both publish jobs check out with `fetch-depth: 0`, since
+and the commit subjects already give the same list, grouped by type. Both publish jobs check out with `fetch-depth: 0`, since
 the notes need the history and the tags.
 
 ### The dev channel

@@ -3,7 +3,7 @@
 use crate::cli::TopArgs;
 use crate::commands::Ctx;
 use crate::error::Result;
-use crate::output::{Out, Report};
+use crate::output::{Level, Out, Report};
 use crate::project::Project;
 use crate::top::data::{self, Node};
 use std::io::IsTerminal;
@@ -26,29 +26,52 @@ pub fn run(ctx: &Ctx, args: &TopArgs) -> Result<()> {
         return record(ctx, args, path);
     }
     if ctx.out.json || !std::io::stdout().is_terminal() {
-        let nodes = data::collect(&known(ctx));
+        let nodes = data::collect(&known(ctx)).map_err(no_answer)?;
         let value = serde_json::json!({ "deployments": nodes });
         if !ctx.out.json {
-            print!("{}", snapshot(&nodes, &ctx.out));
+            crate::output::print_text(&snapshot(&nodes, &ctx.out))?;
         }
         return ctx
             .out
             .report(&value, |lines| snapshot_lines(&nodes, lines));
     }
-    crate::top::run(ctx, known(ctx), args.interval)
+    match crate::top::run(ctx, known(ctx), args.interval)? {
+        Some(line) => ctx.out.report(&(), |lines| {
+            match line.level {
+                Level::Warning => lines.warning(line.text),
+                Level::Info | Level::Hint => lines.info(line.text),
+            };
+        }),
+        None => Ok(()),
+    }
+}
+
+/// The error for a docker that did not answer: "no container" would be a
+/// guess.
+fn no_answer(why: String) -> anyhow::Error {
+    anyhow::anyhow!("could not ask docker: {why}")
 }
 
 /// `--record`: samples to a file until `--duration` or Ctrl-C, then one line
 /// that says how much was written.
 fn record(ctx: &Ctx, args: &TopArgs, path: &std::path::Path) -> Result<()> {
     crate::interrupt::install();
-    let summary = crate::top::record::record(path, &known(ctx), args.interval, args.duration)
+    let known = known(ctx);
+    let mut look = || data::collect(&known);
+    let summary = crate::top::record::record(path, &mut look, args.interval, args.duration)
         .map_err(|e| {
             anyhow::anyhow!(
                 "could not write the recording to `{}`: {e}; name a file in a directory you can write to",
                 path.display()
             )
         })?;
+    if let Some(why) = summary
+        .no_answer
+        .as_ref()
+        .filter(|_| summary.missed == summary.ticks)
+    {
+        return Err(no_answer(why.clone()));
+    }
     let value = serde_json::json!({ "file": path, "recording": summary });
     ctx.out.report(&value, |lines| {
         lines.info(format!(
@@ -58,7 +81,12 @@ fn record(ctx: &Ctx, args: &TopArgs, path: &std::path::Path) -> Result<()> {
             summary.seconds,
             path.display()
         ));
-        if summary.lines == 0 {
+        if let Some(why) = &summary.no_answer {
+            lines.warning(format!(
+                "docker did not answer in {} of the {} ticks, which have no samples: {why}",
+                summary.missed, summary.ticks
+            ));
+        } else if summary.lines == 0 {
             lines.warning(
                 "no chap-devops container was found, so the file has no samples; start a deployment with `chap-devops up` first",
             );
@@ -85,7 +113,7 @@ fn snapshot(nodes: &[Node], out: &Out) -> String {
             node.name,
             node.kind.label(),
             node.running(),
-            node.services.len(),
+            node.expected(),
             node.dir
                 .as_ref()
                 .map(|d| format!("  {}", d.display()))
@@ -97,10 +125,7 @@ fn snapshot(nodes: &[Node], out: &Out) -> String {
             .map(|s| {
                 vec![
                     format!("  {}", s.service),
-                    match &s.health {
-                        Some(h) => format!("{} ({h})", s.state),
-                        None => s.state.clone(),
-                    },
+                    s.state_text(),
                     s.cpu.clone().unwrap_or_default(),
                     s.memory.clone().unwrap_or_default(),
                     s.url.clone().unwrap_or_default(),

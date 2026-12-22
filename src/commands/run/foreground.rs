@@ -2,6 +2,7 @@
 //! stop what this command started. And Ctrl-C part-way through a start, in
 //! either mode: take back out what the start put in.
 
+use super::message::{group_flag, logs_hint};
 use super::{RunReport, stop_in};
 use crate::commands::Ctx;
 use crate::docker;
@@ -18,6 +19,7 @@ pub(super) fn follow(ctx: &Ctx, report: &RunReport, purge: bool) -> Result<()> {
     let project = Project::load(&report.project_dir)?;
     let id = &report.model.id;
     let service = &report.model.service_id;
+    let group = group_flag(report.group.as_deref());
     output::notice(&match report.was_running {
         true => format!(
             "following the log of {service}; it ran before this command, so Ctrl-C stops \
@@ -31,15 +33,17 @@ pub(super) fn follow(ctx: &Ctx, report: &RunReport, purge: bool) -> Result<()> {
     // neither "stopped by itself" nor stopped by this command.
     if code != 0 && !crate::interrupt::requested() {
         output::warn(&format!(
-            "following the log of {service} failed (exit {code}), so {id} was left as it is; \
-             `chap-devops logs {service}` shows the log, and `chap-devops stop {id}` stops it"
+            "following the log of {service} failed (exit {code}), so {id} was left as it is; {}, \
+             and `chap-devops stop {id}{group}` stops it",
+            logs_hint(&report.project_dir, service)
         ));
         return Ok(());
     }
 
     if report.was_running {
         output::notice(&format!(
-            "{id} ran before this command, so it keeps running; `chap-devops stop {id}` stops it"
+            "{id} ran before this command, so it keeps running; `chap-devops stop {id}{group}` \
+             stops it"
         ));
         return Ok(());
     }
@@ -52,10 +56,10 @@ pub(super) fn follow(ctx: &Ctx, report: &RunReport, purge: bool) -> Result<()> {
             remove_group(report);
         }
         Ok(_) => output::notice(&format!(
-            "stopped {id}; its data stays, and `chap-devops run {id}` starts it again with it"
+            "stopped {id}; its data stays, and `chap-devops run {id}{group}` starts it again with it"
         )),
         Err(err) => output::warn(&format!(
-            "{id} did not stop: {err:#}; `chap-devops stop {id}` stops it"
+            "{id} did not stop: {err:#}; `chap-devops stop {id}{group}` stops it"
         )),
     }
     Ok(())
@@ -87,25 +91,27 @@ fn remove_group(report: &RunReport) {
 pub(super) fn take_back(
     ctx: &Ctx,
     project: &Project,
+    group: Option<&str>,
     id: &str,
     service: &str,
     enabled: bool,
     was_running: bool,
 ) -> anyhow::Error {
+    let group = group_flag(group);
     let what = if was_running {
         format!("{id} ran before this command, so it keeps running")
     } else if enabled {
         match stop_in(ctx, &project.dir, id, false) {
             Ok(_) => format!("{id} is taken back out of {}", project.dir.display()),
             Err(err) => {
-                format!("{id} stays enabled ({err:#}); `chap-devops stop {id}` takes it out")
+                format!("{id} stays enabled ({err:#}); `chap-devops stop {id}{group}` takes it out")
             }
         }
     } else {
         let args = ["stop", service].map(str::to_string);
         match docker::compose_output(project, &args) {
             Ok((0, _, _)) => format!("{service} is stopped again"),
-            _ => format!("{service} may still run; `chap-devops stop {id}` stops it"),
+            _ => format!("{service} may still run; `chap-devops stop {id}{group}` stops it"),
         }
     };
     ChapError::Interrupted(what).into()

@@ -2,17 +2,30 @@
 
 use super::*;
 
-/// The minor line of a DHIS2 tag: everything up to the second dot.
+/// The number of the DHIS2 version that a tag names: 42 for `2.42`, `2.42.7.1`,
+/// `42` and `42.7.1`. DHIS2 publishes each version with and without the `2.`.
 ///
-/// `2.42`, `2.42.1` and `2.42.1.1` are all the `2.42` line, which is what
-/// [`DHIS2_SEED_DUMPS`] is keyed on. A tag with fewer than two dots is its own
-/// key, so a `dev` or a `latest` someone pinned answers rather than panicking.
-pub fn dhis2_minor(tag: &str) -> &str {
+/// `None` for a tag that is not a version: a name such as `master`, and a
+/// commit or a date, which can start with digits too.
+pub fn dhis2_version_number(tag: &str) -> Option<u64> {
     let tag = tag.trim();
-    let mut dots = tag.match_indices('.');
-    match (dots.next(), dots.next()) {
-        (Some(_), Some((at, _))) => &tag[..at],
-        _ => tag,
+    let first = tag.split(['.', '-']).next().unwrap_or_default();
+    if !first.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    crate::dhis2::dhis_version_parts(tag)
+        .first()
+        .copied()
+        .filter(|number| tag.starts_with("2.") || (10..1000).contains(number))
+}
+
+/// The minor version of a DHIS2 tag, as [`DHIS2_SEED_DUMPS`] writes it: `2.42`
+/// for each tag of [`dhis2_version_number`] 42. A tag that is not a version is
+/// its own answer.
+pub fn dhis2_minor(tag: &str) -> String {
+    match dhis2_version_number(tag) {
+        Some(number) => format!("2.{number}"),
+        None => tag.trim().to_string(),
     }
 }
 

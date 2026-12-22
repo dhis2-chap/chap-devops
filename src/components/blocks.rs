@@ -92,6 +92,15 @@ fn default_dhis2_image() -> String {
     DHIS2_IMAGE.to_string()
 }
 
+/// The DHIS2 database as the `chap-devops up` that created it made it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Dhis2Database {
+    /// Whether it was restored from a dump. DHIS2 builds the others from empty.
+    pub seeded: bool,
+    /// Whether that restore gave every user the seed password.
+    pub seed_password: bool,
+}
+
 /// The `dhis2` block.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Dhis2Component {
@@ -120,6 +129,10 @@ pub struct Dhis2Component {
     /// never here. `false` keeps the passwords of the dump.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub seed_password: bool,
+    /// What `dhis2_db` was created from. `seed` and `image_tag` say it only
+    /// until one of them changes. `None` when chap-devops does not know.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub database: Option<Dhis2Database>,
     /// Which Modeling App build `chap-devops dhis2 apps` and `connect`
     /// install. Set by `init --modeling-app` or by `--modeling-app` on those
     /// two commands.
@@ -160,6 +173,7 @@ impl Default for Dhis2Component {
             image: DHIS2_IMAGE.to_string(),
             seed: Dhis2Seed::Default,
             seed_password: false,
+            database: None,
             modeling_app: ModelingApp::Stable,
             modeling_app_build: None,
             connected_at: None,

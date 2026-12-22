@@ -328,7 +328,7 @@ fn update_moves_a_following_manual_model_when_a_newer_build_appears() {
         .stdout(predicates::str::contains(format!(
             "chapkit_example_manual_model  {OLD_TAG}  unchanged"
         )))
-        .stdout(predicates::str::contains("already up to date"));
+        .stdout(predicates::str::contains("model pin").not());
 
     // And once the newer commit is published, the pin would move to it.
     let advanced = Hub::new().advanced().start();
@@ -395,7 +395,7 @@ fn models_add_from_an_image_reference_is_pinned() {
         .stdout(predicates::str::contains(format!(
             "chapkit_example_manual_model  {NEW_TAG}  pinned, skipped"
         )))
-        .stdout(predicates::str::contains("already up to date"));
+        .stdout(predicates::str::contains("model pin").not());
 }
 
 #[test]
@@ -798,6 +798,8 @@ fn models_add_of_a_marketplace_repository_under_its_own_id_warns_it_may_not_regi
         )),
         "{text}"
     );
+    // The list a script reads has it too.
+    assert_eq!(doc["warnings"], serde_json::json!([text]));
     assert!(
         !doc.to_string().contains("--service-id <that id>"),
         "the way out that cannot work is gone: {doc}"
@@ -812,9 +814,10 @@ fn models_add_reads_an_image_on_another_registry_through_its_token_challenge() {
     let hub = Hub::new().publishing("v1.2");
     let (sandbox, dir, _) = added_sandbox(Hub::new());
     let (port, seen) = hub.start_seen();
-    sandbox
+    let out = sandbox
         .online(port)
         .args([
+            "-d",
             "models",
             "add",
             "--yes",
@@ -822,6 +825,10 @@ fn models_add_reads_an_image_on_another_registry_through_its_token_challenge() {
         ])
         .assert()
         .success();
+    // The trace has the token request, and never the token.
+    let trace = String::from_utf8_lossy(&out.get_output().stderr).into_owned();
+    assert!(trace.contains("/token?service=stand-in"), "{trace}");
+    assert!(!trace.contains("anonymous"), "{trace}");
 
     let entry = &manual_models(&dir)["dengue_model"];
     assert_eq!(entry["image"], "quay.io/someone/dengue_model");

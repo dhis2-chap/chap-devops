@@ -90,8 +90,8 @@ pub fn migration_minor(migration: &str) -> Option<String> {
 /// DHIS2 does not run a database of a newer version. With no tag given, the
 /// tag is the minor version of the dump.
 pub fn tag_for_dump(dump_minor: &str, tag: Option<&str>) -> Result<String> {
-    let dump = crate::dhis2::version_parts(dump_minor);
-    if dump < crate::dhis2::version_parts(DHIS2_OLDEST_MINOR) {
+    let dump = dhis2_version_number(dump_minor);
+    if dump < dhis2_version_number(DHIS2_OLDEST_MINOR) {
         return Err(anyhow::anyhow!(
             "the dump is from DHIS2 {dump_minor} (its newest Flyway migration), and chap-devops \
              supports DHIS2 {DHIS2_OLDEST_MINOR} and newer; upgrade the database in DHIS2 first"
@@ -101,8 +101,8 @@ pub fn tag_for_dump(dump_minor: &str, tag: Option<&str>) -> Result<String> {
         return Ok(dump_minor.to_string());
     };
     // A tag that is not a version, such as `master`, is the newest build.
-    let given = crate::dhis2::version_parts(dhis2_minor(tag));
-    if !given.is_empty() && given < dump {
+    let given = dhis2_version_number(tag);
+    if given.is_some() && given < dump {
         return Err(anyhow::anyhow!(
             "--dhis2-tag {tag} is older than the dump, which is from DHIS2 {dump_minor}, and \
              DHIS2 does not run a newer database; use `--dhis2-tag {dump_minor}` or newer, or \

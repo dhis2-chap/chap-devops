@@ -8,7 +8,10 @@ pub fn analytics(ctx: &Ctx, args: &Dhis2AnalyticsArgs) -> Result<()> {
     let analytics = run_analytics(ctx, &session, args.timeout, args.no_wait)?;
     let report = Dhis2Report {
         instance: session.instance(),
-        next: match (analytics.finished, analytics.job.is_empty()) {
+        next: match (
+            analytics.finished || analytics.unrecorded,
+            analytics.job.is_empty(),
+        ) {
             (true, _) => "run `chap-devops dhis2 show` to see what is still missing".to_string(),
             // Watching again finds the job while it runs; without its id a
             // second run could just as well start another generation.
@@ -84,6 +87,8 @@ pub(super) fn run_analytics(
             seconds: 0,
             message: String::new(),
             last_success: session.ready.last_analytics.clone(),
+            unrecorded: false,
+            warning: None,
         });
     }
 
@@ -91,7 +96,7 @@ pub(super) fn run_analytics(
     // Not `now() - interval`: a run that finishes on the first poll would print
     // its one step above the report it is part of, which reads as noise.
     let mut last = Instant::now();
-    let progress = client.wait_for_job(
+    let ended = client.wait_for_job(
         &job,
         Duration::from_secs(timeout),
         dhis2::POLL_INTERVAL,
@@ -107,24 +112,41 @@ pub(super) fn run_analytics(
         },
     )?;
     let seconds = began.elapsed().as_secs();
-    if let Progress::Failed(reason) = &progress {
-        return Err(anyhow::anyhow!(failure_message(
-            reason,
-            &crate::output::human_age(began.elapsed())
-        )));
+    let external = session.external().is_some();
+    let failure = |reason: &str| {
+        let after = crate::output::human_age(began.elapsed());
+        anyhow::anyhow!(failure_message(reason, &after, external))
+    };
+    if let Progress::Failed(reason) = &ended.progress {
+        return Err(failure(reason));
     }
+    // Re-read, because this is the fact that says the run landed: DHIS2
+    // records the time of its last successful analytics generation. An answer
+    // that cannot be read leaves the run as finished.
+    let info = client.get_json(dhis2::SYSTEM_INFO_PATH).unwrap_or_default();
+    let now = crate::backup::now();
+    let unrecorded = dhis2::success_moved(&session.ready.last_analytics, &info, now) == Some(false);
+    let warning = match (unrecorded, ended.failed_steps.as_slice()) {
+        // DHIS2 aborts a run on a failed step without saying that the run
+        // failed, so the step is the reason.
+        (true, [.., reason]) => return Err(failure(reason)),
+        (true, []) => Some(format!(
+            "DHIS2 recorded no new analytics success, so the run may have been cancelled; {}, and \
+             `chap-devops dhis2 analytics` starts a new one",
+            rest_in_the_log(external)
+        )),
+        (false, []) => None,
+        (false, [.., last]) => Some(skipped_message(ended.failed_steps.len(), last, external)),
+    };
     Ok(AnalyticsReport {
         job,
         started,
-        finished: true,
+        finished: !unrecorded,
         seconds,
-        message: progress.message().to_string(),
-        // Re-read, because this is the fact that says the run landed: DHIS2
-        // records the time of its last successful analytics generation.
-        last_success: client
-            .get_json(dhis2::SYSTEM_INFO_PATH)
-            .map(|info| dhis2::recorded_success_of(&info, crate::backup::now()))
-            .unwrap_or_default(),
+        message: ended.progress.message().to_string(),
+        last_success: dhis2::recorded_success_of(&info, now),
+        unrecorded,
+        warning,
     })
 }
 
@@ -144,18 +166,45 @@ fn queued_job(ctx: &Ctx, client: &Dhis2) -> Option<String> {
     }
 }
 
-/// The message for an analytics run that failed, from the reason DHIS2 gave.
+/// The cause in what DHIS2 said about a failure.
 ///
 /// A failed SQL statement comes back whole, with the statement in front of
 /// the cause, and a statement of DHIS2 analytics is several screens long. So
-/// the cause after `ERROR:` is kept, a long run of one digit is cut, and the
-/// memory note is there only when the cause is about memory.
-pub(super) fn failure_message(reason: &str, after: &str) -> String {
-    let cause = match reason.rfind("ERROR:") {
+/// the cause after `ERROR:` is kept, and a long run of one digit is cut.
+fn cause_of(reason: &str) -> String {
+    shorten_numbers(match reason.rfind("ERROR:") {
         Some(at) => reason[at + "ERROR:".len()..].trim(),
         None => reason.trim(),
+    })
+}
+
+/// Where the rest of what DHIS2 said is: its container, or the server that
+/// somebody else runs.
+fn rest_in_the_log(external: bool) -> &'static str {
+    match external {
+        true => "the log of that DHIS2 has the rest",
+        false => "`chap-devops logs dhis2` has the rest",
+    }
+}
+
+/// The warning for a run that finished without the `count` steps that failed.
+/// `last` is what the last of them said.
+pub(super) fn skipped_message(count: usize, last: &str, external: bool) -> String {
+    let steps = match count {
+        1 => "1 step that failed".to_string(),
+        _ => format!("{count} steps that failed, the last"),
     };
-    let cause = shorten_numbers(cause);
+    format!(
+        "DHIS2 skipped {steps}: {}; {}",
+        cause_of(last),
+        rest_in_the_log(external)
+    )
+}
+
+/// The message for an analytics run that failed, from the reason DHIS2 gave.
+/// The memory note is there only when the cause is about memory.
+pub(super) fn failure_message(reason: &str, after: &str, external: bool) -> String {
+    let cause = cause_of(reason);
     let lower = cause.to_lowercase();
     let next = if lower.contains("out of range for type double precision") {
         "a data value is a number too large for DHIS2; find it in the `datavalue` table, then \
@@ -164,9 +213,18 @@ pub(super) fn failure_message(reason: &str, after: &str) -> String {
         .iter()
         .any(|word| lower.contains(word))
     {
-        "DHIS2 wants about 4 to 5 GB for the populate phase; see `DHIS2_JAVA_TOOL_OPTIONS` in `.env`"
+        match external {
+            true => {
+                "DHIS2 wants about 4 to 5 GB for the populate phase; give the Java heap of that \
+                 DHIS2 more memory"
+            }
+            false => {
+                "DHIS2 wants about 4 to 5 GB for the populate phase; see `DHIS2_JAVA_TOOL_OPTIONS` \
+                 in `.env`"
+            }
+        }
     } else {
-        "`chap-devops logs dhis2` has the rest"
+        rest_in_the_log(external)
     };
     format!("the analytics run failed after {after}: {cause}; {next}")
 }

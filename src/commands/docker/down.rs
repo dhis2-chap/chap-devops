@@ -258,27 +258,29 @@ pub(super) fn forget_dhis2_connect(
     .to_string()))
 }
 
-/// Clear the record of the unstable Modeling App build when `down --volumes`
-/// removed `dhis2_home`, where DHIS2 keeps its apps.
+/// Clear what is recorded of the volumes that `down --volumes` removed: the
+/// unstable Modeling App build in `dhis2_home`, where DHIS2 keeps its apps, and
+/// what `dhis2_db` was created from.
 ///
-/// That DHIS2 no longer has the build, and `chap-devops update` would name it
-/// as installed. Nothing else depends on it: `chap-devops dhis2 apps` installs
-/// the app again when DHIS2 does not list it. So a state file that could not
-/// be written is a trace line, not a warning.
-pub(super) fn forget_modeling_app_build(project: &mut Project, removed: &[String]) {
-    if project.state.components.dhis2.modeling_app_build.is_none() {
-        return;
-    }
-    let Some(volume) = project.prefixed_volume(crate::compose::render::DHIS2_HOME_VOLUME) else {
-        return;
+/// The next `chap-devops up` records the new database, and `chap-devops dhis2 apps`
+/// installs the app again when DHIS2 does not list it. So a state file that
+/// could not be written is a trace line, not a warning.
+pub(super) fn forget_dhis2_volumes(project: &mut Project, removed: &[String]) {
+    use crate::compose::render::{DHIS2_DB_VOLUME, DHIS2_HOME_VOLUME};
+    let gone = |volume| {
+        project
+            .prefixed_volume(volume)
+            .is_some_and(|name| removed.contains(&name))
     };
-    if !removed.contains(&volume) {
-        return;
-    }
-    project.state.components.dhis2.modeling_app_build = None;
-    if let Err(why) = project.save() {
+    let (home, database) = (gone(DHIS2_HOME_VOLUME), gone(DHIS2_DB_VOLUME));
+    let dhis2 = &mut project.state.components.dhis2;
+    let build = home && dhis2.modeling_app_build.take().is_some();
+    let database = database && dhis2.database.take().is_some();
+    if (build || database)
+        && let Err(why) = project.save()
+    {
         crate::output::verbose(&format!(
-            "the record of the unstable Modeling App could not be cleared from \
+            "the records of the removed DHIS2 volumes could not be cleared from \
              `.chap-devops/components.yaml`: {why}"
         ));
     }

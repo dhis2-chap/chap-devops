@@ -17,7 +17,9 @@ mod report;
 mod up;
 pub(crate) mod wait;
 
-pub use removal::{UNNAMEABLE_VOLUME, kept_volume_line, purge_volume, stop_and_remove};
+pub use removal::{
+    UNNAMEABLE_VOLUME, did_not_go, kept_volume_line, purge_volume, removal_notes, stop_and_remove,
+};
 
 use crate::cli::DockerCmd;
 use crate::commands::Ctx;
@@ -115,10 +117,15 @@ pub fn run(ctx: &Ctx, cmd: &DockerCmd) -> Result<()> {
         _ => None,
     };
 
+    let new_dhis2_db =
+        matches!(cmd, DockerCmd::Up(_) | DockerCmd::Restart(_)) && fresh::dhis2_db_is_new(&project);
+    if new_dhis2_db {
+        fresh::record_dhis2_db(&mut project)?;
+    }
     if let DockerCmd::Up(args) = cmd
         && !args.pull
     {
-        fresh::pull_first(ctx, &project, &before);
+        fresh::pull_first(ctx, &project, &before, new_dhis2_db);
     }
 
     // A config file edited under a running service is the one change compose
@@ -246,9 +253,12 @@ fn resume_paused(ctx: &Ctx, project: &Project) {
     );
     let names = paused.join(" ");
     let mut unpause = vec!["unpause".to_string()];
-    unpause.extend(paused);
+    unpause.extend(paused.iter().cloned());
     let failed = match docker::compose_output(project, &unpause) {
-        Ok((0, _, _)) => return,
+        Ok((0, _, _)) => {
+            crate::commands::backup::wait_after_resume(project, &paused);
+            return;
+        }
         Ok((code, _, stderr)) => format!("exit {code}: {}", crate::backup::first_line(&stderr)),
         Err(err) => format!("{err:#}"),
     };
@@ -355,7 +365,7 @@ fn prepare(ctx: &Ctx, project: &Project, cmd: &DockerCmd) -> Result<Pre> {
                 note(ctx, &nothing_running(&ctx.out));
                 // A parser asked for a list of containers; there are none.
                 if ctx.out.json {
-                    println!("[]");
+                    crate::output::print_line("[]");
                 }
                 // Nothing is wrong with a stack that is not running: `ps` on
                 // an empty project is a question answered, not a failure.
@@ -472,7 +482,7 @@ pub(super) fn note(ctx: &Ctx, line: &str) {
     if ctx.out.json {
         eprintln!("{line}");
     } else {
-        println!("{line}");
+        crate::output::print_line(line);
     }
 }
 

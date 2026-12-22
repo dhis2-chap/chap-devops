@@ -7,14 +7,16 @@
 //! that the deployment works, not that the port is taken.
 
 mod components;
+mod elsewhere;
 mod lines;
 mod models;
 mod probe;
 mod time;
 
 pub use components::{ComponentState, ComponentStatus, ogs_datasets};
+pub use elsewhere::{answered_elsewhere, name_elsewhere};
 pub use lines::{
-    EMPTY, EXTERNAL_REGISTRATION_LOG, NOTHING_RUNNING, TEST_HINT, closing_line,
+    EMPTY, EXTERNAL_REGISTRATION_LOG, NOTHING_RUNNING, TEST_HINT, broken_components, closing_line,
     external_registration_hints, hints, revision_line, standalone_closing_lines, standalone_hints,
     test_hint,
 };
@@ -22,8 +24,8 @@ pub(crate) use models::revision_mismatch;
 pub use models::{
     MODEL_HEALTH_PATH, ModelState, ModelStatus, RegisteredService, RevisionProblem,
     RevisionWarning, enabled_models, link_strays, mark_unconfigured, mark_unreachable, missing_ids,
-    model_rows, pin_warnings, proxied_health_path, reach, revision_warnings, sends_revision,
-    standalone_model_rows,
+    model_rows, no_port_label, pin_warnings, proxied_health_path, reach, revision_warnings,
+    sends_revision, standalone_model_rows,
 };
 pub use probe::{
     body_description, parse_health, parse_services, services_are_not_chap_core, token_rejected,
@@ -31,7 +33,7 @@ pub use probe::{
 pub use time::{parse_rfc3339, parse_rfc3339_precise};
 
 use components::component_rows;
-pub use components::{mark_paused, mark_unhealthy, paused_line};
+pub use components::{mark_broken, mark_paused, mark_unasked, paused_line};
 use probe::{Failure, agent, get, version_of};
 use time::now;
 
@@ -119,8 +121,8 @@ pub struct StatusReport {
     /// refuses, or configured models of other versions only.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub revision_warnings: Vec<RevisionWarning>,
-    /// Whether `.env` sets an API token, which is also whether these requests
-    /// carried one.
+    /// Whether these requests carried an API token. A `--url` that is not this
+    /// deployment's own API gets no token of this deployment.
     pub auth: bool,
     /// One row per enabled component other than chap-core, which has the
     /// chap-core line of its own. Empty on a deployment that has none.
@@ -143,6 +145,10 @@ pub struct StatusReport {
     /// healthcheck as still starting, which makes an API that does not answer
     /// `starting` rather than `down`. Filled in by the caller, which has docker.
     pub api_starting: bool,
+    /// Whether this deployment has a chap-core of its own and no container for
+    /// it, so there is no log to read. Filled in by the caller.
+    #[serde(skip)]
+    pub api_absent: bool,
     /// The URL of the DHIS2 recorded with `chap-devops dhis2 use`, which has no row
     /// of its own: chap-devops does not run it, and asking it would need its
     /// credentials. `chap-devops dhis2 show` is the command that does.
@@ -188,6 +194,24 @@ impl StatusReport {
         self.unhealthy
             .iter()
             .any(|entry| entry.service == crate::compose::API_SERVICE && entry.unhealthy)
+    }
+
+    /// What the log of chap-core says about why its API does not answer: its
+    /// own container first, then one that it needs, such as `postgres`. The
+    /// models and the other components have rows of their own.
+    pub fn api_failure(&self) -> Option<&crate::diagnose::Unhealthy> {
+        let own = |service: &str| {
+            crate::components::Component::ChapCore.owns_service(service)
+                && !self.expected.iter().any(|id| {
+                    service
+                        .strip_prefix(id.as_str())
+                        .is_some_and(|rest| rest.is_empty() || rest == "-init")
+                })
+        };
+        self.unhealthy
+            .iter()
+            .find(|entry| entry.service == crate::compose::API_SERVICE)
+            .or_else(|| self.unhealthy.iter().find(|entry| own(&entry.service)))
     }
 }
 
@@ -268,7 +292,7 @@ pub fn short_revision(revision: &str) -> String {
 
 /// Which build a moving chap-core tag is actually on.
 ///
-/// `dev` is the same name today and tomorrow, so the tag says nothing about
+/// `master` is the same name today and tomorrow, so the tag says nothing about
 /// what is running. These two do: the digest the image was pulled at, and the
 /// commit chap-core reports for itself. Both are best effort - docker may not
 /// be there and the build may carry no revision - and an empty one is left
@@ -508,6 +532,7 @@ pub fn status(
         dhis2_needs_connecting: project.state.components.dhis2_needs_connecting(),
         chap_core_elsewhere: elsewhere,
         api_starting: false,
+        api_absent: false,
         dhis2_external: project
             .state
             .components
@@ -519,42 +544,6 @@ pub fn status(
     }
 }
 
-/// Put the name of the deployment that answered into a report whose API
-/// answered from elsewhere, when another deployment on this machine publishes
-/// that port. `holder` is that deployment, as [`crate::ports::other_deployments`]
-/// finds it.
-pub fn name_elsewhere(report: &mut StatusReport, holder: Option<&crate::ports::Deployment>) {
-    if report.api_elsewhere.is_none() || holder.is_none() {
-        return;
-    }
-    let line = answered_elsewhere(&report.api_url, report.api_port, holder);
-    report.api = ApiHealth::Down {
-        error: line.clone(),
-    };
-    report.api_elsewhere = Some(line);
-}
-
-/// The sentence for an API that answered while this deployment's chap-core
-/// was not running: whose it is, when another deployment on this machine
-/// publishes the port, and the two ways to put this one there instead.
-pub fn answered_elsewhere(
-    base: &str,
-    port: u16,
-    holder: Option<&crate::ports::Deployment>,
-) -> String {
-    match holder {
-        Some(other) => format!(
-            "this deployment's chap-core is not running; {base} is {name} ({dir}) answering on \
-             the same port; stop it with `chap-devops -C {dir} down`, or run `chap-devops up --replace` here",
-            name = other.name(),
-            dir = other.dir.display(),
-        ),
-        None => format!(
-            "this deployment's chap-core is not running; something else answers on port {port}, \
-             and `chap-devops up` names it"
-        ),
-    }
-}
 /// Whether anything this deployment declares is not where it should be, which
 /// is what a non-zero exit from `chap-devops status` means.
 ///

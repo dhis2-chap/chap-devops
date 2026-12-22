@@ -5,7 +5,7 @@ use super::MOVING_DEFAULT_TAG;
 use crate::chapcore;
 use crate::commands::Ctx;
 use crate::error::Result;
-use crate::project::{CHAP_DEVOPS_DIR, ComposeSource, cached_compose_file};
+use crate::project::{CHAP_DEVOPS_DIR, ComposeSource, Project, cached_compose_file};
 use std::path::Path;
 
 /// What `.chap-devops/project.yaml` records as the chap-core tag of a deployment
@@ -46,6 +46,30 @@ pub(super) struct ChapCore {
     /// The downloaded `compose.ghcr.yml`, when one has to be written into
     /// `.chap-devops/`; `None` when the copy is already there or is the embedded one.
     pub(super) cached: Option<String>,
+}
+
+/// The chap-core a deployment without one records, for `chap-devops components
+/// enable chap-core`. GitHub is asked nothing about it.
+///
+/// `requested` is the tag that was asked for. Without one, a re-init keeps
+/// what the previous deployment recorded, so the pin and its compose file are
+/// there when chap-core comes back.
+pub(super) fn chap_core_off(requested: Option<&str>, previous: Option<&Project>) -> ChapCore {
+    let (tag, source) = match (requested, previous) {
+        (None, Some(previous)) => (
+            previous.state.chap_image_tag.clone(),
+            previous.state.chap_compose_source.clone(),
+        ),
+        (requested, _) => (
+            requested.unwrap_or(MOVING_DEFAULT_TAG).trim().to_string(),
+            ComposeSource::Embedded,
+        ),
+    };
+    ChapCore {
+        tag,
+        source,
+        cached: None,
+    }
 }
 
 /// Decide the chap-core tag and the compose file that goes with it.
@@ -93,8 +117,16 @@ pub(super) fn resolve_chap_core(ctx: &Ctx, dir: &Path, requested: &str) -> ChapC
     if let Ok(body) = std::fs::read_to_string(&path)
         && chapcore::validate_compose(&body).is_ok()
     {
+        // The checksum stays the one of the download, so that `sync` goes on
+        // to say that a copy with a hand edit is not what was downloaded.
+        let recorded = Project::load(dir)
+            .ok()
+            .map(|project| project.state.chap_compose_source)
+            .filter(
+                |source| matches!(source, ComposeSource::Fetched { tag: of, .. } if *of == tag),
+            );
         return ChapCore {
-            source: fetched(&tag, &body),
+            source: recorded.unwrap_or_else(|| fetched(&tag, &body)),
             tag,
             cached: None,
         };

@@ -25,9 +25,9 @@ pub fn jobs_path() -> String {
 pub enum Progress {
     /// Still going. The message is the latest step it announced.
     Running(String),
-    /// Finished, and nothing said it failed.
+    /// Finished, and its last word was not an error.
     Done(String),
-    /// A notification came in at `ERROR` level.
+    /// Finished with an error, which is the reason.
     Failed(String),
 }
 
@@ -48,33 +48,53 @@ impl Progress {
 ///
 /// The entries are ordered by their own `time` rather than by their position,
 /// because the two ends of the array have swapped between DHIS2 versions and
-/// the timestamps are ISO-8601, which sorts as text. An `ERROR` outranks a
-/// `completed`, since a failed run announces both.
+/// the timestamps are ISO-8601, which sorts as text.
+///
+/// Only an `ERROR` that is also `completed` is a failed run. DHIS2 sends an
+/// `ERROR` that is not for a step that failed, and it then skips the step and
+/// goes on; [`failed_steps`] reads those.
 pub fn progress_of(notifications: &serde_json::Value) -> Option<Progress> {
     let entries = notifications.as_array()?;
-    if entries.is_empty() {
-        return None;
+    let newest = |of: &mut dyn Iterator<Item = &serde_json::Value>| {
+        of.max_by_key(|entry| text_at(entry, "time"))
+            .map(|entry| text_at(entry, "message"))
+    };
+    let latest = newest(&mut entries.iter())?;
+    if let Some(reason) = newest(&mut entries.iter().filter(|e| is_error(e) && is_completed(e))) {
+        return Some(Progress::Failed(reason));
     }
-    let message_of = |entry: &serde_json::Value| text_at(entry, "message");
-    let latest = entries
-        .iter()
-        .max_by_key(|entry| text_at(entry, "time"))
-        .map(message_of)
-        .unwrap_or_default();
-    if let Some(failure) = entries
-        .iter()
-        .filter(|entry| text_at(entry, "level").eq_ignore_ascii_case("ERROR"))
-        .max_by_key(|entry| text_at(entry, "time"))
-    {
-        return Some(Progress::Failed(message_of(failure)));
-    }
-    if entries
-        .iter()
-        .any(|entry| entry.get("completed").and_then(serde_json::Value::as_bool) == Some(true))
-    {
-        return Some(Progress::Done(latest));
-    }
-    Some(Progress::Running(latest))
+    Some(match entries.iter().any(is_completed) {
+        true => Progress::Done(latest),
+        false => Progress::Running(latest),
+    })
+}
+
+fn is_error(entry: &serde_json::Value) -> bool {
+    text_at(entry, "level").eq_ignore_ascii_case("ERROR")
+}
+
+fn is_completed(entry: &serde_json::Value) -> bool {
+    entry.get("completed").and_then(serde_json::Value::as_bool) == Some(true)
+}
+
+/// What the steps of a job that failed said, oldest first. The job itself can
+/// still succeed.
+pub fn failed_steps(notifications: &serde_json::Value) -> Vec<String> {
+    let mut failed: Vec<&serde_json::Value> = notifications
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|entry| is_error(entry) && !is_completed(entry))
+        .collect();
+    failed.sort_by_key(|entry| text_at(entry, "time"));
+    failed.iter().map(|e| text_at(e, "message")).collect()
+}
+
+/// How a job ended, and what its steps that failed said.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ended {
+    pub progress: Progress,
+    pub failed_steps: Vec<String>,
 }
 
 /// The analytics job that is already running, out of `GET /api/system/tasks/
@@ -83,12 +103,17 @@ pub fn progress_of(notifications: &serde_json::Value) -> Option<Progress> {
 /// Worth asking before starting one: DHIS2 runs a single analytics job at a
 /// time, so a second `POST` queues behind the first and its notifier stays
 /// empty - a wait on it would report nothing for as long as the first one takes.
+///
+/// A job with a failed step is left out. DHIS2 never marks a job complete in
+/// this list when it aborts on a failed step, so the job can be over;
+/// [`queued_job`] finds the one that still runs.
 pub fn running_job(tasks: &serde_json::Value) -> Option<String> {
     let mut running: Vec<(String, String)> = tasks
         .as_object()?
         .iter()
         .filter(|(_, notifications)| {
             matches!(progress_of(notifications), Some(Progress::Running(_)))
+                && failed_steps(notifications).is_empty()
         })
         .map(|(job, notifications)| (latest_time(notifications), job.clone()))
         .collect();
@@ -195,13 +220,18 @@ pub enum AnalyticsEvidence {
 /// `ran_here` outranks everything, because it is the only first-hand answer.
 /// `seeded` is read from `.chap-devops/components.yaml` rather than from DHIS2: chap-devops
 /// knows whether it restored a dump into this database, and DHIS2 does not know
-/// where its rows came from.
-pub fn analytics_evidence(last_success: &str, ran_here: bool, seeded: bool) -> AnalyticsEvidence {
+/// where its rows came from. `None` is a database with no such record, which can
+/// have come from a dump.
+pub fn analytics_evidence(
+    last_success: &str,
+    ran_here: bool,
+    seeded: Option<bool>,
+) -> AnalyticsEvidence {
     match (ran_here, recorded_success(last_success).is_empty(), seeded) {
         (true, _, _) => AnalyticsEvidence::RanHere,
         (false, true, _) => AnalyticsEvidence::Never,
-        (false, false, true) => AnalyticsEvidence::Unconfirmed,
-        (false, false, false) => AnalyticsEvidence::Recorded,
+        (false, false, Some(false)) => AnalyticsEvidence::Recorded,
+        (false, false, _) => AnalyticsEvidence::Unconfirmed,
     }
 }
 
@@ -235,6 +265,17 @@ pub fn recorded_success_of(info: &serde_json::Value, now: u64) -> String {
         Some(unix) => crate::output::local_rfc3339(unix),
         None => raw,
     }
+}
+
+/// Whether the success that DHIS2 records after a run is another one than
+/// `before`, which [`recorded_success_of`] read before the run.
+///
+/// DHIS2 records the success as the last step of a run. A run that somebody
+/// cancelled ends with no error and no new success. `None` for an answer
+/// that does not have the setting at all.
+pub fn success_moved(before: &str, info: &serde_json::Value, now: u64) -> Option<bool> {
+    (!text_at(info, "lastAnalyticsTableSuccess").is_empty())
+        .then(|| recorded_success_of(info, now) != before)
 }
 
 /// A recorded success as the human output prints it: `YYYY-MM-DD HH:MM` on
@@ -320,10 +361,13 @@ impl Dhis2 {
         timeout: Duration,
         interval: Duration,
         step: &mut impl FnMut(&str),
-    ) -> Result<Progress> {
+    ) -> Result<Ended> {
         let until = Instant::now() + timeout;
         let path = job_path(job);
         let mut last = String::new();
+        // Kept from each poll: when a job aborts, DHIS2 answers with its
+        // newest notification only.
+        let mut failed: Vec<String> = Vec::new();
         // A poll that fails while DHIS2 is busy generating the tables - a
         // timeout in the populate phase - says nothing about the run; only
         // several in a row end the wait.
@@ -332,6 +376,11 @@ impl Dhis2 {
             let progress = match self.get_json(&path) {
                 Ok(answer) => {
                     failures = 0;
+                    for step in failed_steps(&answer) {
+                        if !failed.contains(&step) {
+                            failed.push(step);
+                        }
+                    }
                     progress_of(&answer)
                 }
                 Err(err) if failures < MAX_POLL_FAILURES => {
@@ -353,7 +402,12 @@ impl Dhis2 {
             }
             match progress {
                 Some(Progress::Running(_)) | None => {}
-                Some(done) => return Ok(done),
+                Some(progress) => {
+                    return Ok(Ended {
+                        progress,
+                        failed_steps: failed,
+                    });
+                }
             }
             if Instant::now() + interval >= until {
                 return Err(anyhow::anyhow!(

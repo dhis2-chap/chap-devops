@@ -30,6 +30,7 @@ fn state(registry: &Registry, chap_core: bool) -> ProjectState {
             host_port: None,
             bind: None,
             data_dir: "/work/data".to_string(),
+            data_dir_given: false,
             user: "chapkit:chapkit".to_string(),
             user_from: Default::default(),
             platform: None,

@@ -292,6 +292,7 @@ fn allocator_for_seeds_from_the_state_and_the_directory() {
         host_port: Some(5001),
         bind: None,
         data_dir: "/app/data".into(),
+        data_dir_given: false,
         user: "chapkit:chapkit".into(),
         user_from: Default::default(),
         platform: None,

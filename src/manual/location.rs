@@ -83,20 +83,7 @@ impl Location {
             bearer.service,
             self.repository
         );
-        let (status, body) = super::get(
-            &token_url,
-            endpoints.timeout,
-            &[("Accept", "application/json")],
-        )?;
-        if !(200..300).contains(&status) {
-            return Err(crate::error::ChapError::Http {
-                url: token_url,
-                status,
-            }
-            .into());
-        }
-        let token = super::ghcr::parse_token(&body)
-            .map_err(|e| anyhow::anyhow!("reading {token_url}: {e}"))?;
+        let token = super::ghcr::fetch_token(&token_url, endpoints.timeout)?;
         Ok(Client::with_token(
             &self.base,
             &self.repository,

@@ -5,8 +5,8 @@
 //! decides what "green" looks like, so the browser follows a light theme and a
 //! dark theme without knowing which one it is in.
 //!
-//! `NO_COLOR` switches the whole thing to [`Theme::monochrome`], where bold,
-//! dim and reverse carry the meaning instead.
+//! `--no-color` and `NO_COLOR` switch the whole thing to [`Theme::monochrome`],
+//! where bold, dim and reverse carry the meaning instead.
 
 use crate::registry::{AssessedStatus, VersionStatus};
 use ratatui::style::{Color, Modifier, Style};
@@ -50,12 +50,12 @@ impl Default for Theme {
 
 impl Theme {
     /// The palette for this terminal: the default one, or the monochrome one
-    /// when `NO_COLOR` is set.
+    /// when `--no-color` was given or `NO_COLOR` is set.
     pub fn detect() -> Theme {
-        if std::env::var_os("NO_COLOR").is_some() {
-            Theme::monochrome()
-        } else {
+        if crate::output::color_wanted() {
             Theme::default()
+        } else {
+            Theme::monochrome()
         }
     }
 

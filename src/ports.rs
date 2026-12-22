@@ -31,7 +31,10 @@ use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 
 mod own;
+mod shared;
 pub use own::OwnPorts;
+use shared::both_publish;
+pub use shared::shared_line;
 
 /// A host port the stack wants, and the compose service that publishes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -207,9 +210,9 @@ fn ways_out(claim: &PortClaim, suggestion: Option<u16>) -> String {
                 .unwrap_or_else(|| "<free>".to_string())
         );
     }
+    // Not `models unexpose`: without chap-core, nothing reaches the model then.
     format!(
-        "run `chap-devops models unexpose {service}` (the model stays \
-         reachable through chap-core) / `chap-devops models expose {service} --port auto`",
+        "run `chap-devops models expose {service} --port auto`",
         service = claim.service
     )
 }
@@ -318,9 +321,8 @@ fn component_port_line(
     // not it is up, the next `chap-devops up` cannot start both.
     if let Some(held) = own.iter().find(|held| held.port == port) {
         return Some(format!(
-            "port {port} is also published by {} in this deployment, so `chap-devops up` cannot start \
-             both; pick another with `--port {}`",
-            held.service,
+            "{}; pick another with `--port {}`",
+            both_publish(&claim, held),
             suggestion.unwrap_or(port.saturating_add(1))
         ));
     }

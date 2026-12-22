@@ -92,7 +92,7 @@ pub fn announce(ctx: &Ctx, report: &SyncReport, project: &Project) {
     if ctx.out.json {
         eprintln!("{line}");
     } else {
-        println!("{}", ctx.out.dim(&line));
+        crate::output::print_line(&ctx.out.dim(&line));
     }
 }
 

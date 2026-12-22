@@ -69,6 +69,7 @@ fn enabled(service_id: &str, port: Option<u16>) -> EnabledModel {
         host_port: port,
         bind: None,
         data_dir: "/app/data".into(),
+        data_dir_given: false,
         user: "chapkit:chapkit".into(),
         user_from: Default::default(),
         platform: None,
@@ -473,14 +474,14 @@ fn the_api_message_names_a_free_port_when_one_was_found() {
 }
 
 #[test]
-fn a_model_message_points_at_expose_and_unexpose() {
+fn a_model_message_points_at_expose() {
     let claim = PortClaim {
         service: "chapkit-ewars-model".into(),
         port: 5001,
     };
     let line = busy_line(&claim, Some(8010));
     assert!(line.contains("(needed by chapkit-ewars-model)"));
-    assert!(line.contains("`chap-devops models unexpose chapkit-ewars-model`"));
+    assert!(!line.contains("unexpose"), "{line}");
     assert!(line.contains("`chap-devops models expose chapkit-ewars-model --port auto`"));
     assert!(!line.contains("--api-port"), "{line}");
 }

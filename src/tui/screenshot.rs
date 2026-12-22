@@ -32,7 +32,7 @@ const ANSI: [&str; 16] = [
     "#555753", "#ef2929", "#8ae234", "#fce94f", "#729fcf", "#ad7fa8", "#34e2e2", "#eeeeec",
 ];
 
-/// Write a picture of `buffer` to the directory `chap-devops ui` was started in,
+/// Write a picture of `buffer` to the directory the terminal UI was started in,
 /// and say what happened.
 ///
 /// No directory is created and nothing is overwritten by name: the file is
@@ -51,13 +51,13 @@ fn save_in(dir: &Path, buffer: &Buffer, theme: &Theme, now: SystemTime) -> Strin
     }
 }
 
-/// `chap-devops-ui-20260925-143012.svg`.
+/// `chap-devops-models-20260925-143012.svg`.
 fn file_name(now: SystemTime) -> String {
     let secs = now
         .duration_since(UNIX_EPOCH)
         .map(|since| since.as_secs())
         .unwrap_or_default();
-    format!("chap-devops-ui-{}.svg", stamp(secs))
+    format!("chap-devops-models-{}.svg", stamp(secs))
 }
 
 /// The whole buffer as one SVG document.

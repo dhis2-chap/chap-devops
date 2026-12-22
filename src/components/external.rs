@@ -31,6 +31,18 @@ pub struct ExternalDhis2 {
     pub modeling_app_build: Option<ModelingAppBuild>,
 }
 
+impl Components {
+    /// Whether `component` is recorded as one that runs elsewhere, so that no
+    /// container of this deployment is it.
+    pub fn is_external(&self, component: Component) -> bool {
+        match component {
+            Component::ChapCore => self.chap_core_external.is_some(),
+            Component::Dhis2 => self.dhis2_external.is_some(),
+            Component::Ogs | Component::S3 => false,
+        }
+    }
+}
+
 /// A chap-core this deployment did not start, which its model services
 /// register with and the chap-core commands talk to. Recorded by
 /// `chap-devops init --chap-core-url` or `chap-devops components enable chap-core --url`.
@@ -78,16 +90,25 @@ impl ExternalChapCore {
     /// URL, which is the one case where a container of this machine can be
     /// what answers it.
     pub fn loopback_port(&self) -> Option<u16> {
-        let (scheme, rest) = self.url.split_once("://")?;
-        let authority = rest.split('/').next()?;
-        let (host, port) = match authority.rsplit_once(':') {
-            Some((host, port)) if !port.contains(']') => (host, port.parse().ok()?),
-            _ => (authority, if scheme == "https" { 443 } else { 80 }),
-        };
-        ["localhost", "127.0.0.1", "[::1]"]
-            .contains(&host)
-            .then_some(port)
+        let (host, port) = host_and_port(&self.url)?;
+        is_loopback_host(host).then_some(port)
     }
+}
+
+/// The host of a URL and the port it is reached on. An IPv6 host keeps its
+/// brackets.
+pub fn host_and_port(url: &str) -> Option<(&str, u16)> {
+    let (scheme, rest) = url.split_once("://")?;
+    let authority = rest.split('/').next()?;
+    Some(match authority.rsplit_once(':') {
+        Some((host, port)) if !port.contains(']') => (host, port.parse().ok()?),
+        _ => (authority, if scheme == "https" { 443 } else { 80 }),
+    })
+}
+
+/// Whether a host of [`host_and_port`] is this machine.
+pub fn is_loopback_host(host: &str) -> bool {
+    host == "localhost" || host == "[::1]" || host.starts_with("127.")
 }
 
 /// Switch `external` to calling the models back at the host gateway when the

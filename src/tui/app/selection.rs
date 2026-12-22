@@ -21,10 +21,12 @@ impl App<'_> {
                             .map(|v| v.version.clone())
                             .unwrap_or_else(|| "-".to_string());
                         let detail = match row.want {
-                            PortWant::None => {
+                            PortWant::None if self.components.has_chap_core_api() => {
                                 format!("enable at {version}, via chap-core")
                             }
-                            PortWant::Auto => {
+                            // Without chap-core, the save gives each new model
+                            // a host port, because nothing else reaches it.
+                            PortWant::None | PortWant::Auto => {
                                 format!("enable at {version} on an automatic port")
                             }
                             PortWant::Exact(port) => {
@@ -88,31 +90,47 @@ impl App<'_> {
             let was = self.initial_components.is_enabled(*component);
             let now = self.components.is_enabled(*component);
             match (was, now) {
-                (false, true) => changes.push(Change {
-                    kind: ChangeKind::Add,
-                    name,
-                    detail: match self.components.port_of(*component) {
-                        Some(port) => format!("enable on port {port}"),
-                        None => "enable, on the compose network".to_string(),
-                    },
-                }),
+                (false, true) => {
+                    let version = match component {
+                        Component::Dhis2 => format!(" {}", self.components.dhis2.image_tag),
+                        _ => String::new(),
+                    };
+                    changes.push(Change {
+                        kind: ChangeKind::Add,
+                        name,
+                        detail: match self.components.port_of(*component) {
+                            Some(port) => format!("enable{version} on port {port}"),
+                            None => format!("enable{version}, on the compose network"),
+                        },
+                    });
+                }
                 (true, false) => changes.push(Change {
                     kind: ChangeKind::Remove,
                     name,
                     detail: disable_detail(component.volumes()),
                 }),
-                // Still on, and the port under it may have moved.
+                // Still on, and the port or the version under it may have moved.
                 (true, true) => {
-                    let before = self.initial_components.port_of(*component);
+                    let mut moved: Vec<String> = Vec::new();
+                    if *component == Component::Dhis2 {
+                        let before = &self.initial_components.dhis2.image_tag;
+                        let now = &self.components.dhis2.image_tag;
+                        if before != now {
+                            moved.push(format!("version {before} to {now}"));
+                        }
+                    }
                     let now = self.components.port_of(*component);
-                    if before != now {
+                    if self.initial_components.port_of(*component) != now {
+                        moved.push(match now {
+                            Some(port) => format!("publish port {port}"),
+                            None => "remove the host port".to_string(),
+                        });
+                    }
+                    if !moved.is_empty() {
                         changes.push(Change {
                             kind: ChangeKind::Update,
                             name,
-                            detail: match now {
-                                Some(port) => format!("publish port {port}"),
-                                None => "remove the host port".to_string(),
-                            },
+                            detail: moved.join(", "),
                         });
                     }
                 }
@@ -128,13 +146,12 @@ impl App<'_> {
     /// a counter that only saw the page in front of you would be a way to lose
     /// the other one.
     pub fn counts(&self) -> Counts {
-        let selection = self.selection();
         Counts {
             total: self.rows.len(),
             enabled: self.rows.iter().filter(|r| r.enabled).count(),
-            pending: selection.enable.len()
-                + selection.disable.len()
-                + self.component_changes().len(),
+            // The lines of the strip, so the counter cannot say less than the
+            // strip lists.
+            pending: self.changes().len(),
         }
     }
 
@@ -185,10 +202,10 @@ impl App<'_> {
             }
         }
         // The component set rides on the same selection, so one `s` writes
-        // both pages. It is only set when the session moved something: apply
-        // would treat an identical set as a no-op, but a selection that says
-        // nothing is what makes `chap-devops ui` able to say "no changes".
-        if self.components != self.initial_components {
+        // both pages. It is only set when the session moved something the
+        // strip lists: the port of a component that was switched on and off
+        // again is not a change to save.
+        if !self.component_changes().is_empty() {
             selection.components = Some(self.components.clone());
         }
         selection
@@ -204,10 +221,17 @@ impl App<'_> {
 
     /// Whether the selection would change anything, on either page.
     pub fn has_changes(&self) -> bool {
-        let selection = self.selection();
-        !selection.enable.is_empty()
-            || !selection.disable.is_empty()
-            || selection.components.is_some()
+        !self.changes().is_empty()
+    }
+
+    /// Whether the deployment keeps this row's model and saving would change
+    /// its channel or its host port.
+    pub fn row_changed(&self, row: &Row) -> bool {
+        row.enabled
+            && self.recorded(row).is_some_and(|recorded| {
+                row.channel != recorded.channel
+                    || port_change(row.want, recorded.host_port).is_some()
+            })
     }
 }
 

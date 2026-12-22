@@ -2,7 +2,7 @@
 //! several jobs, then the mark of a complete restore. See `backup::dhis2`.
 
 use super::RestoreReport;
-use super::database::exec_args;
+use super::database::{exec_args, failure_reason};
 use crate::backup::{self, PgRestore};
 use crate::docker;
 use crate::error::Result;
@@ -34,6 +34,8 @@ pub(super) fn restore_dhis2_db(
 
     let command = backup::dhis2_restore_command();
     let args = exec_args("dhis2-db", &["sh", "-c", &command]);
+    super::go_on()?;
+    report.half_done = Some("the DHIS2 database may be empty or incomplete".to_string());
     let piped = docker::run_compose_piped(project, &args, None, None)?;
     let _ = docker::run_compose_piped(
         project,
@@ -45,7 +47,9 @@ pub(super) fn restore_dhis2_db(
         PgRestore::Ok => {}
         PgRestore::Warnings => {
             for warning in backup::pg_restore_warnings(&piped.stderr) {
-                output::warn(&format!("pg_restore (dhis2-db): {warning}"));
+                report
+                    .warnings
+                    .push(format!("pg_restore (dhis2-db): {warning}"));
                 report.database_warnings.push(warning);
             }
         }
@@ -54,13 +58,15 @@ pub(super) fn restore_dhis2_db(
                 output::warn(&line);
             }
             return Err(anyhow::anyhow!(
-                "pg_restore of the DHIS2 database failed (exit {}); the lines above say why, \
-                 and `chap-devops logs dhis2-db` has the rest",
-                piped.code
+                "pg_restore of the DHIS2 database failed (exit {}): {}; \
+                 `chap-devops logs dhis2-db` has the rest",
+                piped.code,
+                failure_reason(&piped.stderr)
             ));
         }
     }
 
+    report.half_done = None;
     let command = backup::dhis2_mark_command();
     let piped = docker::run_compose_piped(
         project,
@@ -101,6 +107,7 @@ fn wait_until_ready(project: &Project) -> Result<()> {
         &["sh", "-c", "pg_isready -h 127.0.0.1 -U \"$POSTGRES_USER\""],
     );
     loop {
+        super::go_on()?;
         if let Ok((0, _, _)) = docker::compose_output(project, &args) {
             return Ok(());
         }

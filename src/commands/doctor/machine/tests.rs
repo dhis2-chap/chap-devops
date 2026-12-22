@@ -127,24 +127,67 @@ fn compose_warns_below_the_version_the_override_tag_needs() {
     assert_eq!(compose_check(true, Some((2, 24, 6))).status, Status::Ok);
 }
 
+/// Emulation is about the services that pin amd64, so an arm64 host is warned
+/// only when it runs one, and the line names them.
 #[test]
-fn arm_hosts_are_warned_that_the_images_are_amd64() {
-    let check = arch_check("linux", "x86_64");
+fn an_arm_host_is_warned_about_the_services_that_pin_amd64() {
+    let pinned = ["chap".to_string(), "worker".to_string()];
+    let check = arch_check("linux", "x86_64", &pinned);
     assert_eq!(check.status, Status::Ok);
     assert_eq!(check.detail, "linux/x86_64");
     assert_eq!(check.fix, None);
 
-    let check = arch_check("macos", "aarch64");
+    let check = arch_check("macos", "aarch64", &pinned);
     assert_eq!(check.status, Status::Warn);
-    assert!(check.detail.contains("linux/amd64"), "{}", check.detail);
+    assert!(
+        check
+            .detail
+            .ends_with("linux/amd64, so emulated: chap, worker"),
+        "{}",
+        check.detail
+    );
     assert!(check.fix.unwrap().contains("Rosetta"));
 
-    let check = arch_check("linux", "aarch64");
+    let check = arch_check("linux", "aarch64", &pinned);
     assert_eq!(check.status, Status::Warn);
     assert!(check.fix.unwrap().contains("binfmt"));
 
     // Windows spells the same architecture differently.
-    assert_eq!(arch_check("windows", "arm64").status, Status::Warn);
+    assert_eq!(arch_check("windows", "arm64", &pinned).status, Status::Warn);
+
+    // Outside a deployment, or in one of OGS alone, nothing is emulated.
+    let check = arch_check("linux", "aarch64", &[]);
+    assert_eq!(check.status, Status::Ok);
+    assert_eq!(check.fix, None);
+}
+
+/// The services come from the compose files, and the last file wins: a
+/// chap-core checkout is built for this machine, and its worker is not.
+#[test]
+fn the_amd64_services_are_read_from_the_compose_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str, body: &str| std::fs::write(dir.path().join(name), body).unwrap();
+    write(
+        "compose.yml",
+        "services:\n  chap:\n    platform: linux/amd64\n  worker:\n    platform: linux/amd64\n  \
+         postgres:\n    image: postgres\n",
+    );
+    write(
+        "compose.chap-devops.yml",
+        "services:\n  chap:\n    platform: linux/arm64\n    environment: !override\n      A: b\n",
+    );
+    write(
+        "compose.dhis2.yml",
+        "services:\n  dhis2-db:\n    platform: linux/amd64\n  dhis2-prep:\n    \
+         platform: linux/amd64\n    restart: \"no\"\n",
+    );
+    let mut project = Project {
+        dir: dir.path().to_path_buf(),
+        state: crate::project::ProjectState::default(),
+    };
+    project.state.compose_files = vec!["compose.yml".into(), "compose.chap-devops.yml".into()];
+    project.state.rendered_files = vec!["compose.dhis2.yml".into(), "compose.gone.yml".into()];
+    assert_eq!(amd64_services(&project), vec!["worker", "dhis2-db"]);
 }
 
 #[test]
@@ -314,6 +357,8 @@ fn leftovers_warn_and_name_cleanup_only_when_there_are_volumes() {
         leftovers: vec![Leftover {
             project: "demo-1a2b3c".to_string(),
             dir: std::path::PathBuf::from("/gone/demo"),
+            evidence: "the directory is missing, and /gone is still there".to_string(),
+            held: Vec::new(),
             volumes: vec![
                 "demo-1a2b3c_ck_x_data".to_string(),
                 "demo-1a2b3c_pg".to_string(),

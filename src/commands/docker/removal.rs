@@ -2,6 +2,7 @@
 //! commands: the containers, the data volume, and the lines that report both.
 
 use crate::docker;
+use crate::output::Report;
 use crate::project::Project;
 
 /// Stop and remove the containers of services that are losing their
@@ -21,7 +22,17 @@ use crate::project::Project;
 /// all, never an error: the state edit is what the command is for, and
 /// `chap-devops up` cleans up whatever is left.
 pub fn stop_and_remove(project: &Project, losing: &dyn Fn(&str) -> bool) -> Option<String> {
-    let containers = docker::all_containers(project)?;
+    let containers = match docker::all_containers_or_why(project) {
+        Ok(containers) => containers,
+        // Without a docker there is no container either.
+        Err(why) if !why.ran() => return None,
+        Err(why) => {
+            return Some(format!(
+                "the containers could not be stopped, because docker did not answer ({why}); \
+                 `chap-devops up` removes them as orphans"
+            ));
+        }
+    };
     let services: Vec<String> = docker::service_names(&containers)
         .into_iter()
         .filter(|service| losing(service))
@@ -106,6 +117,25 @@ pub fn removal_line(name: &str, outcome: &docker::Removal) -> String {
         docker::Removal::NotFound => format!("volume {name} not found"),
         docker::Removal::Refused(why) => format!("volume {name} could not be removed: {why}"),
     }
+}
+
+/// The notes about containers and volumes, each at its level: what went or
+/// was kept is info, and what did not go is a warning.
+pub fn removal_notes(notes: &[String], lines: &mut Report) {
+    for note in notes {
+        match did_not_go(note) {
+            true => lines.warning(note.as_str()),
+            false => lines.info(note.as_str()),
+        };
+    }
+}
+
+/// Whether a line of this module says that a container or a volume is still
+/// there after a run that wanted it gone.
+pub fn did_not_go(note: &str) -> bool {
+    note == UNNAMEABLE_VOLUME
+        || note.contains(" could not be stopped")
+        || note.contains(" could not be removed")
 }
 
 /// The line a `disable` without `--purge` closes with: the data volume it

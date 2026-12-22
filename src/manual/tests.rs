@@ -61,7 +61,7 @@ fn the_user_comes_from_the_flag_then_the_image_then_a_probe() {
     assert_eq!(
         resolve_user_with(
             Some("1500:1600"),
-            "app",
+            Some("app"),
             "ghcr.io/x/y:t",
             &endpoints(),
             &mut notes,
@@ -70,11 +70,11 @@ fn the_user_comes_from_the_flag_then_the_image_then_a_probe() {
         ),
         ("1500:1600".to_string(), Origin::Flag)
     );
-    // An image that declares no user gets the chapkit default.
+    // An image nobody could read gets the chapkit default.
     assert_eq!(
         resolve_user_with(
             None,
-            "",
+            None,
             "ghcr.io/x/y:t",
             &endpoints(),
             &mut notes,
@@ -83,13 +83,26 @@ fn the_user_comes_from_the_flag_then_the_image_then_a_probe() {
         ),
         (overrides::DEFAULT_USER.to_string(), Origin::Default)
     );
+    // An image that was read and declares no user runs as root.
+    assert_eq!(
+        resolve_user_with(
+            None,
+            Some(""),
+            "ghcr.io/x/y:t",
+            &endpoints(),
+            &mut notes,
+            &pulled,
+            &never
+        ),
+        ("root".to_string(), Origin::Image)
+    );
     // A numeric user, and a name the chapkit images create, are both
     // usable as they are.
     for declared in ["10001:10001", "chapkit", "chap:chap"] {
         assert_eq!(
             resolve_user_with(
                 None,
-                declared,
+                Some(declared),
                 "ghcr.io/x/y:t",
                 &endpoints(),
                 &mut notes,
@@ -107,7 +120,7 @@ fn the_user_comes_from_the_flag_then_the_image_then_a_probe() {
     assert_eq!(
         resolve_user_with(
             None,
-            "app",
+            Some("app"),
             "ghcr.io/x/y:t",
             &Endpoints::default(),
             &mut notes,
@@ -123,7 +136,7 @@ fn the_user_comes_from_the_flag_then_the_image_then_a_probe() {
     assert_eq!(
         resolve_user_with(
             None,
-            "app",
+            Some("app"),
             "ghcr.io/x/y:t",
             &endpoints(),
             &mut notes,
@@ -143,7 +156,7 @@ fn a_failed_pull_is_not_a_probe() {
     let probe = |_: &str, _: &str| Some((10001, 10001));
     let (user, origin) = resolve_user_with(
         None,
-        "app",
+        Some("app"),
         "ghcr.io/x/y:t",
         &Endpoints::default(),
         &mut notes,
@@ -152,6 +165,27 @@ fn a_failed_pull_is_not_a_probe() {
     );
     assert_eq!((user.as_str(), origin), ("app", Origin::Image));
     assert_eq!(notes.len(), 1);
+}
+
+/// A dry run pulls nothing: the account name stays, with no question and no
+/// note about a guess, because nothing was decided yet.
+#[test]
+fn a_run_that_may_not_pull_keeps_the_name_and_asks_nothing() {
+    let mut notes = Vec::new();
+    let (user, origin) = resolve_user_with(
+        None,
+        Some("app"),
+        "ghcr.io/x/y:t",
+        &Endpoints {
+            pull: false,
+            ..Endpoints::default()
+        },
+        &mut notes,
+        &|_| panic!("a dry run pulls no image"),
+        &|_, _| panic!("a dry run starts no container"),
+    );
+    assert_eq!((user.as_str(), origin), ("app", Origin::Image));
+    assert!(notes.is_empty(), "{notes:?}");
 }
 
 #[test]
@@ -237,7 +271,7 @@ fn an_image_user_or_working_directory_with_yaml_in_it_falls_back() {
     assert_eq!(
         resolve_user_with(
             None,
-            "app\n    privileged: true",
+            Some("app\n    privileged: true"),
             "ghcr.io/x/y:t",
             &endpoints(),
             &mut notes,

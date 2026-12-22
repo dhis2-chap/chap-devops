@@ -29,6 +29,13 @@ pub const AMD64_PLATFORM: &str = "linux/amd64";
 /// and therefore in every rendered `compose.yml`.
 pub const API_SERVICE: &str = "chap";
 
+/// Whether a service does one task and ends, rather than stays up: the `-init`
+/// container of a model or of the object store, and the two that prepare the
+/// DHIS2 seed and its files.
+pub fn is_one_shot(service: &str) -> bool {
+    service.ends_with("-init") || matches!(service, "dhis2-dump" | "dhis2-prep")
+}
+
 /// Overlay file name for a model service: `compose.<service_id>.yml`.
 pub fn overlay_filename(service_id: &str) -> String {
     format!("compose.{service_id}.yml")

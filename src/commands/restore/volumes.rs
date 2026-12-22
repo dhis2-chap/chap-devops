@@ -29,12 +29,14 @@ pub(super) fn restore_models(
             continue;
         };
 
+        super::go_on()?;
         let tar = stage.path(&format!("{}.tar", model.service_id))?;
         backup::tar_extract_member_to(archive, &member, &tar)?;
 
         let init = format!("{}-init", model.service_id);
         let script = backup::refill_script(&model.data_dir);
         let args = run_args(&init, &["sh".to_string(), "-c".to_string(), script]);
+        report.half_done = Some(half_refilled(&model.volume));
         let piped = docker::run_compose_piped(project, &args, Some(&tar), None)?;
         if piped.code != 0 {
             return Err(anyhow::anyhow!(
@@ -50,6 +52,10 @@ pub(super) fn restore_models(
         // that ran as root; busybox resolves no account names, so the model's
         // user has to go back on as numbers - exactly what the overlay's init
         // container does on a fresh volume.
+        report.half_done = Some(format!(
+            "the files in the volume {} may have the wrong owner",
+            model.volume
+        ));
         let owner = overrides::chown_pair(&model.user);
         let args = run_args(
             &init,
@@ -70,6 +76,7 @@ pub(super) fn restore_models(
                 backup::first_line(&piped.stderr)
             ));
         }
+        report.half_done = None;
         report.models.push(model.service_id.clone());
     }
     Ok(())
@@ -113,6 +120,7 @@ pub(super) fn restore_components(
             continue;
         };
 
+        super::go_on()?;
         if backup::is_dhis2_db_dump(&member) {
             let dump = stage.path(&member)?;
             backup::tar_extract_member_to(archive, &member, &dump)?;
@@ -130,6 +138,7 @@ pub(super) fn restore_components(
         // `docker run` would make has no compose labels.
         backup::ensure_volume(&prefix, &part.volume)?;
         let volume = format!("{prefix}_{}", part.volume);
+        report.half_done = Some(half_refilled(&volume));
         let piped = backup::write_volume(&volume, &tar)?;
         if piped.code != 0 {
             return Err(anyhow::anyhow!(
@@ -139,9 +148,15 @@ pub(super) fn restore_components(
                 backup::first_line(&piped.stderr)
             ));
         }
+        report.half_done = None;
         report.components.push(part.service.clone());
     }
     Ok(())
+}
+
+/// What a refill that stops leaves: the volume is emptied first.
+fn half_refilled(volume: &str) -> String {
+    format!("the volume {volume} may be empty or incomplete")
 }
 
 /// `run --rm --no-deps -T <service> <cmd..>`.

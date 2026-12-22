@@ -57,7 +57,8 @@ and what to do after a change. When the model is good, build its image.
 
 ## Build the image
 
-In the project:
+If you did the section above, press Ctrl-C to stop `models dev`, run
+`cd ../dengue-lags`, and leave out the first two lines. In the project:
 
 ```sh
 cd dengue-lags
@@ -87,7 +88,7 @@ chap-devops status
 configured model `default`. `chap-devops status` then shows:
 
 ```text
-chap-core   up   http://localhost:8700   2.4.0   auth: off
+chap-core   up   http://localhost:8700   2.9.0   auth: off
 
 MODEL        STATE       REACH          LAST PING
 dengue-lags  registered  via chap-core  3s ago
@@ -171,8 +172,7 @@ workflow in `.github/workflows/publish.yml` builds it and publishes it to GHCR.
 Then `chap-devops models add` takes the repository URL, as in
 [Models outside the marketplace](../models.md#models-outside-the-marketplace).
 
-These lines come from chap-devops 0.101.0 with this change, chap-core 2.4.0 and
-chapkit 2.3.1 on macOS (arm64, the image under amd64 emulation), on
+These lines come from chap-devops 0.101.0, chap-core 2.4.0 and chapkit 2.3.1 on macOS (arm64, the image under amd64 emulation), on
 2026-10-08.
 
 More: [A new model project](../models.md#a-new-model-project).

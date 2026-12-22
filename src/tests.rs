@@ -170,14 +170,3 @@ fn outside_a_project_a_bare_group_command_asks_for_a_project() {
         assert!(!matches.get_flag("no_color"), "{args:?}");
     }
 }
-
-#[test]
-fn json_rejects_the_browser() {
-    let cli = Cli::try_parse_from(["chap", "--json", "ui"]).unwrap();
-    let ctx = Ctx::from_cli(&cli);
-    let Command::Ui(args) = &cli.command else {
-        panic!("expected ui");
-    };
-    let err = run_ui(&ctx, args).expect_err("--json with the browser is rejected");
-    assert!(err.to_string().contains("--json"));
-}

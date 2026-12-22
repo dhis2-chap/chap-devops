@@ -23,8 +23,13 @@ pub struct Leftover {
     pub project: String,
     /// The directory it was in, which no longer holds it.
     pub dir: PathBuf,
+    /// What says that the deployment is gone.
+    pub evidence: String,
     /// Its volumes no container uses.
     pub volumes: Vec<String>,
+    /// Its volumes a container still uses. They stay, and so does the
+    /// deployment in the record, so that the next run finds them.
+    pub held: Vec<String>,
     /// Its network, `<project>_default`, when docker still has it.
     pub network: Option<String>,
 }
@@ -93,7 +98,7 @@ struct Refusal {
 pub fn find() -> Option<Findings> {
     let mut findings = Findings::default();
     for (project, dir) in crate::known::load() {
-        match crate::known::presence(&project, &dir) {
+        let evidence = match crate::known::presence(&project, &dir) {
             crate::known::Presence::Present => {
                 findings.present += 1;
                 continue;
@@ -116,8 +121,8 @@ pub fn find() -> Option<Findings> {
                 });
                 continue;
             }
-            crate::known::Presence::Gone => {}
-        }
+            crate::known::Presence::Gone(found) => found,
+        };
         if docker::project_has_containers(&project)? {
             findings.kept.push(Kept {
                 reason: format!(
@@ -130,20 +135,38 @@ pub fn find() -> Option<Findings> {
             });
             continue;
         }
-        let volumes: Vec<String> = docker::volume_names_of_project(&project)
-            .into_iter()
-            .filter(|v| docker::volume_in_use(v) == Some(false))
-            .collect();
+        let (mut volumes, mut held) = (Vec::new(), Vec::new());
+        for volume in docker::volumes_of_project(&project)? {
+            match docker::volume_in_use(&volume)? {
+                true => held.push(volume),
+                false => volumes.push(volume),
+            }
+        }
+        if let Some(first) = held.first() {
+            findings.kept.push(Kept {
+                project: project.clone(),
+                dir: dir.clone(),
+                reason: format!(
+                    "a container still uses {}; `docker ps -a --filter volume={first}` shows it",
+                    held.join(", ")
+                ),
+                unmounted: false,
+            });
+        }
         let network =
             docker::default_network_exists(&project).then(|| format!("{project}_default"));
         if volumes.is_empty() && network.is_none() {
-            findings.forgotten.push(project);
+            if held.is_empty() {
+                findings.forgotten.push(project);
+            }
             continue;
         }
         findings.leftovers.push(Leftover {
             project,
             dir,
+            evidence,
             volumes,
+            held,
             network,
         });
     }
@@ -205,7 +228,7 @@ fn volumes_in_place() -> Vec<InPlace> {
 fn remove(report: &mut CleanupReport) {
     let mut done = report.findings.forgotten.clone();
     for leftover in &report.findings.leftovers {
-        let mut all_gone = true;
+        let mut all_gone = leftover.held.is_empty();
         for volume in &leftover.volumes {
             match docker::remove_volume(volume) {
                 docker::Removal::Removed => report.removed_volumes.push(volume.clone()),
@@ -282,14 +305,17 @@ fn confirm(ctx: &Ctx, findings: &Findings) -> Result<()> {
     }
 }
 
-/// Each gone deployment with what it left, one line each.
+/// Each gone deployment with the evidence for that and what it left, one line
+/// each. A deployment that was moved can look gone, so the last line says what
+/// to do about one.
 fn listing(findings: &Findings) -> Vec<String> {
     let mut lines = Vec::new();
     for leftover in &findings.leftovers {
         lines.push(format!(
-            "{} (was {})",
+            "{} (was {}): {}",
             leftover.project,
-            leftover.dir.display()
+            leftover.dir.display(),
+            leftover.evidence
         ));
         for volume in &leftover.volumes {
             lines.push(format!("  volume {volume}"));
@@ -298,6 +324,10 @@ fn listing(findings: &Findings) -> Vec<String> {
             lines.push(format!("  network {network}"));
         }
     }
+    lines.push(
+        "if you moved one of these deployments, run `chap-devops sync` in its new directory first"
+            .to_string(),
+    );
     lines
 }
 
@@ -332,8 +362,8 @@ fn kept_lines(kept: &[Kept], lines: &mut Report) {
         return;
     }
     lines.warning(format!(
-        "kept {unmounted} deployments whose directory and its parent are missing, as on a disk \
-         that is not mounted; mount it, or see `chap-devops cleanup -v` for the list"
+        "kept {unmounted} deployments whose directory is missing, as on a disk that is not \
+         mounted; mount it, or see `chap-devops cleanup -v` for the list"
     ));
     for kept in kept.iter().filter(|k| k.unmounted) {
         lines.hint(line(kept));

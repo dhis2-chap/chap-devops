@@ -18,14 +18,15 @@ chap-devops models list --enabled  # the PORT column says where each one answers
 ```text
 created a deployment in /path/to/models
 components: none
-enabled chapkit_simple_multistep_model v0.1.2 on http://localhost:5001
-enabled auto_arima_chapkit v1.0.2 on http://localhost:5002
+enabled chapkit_simple_multistep_model v0.1.5 on http://localhost:5001
+enabled auto_arima_chapkit v1.0.4 on http://localhost:5002
 run `cd /path/to/models && chap-devops up` to start the deployment
 ```
 
 A first `chap-devops up` pulls the model images. On disk, the image of Simple
-Multistep is about 1 GB, and the image of Auto-ARIMA about 6 GB. The pull can take some minutes. The images
-are amd64 only, so on an arm64 machine they run under emulation.
+Multistep is about 2 GB, and the image of Auto-ARIMA about 3.5 GB. The pull can
+take some minutes. The image of Auto-ARIMA is amd64 only, so on an arm64 machine
+it runs under emulation.
 
 `chap-devops up --wait` returns once each model answers its own `/health`. Without
 `--wait`, `chap-devops up` returns when the containers start, and for some seconds

@@ -32,14 +32,25 @@ pub(crate) fn docker_publishing(services: &[(&str, Option<u16>)]) -> (TempDir, P
 /// A `docker` whose compose commands succeed and whose `ps` prints these
 /// JSON rows, one a line, in every project.
 pub(crate) fn docker_with_ps_rows(rows: &[&str]) -> (TempDir, PathBuf) {
+    docker_with_logs(rows, &[])
+}
+
+/// A `docker` like [`docker_with_ps_rows`], where the log of each service in
+/// `logs` is one line.
+pub(crate) fn docker_with_logs(rows: &[&str], logs: &[(&str, &str)]) -> (TempDir, PathBuf) {
     let temp = tempfile::tempdir().expect("a directory for the fake docker");
     let bin = temp.path().join("bin");
     std::fs::create_dir_all(&bin).expect("a bin directory");
     let rows: String = rows.iter().map(|row| format!("{row}\\n")).collect();
+    let logs: String = logs
+        .iter()
+        .map(|(service, line)| format!("*' logs '*' {service}') echo '{line}'; exit 0;;\n"))
+        .collect();
     let script = format!(
         "#!/bin/sh\n\
          case \"$*\" in\n\
          *' ps '*) printf '{rows}'; exit 0;;\n\
+         {logs}\
          esac\n\
          exit 0\n"
     );
@@ -50,6 +61,21 @@ pub(crate) fn docker_with_ps_rows(rows: &[&str]) -> (TempDir, PathBuf) {
         std::fs::set_permissions(&docker, std::fs::Permissions::from_mode(0o755))
             .expect("an executable fake docker");
     }
+    (temp, bin)
+}
+
+/// A `docker` that takes this `case` arm on its arguments, and otherwise
+/// succeeds with nothing to say.
+pub(crate) fn docker_script(arm: &str) -> (TempDir, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().expect("a directory for the fake docker");
+    let bin = temp.path().join("bin");
+    std::fs::create_dir_all(&bin).expect("a bin directory");
+    let docker = bin.join("docker");
+    let script = format!("#!/bin/sh\ncase \"$*\" in\n{arm}\nesac\nexit 0\n");
+    std::fs::write(&docker, script).expect("the fake docker");
+    std::fs::set_permissions(&docker, std::fs::Permissions::from_mode(0o755))
+        .expect("an executable fake docker");
     (temp, bin)
 }
 

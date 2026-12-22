@@ -65,7 +65,7 @@ configured` until `chap-devops models configs sync` runs. After `chap-devops up 
 `chap-devops status` shows:
 
 ```text
-chap-core   up   http://localhost:8700   2.4.0   auth: off
+chap-core   up   http://localhost:8700   2.9.0   auth: off
 
 MODEL                          STATE       REACH          LAST PING
 chapkit-minimalist-example-py  registered  via chap-core  3s ago
@@ -105,7 +105,8 @@ as an image in the local image store:
 - **It is never pulled.** The overlay says `pull_policy: never`, so `chap-devops up`
   starts what is in the store, and `chap-devops update` shows it as
   `pinned, skipped`.
-- **`--platform linux/amd64`** matches the platform every model overlay pins.
+- **`--platform linux/amd64`** matches the platform that the overlay of a local
+  image pins.
   On an Apple Silicon Mac the build runs under emulation and takes longer.
 - **Rebuilding** with the same tag and running `chap-devops restart` starts the new
   build. `chap-devops restart` prints `recreated chapkit-minimalist-example-py`.

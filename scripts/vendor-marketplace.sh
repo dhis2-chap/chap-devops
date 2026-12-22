@@ -5,7 +5,8 @@
 # chap-marketplace repository, verbatim, and records the upstream commit in
 # vendor/marketplace/SNAPSHOT. No fetch date: a run against an unchanged
 # upstream must leave the directory byte for byte as it was, or the weekly
-# workflow opens a pull request for nothing.
+# workflow opens a pull request for nothing. The download goes to a temporary
+# directory first, so a failed one leaves the snapshot as it was.
 set -euo pipefail
 
 REPO="${MARKETPLACE_REPO:-dhis2-chap/chap-marketplace}"
@@ -15,25 +16,24 @@ RAW="https://raw.githubusercontent.com/${REPO}/${REF}"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 dest="${root}/vendor/marketplace"
 
-mkdir -p "${dest}/models"
+new="$(mktemp -d)"
+trap 'rm -rf "${new}"' EXIT
+mkdir -p "${new}/models"
 
 echo "fetching ${RAW}/registry.yaml"
-curl -sSfL "${RAW}/registry.yaml" -o "${dest}/registry.yaml"
+curl -sSfL "${RAW}/registry.yaml" -o "${new}/registry.yaml"
 
 # Model paths are the `- models/<id>.yaml` entries under the `models:` key.
-paths="$(sed -n 's/^[[:space:]]*-[[:space:]]*\(models\/[^[:space:]]*\.ya\?ml\)[[:space:]]*$/\1/p' "${dest}/registry.yaml")"
+paths="$(sed -n 's/^[[:space:]]*-[[:space:]]*\(models\/[^[:space:]]*\.ya\?ml\)[[:space:]]*$/\1/p' "${new}/registry.yaml")"
 
 if [ -z "${paths}" ]; then
   echo "no model entries found in registry.yaml" >&2
   exit 1
 fi
 
-# Drop model files that upstream no longer lists.
-find "${dest}/models" -type f -name '*.yaml' -delete
-
 for path in ${paths}; do
   echo "fetching ${RAW}/${path}"
-  curl -sSfL "${RAW}/${path}" -o "${dest}/${path}"
+  curl -sSfL "${RAW}/${path}" -o "${new}/${path}"
 done
 
 sha=""
@@ -57,7 +57,14 @@ fi
   echo "cache. There is no hand-written file list to keep in step."
   echo
   echo "Refresh with scripts/vendor-marketplace.sh and commit the result."
-} > "${dest}/SNAPSHOT"
+} > "${new}/SNAPSHOT"
+
+# Everything arrived. The old model files go first, because upstream may list
+# fewer of them now.
+mkdir -p "${dest}/models"
+find "${dest}/models" -type f -name '*.yaml' -delete
+cp "${new}/registry.yaml" "${new}/SNAPSHOT" "${dest}/"
+cp "${new}"/models/* "${dest}/models/"
 
 echo
 echo "snapshot written to ${dest}"

@@ -89,7 +89,12 @@ pub fn list(ctx: &Ctx, args: &ModelsListArgs) -> Result<()> {
     let with_kind = args.all || args.starters || rows.iter().any(|r| r.manual);
 
     if !ctx.out.json && !rows.is_empty() {
-        println!("{}", table(&ctx.out, &rows, with_kind));
+        crate::output::print_line(&table(
+            &ctx.out,
+            &rows,
+            with_kind,
+            proxied(project.as_ref()),
+        ));
     }
     ctx.out.report(&rows, |lines| {
         list_lines(&rows, args.enabled, project.is_some(), lines)
@@ -128,7 +133,7 @@ pub fn search(ctx: &Ctx, args: &ModelsSearchArgs) -> Result<()> {
 
     // A search can turn up starters, so their kind is always shown.
     if !ctx.out.json && !rows.is_empty() {
-        println!("{}", table(&ctx.out, &rows, true));
+        crate::output::print_line(&table(&ctx.out, &rows, true, proxied(project.as_ref())));
     }
     ctx.out.report(&rows, |lines| {
         if rows.is_empty() {
@@ -220,7 +225,13 @@ fn row(model: &Model, enabled: Option<&EnabledModel>) -> ModelRow {
     }
 }
 
-fn table(out: &Out, rows: &[ModelRow], with_kind: bool) -> String {
+/// Whether chap-core's proxy reaches a model with no host port. Outside a
+/// deployment no model is enabled, so the answer does not matter there.
+fn proxied(project: Option<&Project>) -> bool {
+    project.is_none_or(|p| p.state.components.has_chap_core_api())
+}
+
+fn table(out: &Out, rows: &[ModelRow], with_kind: bool, proxied: bool) -> String {
     let mut headers = vec![
         "ID", "SERVICE", "NAME", "STATUS", "REVIEW", "STABLE", "LATEST", "PORT",
     ];
@@ -238,7 +249,7 @@ fn table(out: &Out, rows: &[ModelRow], with_kind: bool) -> String {
                 review_cell(out, r.review),
                 r.stable.clone().unwrap_or_else(|| out.dim("-")),
                 out.dim(&r.latest),
-                port_cell(out, r),
+                port_cell(out, r, proxied),
             ];
             if with_kind {
                 cells.push(out.dim(row_kind(r)));
@@ -250,13 +261,14 @@ fn table(out: &Out, rows: &[ModelRow], with_kind: bool) -> String {
 }
 
 /// The PORT cell: the host port when the model publishes one, `via chap-core`
-/// when it is enabled and reachable only through the proxy, and a dash when it
-/// is not enabled at all. The tick is not needed: a row with nothing in this
-/// column is a row this project does not run.
-fn port_cell(out: &Out, row: &ModelRow) -> String {
+/// when it is enabled and reachable only through the proxy (`no host port`
+/// without a chap-core), and a dash when it is not enabled at all. The tick is
+/// not needed: a row with nothing in this column is a row this project does not
+/// run.
+fn port_cell(out: &Out, row: &ModelRow, proxied: bool) -> String {
     match (row.enabled, row.enabled_port) {
         (_, Some(port)) => out.key(&port.to_string()),
-        (true, None) => out.dim("via chap-core"),
+        (true, None) => out.dim(crate::status::no_port_label(proxied)),
         (false, None) => out.dim("-"),
     }
 }

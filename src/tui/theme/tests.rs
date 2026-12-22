@@ -81,3 +81,12 @@ fn the_chip_is_filled_and_the_column_headings_are_quiet() {
     assert!(theme.column_style().add_modifier.contains(Modifier::BOLD));
     assert_eq!(theme.column_style().bg, None, "a heading is not a bar");
 }
+
+/// `--no-color` is the same wish as `NO_COLOR`, on every full screen.
+#[test]
+fn no_color_gives_the_monochrome_theme() {
+    crate::output::set_no_color(true);
+    let theme = Theme::detect();
+    crate::output::set_no_color(false);
+    assert!(theme.mono);
+}

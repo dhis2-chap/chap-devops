@@ -365,7 +365,7 @@ fn the_ogs_config_scaffold_fills_the_values_it_is_given() {
 
 /// A seeded deployment publishing the container port on the host: what
 /// `init --with dhis2` would ask for.
-fn dhis2_spec() -> Dhis2Spec {
+pub(super) fn dhis2_spec() -> Dhis2Spec {
     Dhis2Spec {
         host_port: Some(DHIS2_CONTAINER_PORT),
         image_tag: crate::components::DHIS2_DEFAULT_TAG.to_string(),
@@ -1202,4 +1202,25 @@ fn the_restore_time_grows_with_the_size_of_the_dump() {
             && render_dhis2(&unseeded_dhis2_spec())
                 .contains("start_period: ${DHIS2_DB_START_PERIOD:-600s}")
     );
+}
+
+/// A one-shot ends, so compose must not restart it; every other service stays
+/// up. `chap-devops top` counts on the names to tell the two apart.
+#[test]
+fn the_one_shots_are_the_services_that_do_not_restart() {
+    for text in [
+        render_ogs(&ogs_spec()),
+        render_s3(&s3_spec()),
+        render_dhis2(&dhis2_spec()),
+    ] {
+        let doc = parse(&text);
+        for (name, service) in doc["services"].as_mapping().unwrap() {
+            let name = name.as_str().unwrap();
+            assert_eq!(
+                crate::compose::is_one_shot(name),
+                service["restart"].as_str() == Some("no"),
+                "{name}"
+            );
+        }
+    }
 }

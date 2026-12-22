@@ -378,10 +378,17 @@ fn auth_rotate_replaces_both_secrets_and_leaves_the_rest_of_env_alone() {
         "the old token is still in the file"
     );
 
-    // Rotating an unprotected project turns authentication on.
+    // Rotating an unprotected project turns authentication on, and says
+    // that: there was no token to replace, and no client holds an old one.
     let fresh = Sandbox::new();
     fresh.init(&["--models", "none"]).assert().success();
-    fresh.auth(&["rotate"]).assert().success();
+    fresh
+        .auth(&["rotate"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("API authentication is on"))
+        .stdout(predicates::str::contains("replaced the API token").not())
+        .stdout(predicates::str::contains("the old token").not());
     assert_eq!(state(&fresh.project())["auth"]["api_token"], true);
 
     // The compose files stay in sync with the new state.
@@ -602,6 +609,36 @@ fn auth_enable_with_a_chap_core_elsewhere_restarts_only_the_models() {
         ));
 }
 
+/// Only the API of chap-core reads the two secrets. Without a chap-core, "on"
+/// would claim a protection that OGS does not have.
+#[test]
+fn auth_without_a_chap_core_claims_no_protection() {
+    let sandbox = Sandbox::new();
+    sandbox.init(&["--only", "ogs"]).assert().success();
+    let before = sandbox.env();
+    for verb in ["enable", "rotate"] {
+        sandbox
+            .auth(&[verb])
+            .assert()
+            .failure()
+            .stderr(predicates::str::contains(format!(
+                "`chap-devops auth {verb}` needs chap-core"
+            )))
+            .stderr(predicates::str::contains(
+                "`chap-devops components enable chap-core`",
+            ));
+        assert_eq!(sandbox.env(), before, "{verb}");
+    }
+    sandbox
+        .auth(&["show"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains(
+            "this deployment has no chap-core, so there is no Chap API to protect",
+        ))
+        .stdout(predicates::str::contains("nothing protects").not());
+}
+
 /// A token given while authentication is on is not dropped without a word:
 /// the same token is the no-change answer, another one is refused with the
 /// way out, and `.env` keeps the token it had.
@@ -632,4 +669,19 @@ fn auth_enable_refuses_another_token_while_authentication_is_on() {
              `chap-devops auth disable`, then `chap-devops auth enable --token TOKEN`",
         ));
     assert_eq!(sandbox.env(), before);
+}
+
+/// The token is for chap-core's API, so a deployment without one has no use
+/// for it.
+#[test]
+fn init_refuses_a_token_without_a_chap_core() {
+    let sandbox = Sandbox::new();
+    sandbox
+        .init(&["--only", "ogs", "--api-token", "one-long-enough-token"])
+        .assert()
+        .code(2)
+        .stderr(predicates::str::contains(
+            "--api-token protects the API of chap-core, and this deployment has none",
+        ));
+    assert!(!sandbox.project().join(".chap-devops").exists());
 }

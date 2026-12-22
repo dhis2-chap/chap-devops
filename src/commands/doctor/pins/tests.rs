@@ -24,14 +24,24 @@ fn manual_entry(tag: &str, follow: Option<&str>) -> crate::project::ManualModel 
 fn a_manual_model_is_checked_against_the_branch_it_follows() {
     let entry = manual_entry("sha-1eb8cf1", Some("main"));
 
-    let ok = manual_check("chapkit_ghr_model", &entry, Some("sha-1eb8cf1"), false);
+    let ok = manual_check(
+        "chapkit_ghr_model",
+        &entry,
+        Some(Some("sha-1eb8cf1".into())),
+        false,
+    );
     assert_eq!(ok.status, Status::Ok);
     assert_eq!(ok.id, "manual-chapkit_ghr_model");
     assert_eq!(ok.name, "manual chapkit_ghr_model");
     assert!(ok.detail.contains("the newest published build on main"));
     assert_eq!(ok.fix, None);
 
-    let behind = manual_check("chapkit_ghr_model", &entry, Some("sha-b1d6c31"), false);
+    let behind = manual_check(
+        "chapkit_ghr_model",
+        &entry,
+        Some(Some("sha-b1d6c31".into())),
+        false,
+    );
     assert_eq!(behind.status, Status::Warn);
     assert!(behind.detail.contains("running sha-1eb8cf1"), "{behind:?}");
     assert!(
@@ -49,6 +59,15 @@ fn a_manual_model_is_checked_against_the_branch_it_follows() {
     assert!(unknown.detail.contains("could not ask"), "{unknown:?}");
     assert!(unknown.fix.is_some());
 
+    // One that answered and has no build is a different answer.
+    let unbuilt = manual_check("chapkit_ghr_model", &entry, Some(None), false);
+    assert_eq!(unbuilt.status, Status::Skip);
+    assert_eq!(
+        unbuilt.detail,
+        "none of the newest 5 commits on main has a published `sha-` build"
+    );
+    assert_eq!(unbuilt.fix, None);
+
     // `--offline` asks nothing, and an entry with no branch has nothing
     // to be behind.
     let offline = manual_check("chapkit_ghr_model", &entry, None, true);
@@ -58,7 +77,7 @@ fn a_manual_model_is_checked_against_the_branch_it_follows() {
     let pinned = manual_check(
         "chapkit_ghr_model",
         &manual_entry("sha-1eb8cf1", None),
-        Some("sha-b1d6c31"),
+        Some(Some("sha-b1d6c31".into())),
         false,
     );
     assert_eq!(pinned.status, Status::Skip);
@@ -242,14 +261,15 @@ fn a_manifest_list_is_searched_for_linux_amd64() {
             {"platform":{"architecture":"amd64","os":"linux"}},
             {"platform":{"architecture":"arm64","os":"linux"}}
         ]}"#;
-    assert_eq!(manifest_has_amd64(list), Some(true));
+    assert_eq!(manifest_has(list, "linux/amd64"), Some(true));
 
     let arm_only = r#"{"manifests":[{"platform":{"architecture":"arm64","os":"linux"}}]}"#;
-    assert_eq!(manifest_has_amd64(arm_only), Some(false));
+    assert_eq!(manifest_has(arm_only, "linux/amd64"), Some(false));
+    assert_eq!(manifest_has(arm_only, "linux/arm64"), Some(true));
 
     // A single image manifest carries no list, so the platform is simply
     // not something this can answer.
     let single = r#"{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json"}"#;
-    assert_eq!(manifest_has_amd64(single), None);
-    assert_eq!(manifest_has_amd64("not json"), None);
+    assert_eq!(manifest_has(single, "linux/amd64"), None);
+    assert_eq!(manifest_has("not json", "linux/amd64"), None);
 }

@@ -12,7 +12,7 @@ pub(super) const AUTO_ID: &str = "auto";
 
 /// The marketplace model a source names, and the exact version when the
 /// source pins one: a repository the marketplace lists, or an image of one of
-/// its models at one of the tags its versions publish.
+/// its models at the tag or the digest of one of its versions.
 ///
 /// A local image is never a match: a build from a checkout is what
 /// `models add` is for, even of a model the marketplace lists.
@@ -31,9 +31,13 @@ pub(super) fn marketplace_match(
             if !m.source.image.eq_ignore_ascii_case(&image.image) {
                 return None;
             }
+            let digest = image.tag.strip_prefix('@');
             m.versions
                 .iter()
-                .find(|v| v.image_tag == image.tag)
+                .find(|v| {
+                    v.image_tag == image.tag
+                        || digest.is_some_and(|d| v.image_digest.as_deref() == Some(d))
+                })
                 .map(|v| (m.id.clone(), Some(v.version.clone())))
         }),
         Source::Local(_) => None,
@@ -140,12 +144,6 @@ pub(super) fn free_id(ctx: &Ctx, project: &Project, source: &str) -> Result<Stri
     Ok(id)
 }
 
-/// Whether the id and the service name this add wants are free.
-///
-/// The marketplace is checked first because it is the one this deployment
-/// does not control: an id it already lists is a model to enable, not one to
-/// add, and a service name it holds would make two overlays fight over one
-/// compose service.
 /// Refuse a service id that is live in chap-core and that no model of this
 /// deployment has, as `chap-admin` does: the new model would register in its
 /// place. When chap-core does not answer, the model is added without the check.
@@ -179,6 +177,12 @@ pub(super) fn check_not_live(ctx: &Ctx, project: &Project, service_id: &str) -> 
     }
 }
 
+/// Whether the id and the service name this add wants are free.
+///
+/// The marketplace is checked first because it is the one this deployment
+/// does not control: an id it already lists is a model to enable, not one to
+/// add, and a service name it holds would make two overlays fight over one
+/// compose service.
 pub(super) fn check_free(project: &Project, marketplace: &Registry, names: &Names) -> Result<()> {
     let id = &names.id;
     if let Some(model) = marketplace.models.iter().find(|m| m.id == *id) {

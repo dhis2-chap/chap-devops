@@ -156,7 +156,7 @@ It worked when `chap-devops status` lists the model's service id with a recent L
 PING. For the minimalist example in `~/dev/chap-models`, the status is:
 
 ```text
-chap-core   up   http://localhost:8700   2.4.0   auth: off
+chap-core   up   http://localhost:8700   2.9.0   auth: off
 
 MODEL                          STATE      REACH                             LAST PING
 chapkit-minimalist-example-py  unmanaged  http://host.docker.internal:8001  7s ago
@@ -203,8 +203,8 @@ warning: no model was tested, because every one was skipped; the line under each
 ```
 
 A backtest uses a configured model: a template with a set of option values.
-chap-core v2.4.0 makes no configured model from a registered service, so make
-one. Replace `SERVICE_ID` with the id that `chap-devops status` shows:
+chap-core v2.4.0 and later makes no configured model from a registered service,
+so make one. Replace `SERVICE_ID` with the id that `chap-devops status` shows:
 
 ```sh
 chap-devops models configs sync SERVICE_ID

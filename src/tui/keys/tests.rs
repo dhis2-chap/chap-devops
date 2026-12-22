@@ -67,23 +67,20 @@ fn every_mode_has_a_key_bar_that_names_its_way_out() {
     assert_eq!(
         bar(Mode::Browse, 0, false),
         "j/k move   tab page   space toggle   i info   m configs   p port   v channel   \
-             t starters   / filter   s save   ctrl+k commands   ? help   q quit"
+             t starters   / filter   ctrl+k commands   ? help   q quit"
     );
     // The components page drops the keys a component has no use for and
     // gains the one that opens its web interface.
     assert_eq!(
         page_bar(Page::Components, Mode::Browse, 0, false),
         "j/k move   tab page   space toggle   i info   o open   v dhis2 version   p port   \
-             s save   ctrl+k commands   ? help   q quit"
+             ctrl+k commands   ? help   q quit"
     );
     assert_eq!(
         bar(Mode::Filter, 0, false),
         "type to filter   enter keep   esc clear"
     );
-    assert_eq!(
-        bar(Mode::ConfirmQuit, 0, false),
-        "y discard the changes and quit   n keep editing"
-    );
+    assert_eq!(bar(Mode::ConfirmQuit, 0, false), "esc keep editing");
     assert_eq!(bar(Mode::Help, 0, false), "? or esc closes this help");
     assert_eq!(
         bar(Mode::Info, 0, false),
@@ -97,7 +94,7 @@ fn every_mode_has_a_key_bar_that_names_its_way_out() {
 
 /// The bar is about what can be done now: unsaved changes turn saving into
 /// a chip that counts them and add a way to throw them away, and a filter
-/// offers to clear itself instead of hiding templates.
+/// offers to clear itself instead of hiding starters.
 #[test]
 fn the_key_bar_follows_what_is_pending_and_what_is_filtered() {
     let pending = bar(Mode::Browse, 2, false);
@@ -116,12 +113,13 @@ fn the_key_bar_follows_what_is_pending_and_what_is_filtered() {
     assert!(
         keybar(Page::Models, Mode::Browse, 0, false)
             .iter()
-            .all(|h| !h.chip)
+            .all(|h| !h.chip && h.key != "s"),
+        "with nothing to save the bar does not offer to"
     );
 
     let filtering = bar(Mode::Browse, 0, true);
     assert!(filtering.contains("esc clear filter"), "{filtering}");
-    assert!(!filtering.contains("t templates"), "{filtering}");
+    assert!(!filtering.contains("t starters"), "{filtering}");
 }
 
 fn key(code: KeyCode) -> KeyEvent {
@@ -386,7 +384,7 @@ fn filter_mode_types_text() {
     );
     assert_eq!(action_for(Mode::Filter, &key(KeyCode::Down)), Action::Down);
     assert_eq!(action_for(Mode::Filter, &key(KeyCode::Up)), Action::Up);
-    assert_eq!(action_for(Mode::Filter, &ctrl('u')), Action::FilterCancel);
+    assert_eq!(action_for(Mode::Filter, &ctrl('u')), Action::FilterClear);
     assert_eq!(action_for(Mode::Filter, &ctrl('x')), Action::None);
 }
 
@@ -410,6 +408,15 @@ fn confirm_mode_only_answers_the_question() {
     );
     assert_eq!(
         action_for(Mode::ConfirmQuit, &key(KeyCode::Char('j'))),
+        Action::None
+    );
+    // `s` is the third answer, and only to the question about unsaved changes.
+    assert_eq!(
+        action_for(Mode::ConfirmQuit, &key(KeyCode::Char('s'))),
+        Action::Save
+    );
+    assert_eq!(
+        action_for(Mode::ConfigConfirm, &key(KeyCode::Char('s'))),
         Action::None
     );
 }

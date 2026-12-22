@@ -3,6 +3,8 @@
 
 use super::probe::{agent, get};
 use super::{DATASETS_PATH, DHIS2_PING_PATH, HEALTH_PATH, OGS_TIMEOUT};
+use crate::components::Component;
+use crate::docker::Container;
 use crate::project::Project;
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -16,14 +18,16 @@ pub enum ComponentState {
     Up,
     /// Its container is up but it is not answering yet.
     Starting,
-    /// Its container is up, it does not answer, and the health check of its
-    /// container says it failed: not starting any more, but broken.
+    /// It is broken, not starting: the health check of its container failed,
+    /// or its container stopped with an error or restarts again and again.
     Unhealthy,
     /// No container, so nothing to answer.
     NotRunning,
     /// Its container is paused, as an interrupted `chap-devops backup create` can
     /// leave it: it is there and does not answer.
     Paused,
+    /// Docker could not be asked whether its container runs.
+    Unknown,
 }
 
 impl ComponentState {
@@ -35,6 +39,7 @@ impl ComponentState {
             ComponentState::Unhealthy => "unhealthy",
             ComponentState::NotRunning => "not running",
             ComponentState::Paused => "paused",
+            ComponentState::Unknown => "unknown",
         }
     }
 
@@ -53,6 +58,7 @@ impl ComponentState {
                 | ComponentState::Unhealthy
                 | ComponentState::NotRunning
                 | ComponentState::Paused
+                | ComponentState::Unknown
         )
     }
 }
@@ -88,7 +94,20 @@ pub struct ComponentStatus {
     /// from inside the running container, so it is `None` here and `None`
     /// altogether for an instance that is not running.
     pub data_bytes: Option<u64>,
+    /// The service whose log says why the row is `unhealthy`: its own, or one
+    /// that it needs, such as `dhis2-db`. Set by [`mark_broken`].
+    #[serde(skip)]
+    pub broken: Option<String>,
 }
+
+impl ComponentStatus {
+    /// Mark the row as broken by `service`.
+    pub fn break_by(&mut self, service: &str) {
+        self.state = ComponentState::Unhealthy;
+        self.broken = Some(service.to_string());
+    }
+}
+
 /// The database service of the `dhis2` component.
 const DHIS2_DB_SERVICE: &str = "dhis2-db";
 
@@ -146,6 +165,7 @@ pub(super) fn component_rows(
             read_only: components.ogs.read_only,
             datasets,
             data_bytes: None,
+            broken: None,
         });
     }
     if components.s3.enabled {
@@ -161,6 +181,7 @@ pub(super) fn component_rows(
             read_only: false,
             datasets: None,
             data_bytes: None,
+            broken: None,
         });
     }
     if components.dhis2.enabled {
@@ -217,6 +238,7 @@ pub(super) fn component_rows(
             read_only: false,
             datasets: None,
             data_bytes: None,
+            broken: None,
         });
     }
     rows
@@ -251,14 +273,68 @@ pub fn parse_dataset_count(body: &str) -> Option<u32> {
 /// The `kind` OGS puts on its dataset list.
 const DATASET_LIST_KIND: &str = "DatasetList";
 
-/// Mark the rows that do not answer and whose container docker reports
-/// unhealthy: those are broken, not starting. `unhealthy` holds the services.
-pub fn mark_unhealthy(rows: &mut [ComponentStatus], unhealthy: &BTreeSet<String>) {
-    for row in rows {
-        if row.state == ComponentState::Starting && unhealthy.contains(&row.name) {
-            row.state = ComponentState::Unhealthy;
+/// Mark the rows that do not answer because a container is broken: its health
+/// check failed, it stopped with an error, or it restarts again and again.
+///
+/// A component can be broken by a service that it needs: `dhis2` waits for
+/// `dhis2-db` and `dhis2-prep`, and never starts when one of them fails.
+pub fn mark_broken(report: &mut super::StatusReport, containers: &[Container]) {
+    let is_broken = |c: &&Container| c.has_failed() || (c.is_running() && c.is_unhealthy());
+    for row in &mut report.components {
+        let Ok(component) = Component::from_name(&row.name) else {
+            continue;
+        };
+        if !matches!(
+            row.state,
+            ComponentState::Starting | ComponentState::NotRunning
+        ) {
+            continue;
+        }
+        let own = containers.iter().find(|c| c.service == row.name);
+        // Someone stopped it: `chap-devops up` starts it, whatever the
+        // services beside it do.
+        if own.is_some_and(|c| c.state.eq_ignore_ascii_case("exited") && !c.has_failed()) {
+            row.state = ComponentState::NotRunning;
+            continue;
+        }
+        let broken = own.filter(is_broken).or_else(|| {
+            containers
+                .iter()
+                .filter(|c| component.owns_service(&c.service))
+                .find(is_broken)
+        });
+        if let Some(broken) = broken {
+            row.break_by(&broken.service);
         }
     }
+    for row in &mut report.models {
+        if row.state == super::ModelState::NotRunning
+            && containers
+                .iter()
+                .any(|c| c.service == row.id && c.has_failed())
+        {
+            row.state = super::ModelState::Unhealthy;
+        }
+    }
+}
+
+/// Turn every `not running` row into `unknown`, for a report made without an
+/// answer from docker. Gives back whether there was one.
+pub fn mark_unasked(report: &mut super::StatusReport) -> bool {
+    let mut any = false;
+    for row in &mut report.components {
+        if row.state == ComponentState::NotRunning {
+            row.state = ComponentState::Unknown;
+            any = true;
+        }
+    }
+    for row in &mut report.models {
+        if row.state == super::ModelState::NotRunning {
+            row.state = super::ModelState::Unknown;
+            any = true;
+        }
+    }
+    any
 }
 
 /// Mark the rows whose container docker reports paused. `paused` holds the

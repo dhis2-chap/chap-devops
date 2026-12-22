@@ -22,10 +22,16 @@ pub use port::{expose, unexpose};
 /// over the compose network, which is the URL the service registers.
 pub fn enable(ctx: &Ctx, args: &ModelsEnableArgs) -> Result<()> {
     let (mut project, _lock) = ctx.project_mut()?;
+    let before = project.state.models.clone();
     let report = enable_in(ctx, &mut project, args)?;
+    let setups = super::update::setups::after_enable(&project, &before);
     let changed = Changed::new(&report, &report, &project);
-    ctx.out
-        .report_ok(&changed, |lines| summary(&report, &[], &project, lines))
+    ctx.out.report_ok(&changed, |lines| {
+        summary(&report, &[], &project, lines);
+        for warning in &setups {
+            lines.warning(warning.as_str());
+        }
+    })
 }
 
 /// [`enable`] on a project the caller has loaded and locked, writing the
@@ -139,13 +145,7 @@ impl ModelRef {
             service_id: model.service_id.clone(),
             port: model.host_port,
             bind: model.bind.or(project.state.model_bind),
-            url: match model.host_port {
-                Some(port) => Some(format!("http://localhost:{port}")),
-                None if project.state.components.has_chap_core_api() => {
-                    Some(project.proxy_url(&model.service_id))
-                }
-                None => None,
-            },
+            url: project.model_url(&model.service_id, model.host_port),
         }
     }
 }
@@ -178,7 +178,14 @@ pub fn disable(ctx: &Ctx, args: &ModelsDisableArgs) -> Result<()> {
         if args.purge {
             return purge_only(ctx, &project, &registry, &args.id);
         }
-        return Err(ChapError::UnknownModel(args.id.clone()).into());
+        return Err(match registry.get(&args.id) {
+            Some(model) => anyhow::anyhow!(
+                "{} is not enabled in this deployment, so there is nothing to disable; \
+                 `chap-devops status` shows the models that are",
+                model.id
+            ),
+            None => ChapError::UnknownModel(args.id.clone()).into(),
+        });
     };
     let service_id = project.state.models[&id].service_id.clone();
     let pending = match args.retire {
@@ -305,11 +312,8 @@ fn purge_only(ctx: &Ctx, project: &Project, registry: &Registry, wanted: &str) -
         kept_volumes: Vec::new(),
         retired: None,
     };
-    ctx.out.report_ok(&report, |lines| {
-        for note in &notes {
-            lines.info(note.as_str());
-        }
-    })
+    ctx.out
+        .report_ok(&report, |lines| super::docker::removal_notes(&notes, lines))
 }
 
 /// The marketplace id a `--purge` on a model that is not enabled is about.
@@ -378,11 +382,24 @@ pub(crate) fn enabled_id(project: &Project, wanted: &str) -> Option<String> {
         .map(|(id, _)| id.clone())
 }
 
+/// The error for a `wanted` that this deployment does not have enabled: a
+/// name nobody knows, or a model that is off.
+pub(crate) fn not_enabled(registry: &Registry, wanted: &str) -> anyhow::Error {
+    match registry.get(wanted) {
+        Some(model) => anyhow::anyhow!(
+            "{0} is not enabled in this deployment; enable it with `chap-devops models enable {0}`",
+            model.id
+        ),
+        None => ChapError::UnknownModel(wanted.to_string()).into(),
+    }
+}
+
 /// The lines of one enable or disable.
 ///
 /// `notes` is what `disable` did beyond the state edit: the container that
 /// was running the model, and the data volume it kept or removed. They are
-/// info, because they say what happened to the data.
+/// info, because they say what happened to the data, and a warning when it
+/// did not go.
 pub(crate) fn summary(
     report: &ApplyReport,
     notes: &[String],
@@ -395,9 +412,13 @@ pub(crate) fn summary(
         true => model.image_tag.clone(),
         false => format!("v{}", model.version),
     };
-    let place = |model: &crate::project::EnabledModel| match model.host_port {
-        Some(port) => format!("on http://localhost:{port}"),
-        None => format!("at {}", project.proxy_url(&model.service_id)),
+    let place = |model: &crate::project::EnabledModel| match (
+        project.model_url(&model.service_id, model.host_port),
+        model.host_port,
+    ) {
+        (Some(url), Some(_)) => format!("on {url}"),
+        (Some(url), None) => format!("at {url}"),
+        (None, _) => "with no host port".to_string(),
     };
     for (id, model) in report.touched() {
         let verb = match report.enabled.iter().any(|(e, _)| e == id) {
@@ -423,9 +444,7 @@ pub(crate) fn summary(
     for warning in &report.warnings {
         lines.warning(warning.as_str());
     }
-    for note in notes {
-        lines.info(note.as_str());
-    }
+    super::docker::removal_notes(notes, lines);
     // Taking a model away has already stopped its container, and a change
     // that wrote no compose file leaves the containers as they are: there is
     // nothing left for `up` to apply, only a deployment to look at.

@@ -25,11 +25,11 @@ pub fn repository(image: ChapImage) -> &'static str {
     }
 }
 
-/// About how much a first pull of the image downloads, for the line before
-/// the run. Measured on v2.3.1.
+/// About how much disk space the image takes, for the line before a run that
+/// pulls it. Measured on v2.9.0.
 pub fn approximate_size(image: ChapImage) -> &'static str {
     match image {
-        ChapImage::Core => "2.4 GB",
+        ChapImage::Core => "2.6 GB",
         ChapImage::Worker => "12 GB",
     }
 }
@@ -50,27 +50,33 @@ pub enum ModelKind {
     /// A model built into chap-core, `builtin:<name>[@<version>]`. It runs
     /// in chap itself, in either image.
     Builtin(String),
+    /// A chapkit image that chap starts itself, `docker://<image>`.
+    Image(String),
     /// A model directory on this machine.
     Local(PathBuf),
 }
 
-/// The value of `--model-name` in the chap arguments, in either spelling.
-pub fn model_name(args: &[String]) -> Option<&str> {
+/// The values of `options` in the arguments, in either spelling: `--x VALUE`
+/// or `--x=VALUE`.
+pub fn values_of<'a>(args: &'a [String], options: &[&str]) -> Vec<&'a str> {
+    let mut found = Vec::new();
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
-        if arg == "--model-name" {
-            return rest.next().map(String::as_str);
-        }
-        if let Some(value) = arg.strip_prefix("--model-name=") {
-            return Some(value);
+        if options.contains(&arg.as_str()) {
+            found.extend(rest.next().map(String::as_str));
+        } else if let Some((option, value)) = arg.split_once('=')
+            && options.contains(&option)
+        {
+            found.push(value);
         }
     }
-    None
+    found
 }
 
 /// What kind of model a `--model-name` value is, the way chap-core decides
-/// it: `builtin:` names a model in chap-core, a GitHub URL is cloned, any
-/// other URL is a chapkit service, and anything else is a directory.
+/// it: `builtin:` names a model in chap-core, `docker://` an image, a GitHub
+/// URL is cloned, any other URL is a chapkit service, and anything else is a
+/// directory.
 pub fn model_kind(name: Option<&str>) -> ModelKind {
     let Some(name) = name else {
         return ModelKind::None;
@@ -78,6 +84,9 @@ pub fn model_kind(name: Option<&str>) -> ModelKind {
     let lower = name.to_ascii_lowercase();
     if lower.starts_with(BUILTIN_PREFIX) {
         return ModelKind::Builtin(name.to_string());
+    }
+    if let Some(image) = name.strip_prefix("docker://") {
+        return ModelKind::Image(image.to_string());
     }
     let without_scheme = lower
         .strip_prefix("https://")
@@ -125,11 +134,22 @@ pub fn loopback_port(url: &str) -> Option<u16> {
         _ => (authority, None),
     };
     let host = host.to_ascii_lowercase();
-    let loopback = matches!(
-        host.as_str(),
-        "localhost" | "127.0.0.1" | "[::1]" | "0.0.0.0"
-    );
+    let loopback = crate::components::is_loopback_host(&host) || host == "0.0.0.0";
     loopback.then(|| port.unwrap_or(80))
+}
+
+/// Why a URL on this machine cannot work in the container, and the value of
+/// `option` that does.
+pub fn loopback_refusal(url: &str, option: &str, instead: &str) -> String {
+    format!(
+        "`{url}` is this machine, and in the container `localhost` is the container itself; use \
+         `{option} {instead}`"
+    )
+}
+
+/// The URL of a port of this machine, as the container reaches it.
+pub fn host_url(port: u16) -> String {
+    format!("http://{}:{port}", crate::components::HOST_GATEWAY)
 }
 
 /// Whether the chap arguments only ask for help or the version: no
@@ -188,60 +208,42 @@ pub fn unreachable_message(url: &str) -> String {
 /// `--out-file` of `chap simulate`.
 const OUTPUT_OPTIONS: &[&str] = &["--output-file", "--out-file"];
 
-/// The values of the output options in the chap arguments, in either
-/// spelling.
-pub fn output_files(args: &[String]) -> Vec<String> {
-    let mut found = Vec::new();
-    let mut rest = args.iter();
-    while let Some(arg) = rest.next() {
-        for option in OUTPUT_OPTIONS {
-            if arg == option {
-                if let Some(value) = rest.next() {
-                    found.push(value.clone());
-                }
-            } else if let Some(value) = arg
-                .strip_prefix(option)
-                .and_then(|tail| tail.strip_prefix('='))
-            {
-                found.push(value.to_string());
-            }
-        }
-    }
-    found
+/// The values of the output options in the chap arguments.
+pub fn output_files(args: &[String]) -> Vec<&str> {
+    values_of(args, OUTPUT_OPTIONS)
 }
 
 /// Why a chap command cannot work in a container, when chap-devops knows it does
-/// not: `plot-dataset` shows its plot in a browser and writes no file.
+/// not: `plot-dataset` with no output file shows its plot in a browser.
 pub fn needs_a_browser(args: &[String]) -> Option<String> {
-    (args.first().map(String::as_str) == Some("plot-dataset") && !is_help(args)).then(|| {
-        "`chap plot-dataset` shows its plot in a browser and writes no file, and the \
-         container has no browser; `chap-devops chap plot-backtest` writes a plot of an \
-         evaluation to a file"
+    let shows = args.first().map(String::as_str) == Some("plot-dataset")
+        && !is_help(args)
+        && output_files(args).is_empty();
+    shows.then(|| {
+        "`chap plot-dataset` shows its plot in a browser, and the container has no browser; add \
+         `--output-file FILE.html` to write it to a file (chap-core v2.7.0 or later)"
             .to_string()
     })
 }
 
+/// Whether a model needs the worker image: one that chap runs itself does, as
+/// chap-core's own worker runs it, because that image has uv and R.
+pub fn needs_worker(kind: &ModelKind) -> bool {
+    matches!(kind, ModelKind::GitHub { .. } | ModelKind::Local(_))
+}
+
 /// The image a run uses, from what it needs and what this machine has.
 ///
-/// The models that are not chapkit services run in the worker image, as
-/// chap-core's own worker runs them: that image has uv and R. A chapkit
-/// service is plain HTTP, and so is every command without a model, so either
-/// image does those. They take the one that is on this machine already, so
-/// the run downloads nothing: the worker image when only it is here, as in a
-/// deployment that runs chap-core, and else the core image, which is the
-/// smaller download. `core_here` and `worker_here` say which images this
-/// machine has at the tag of the run.
-pub fn image_for(kind: &ModelKind, core_here: bool, worker_here: bool) -> ChapImage {
-    match kind {
-        ModelKind::GitHub { .. } | ModelKind::Local(_) => ChapImage::Worker,
-        // A model id resolves to a chapkit service before the run, and a
-        // built-in model runs in chap itself.
-        ModelKind::None | ModelKind::Builtin(_) | ModelKind::Chapkit(_) => {
-            match (core_here, worker_here) {
-                (false, true) => ChapImage::Worker,
-                _ => ChapImage::Core,
-            }
-        }
+/// A chapkit service is plain HTTP, a built-in model runs in chap itself, and
+/// so does every command without a model, so either image does those. They take
+/// the one that is on this machine already, so the run downloads nothing: the
+/// worker image when only it is here, as in a deployment that runs chap-core,
+/// and else the core image, which is the smaller one. `core_here` and
+/// `worker_here` say which images this machine has at the tag of the run.
+pub fn image_for(needs_worker: bool, core_here: bool, worker_here: bool) -> ChapImage {
+    match needs_worker || (worker_here && !core_here) {
+        true => ChapImage::Worker,
+        false => ChapImage::Core,
     }
 }
 
@@ -355,20 +357,36 @@ pub fn outside_paths(args: &[String], cwd: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// The directories to mount for `paths`: the nearest parent of each one that
-/// exists, without the ones another mount covers already.
+/// The directories to mount for the paths in `args` that are outside `cwd`,
+/// without the ones that `covered` or `cwd` covers. The error is the message.
+pub fn mounts(args: &[String], cwd: &Path, covered: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+    let mut covered = covered.to_vec();
+    covered.push(cwd.to_path_buf());
+    mount_dirs(&outside_paths(args, cwd), &covered, Path::is_dir).map_err(|path| {
+        format!(
+            "`{}` is outside the current directory, and the nearest directory above it is `/`, \
+             which chap-devops does not mount; create its directory first, or use a path in {}",
+            path.display(),
+            cwd.display()
+        )
+    })
+}
+
+/// The directories to mount for `paths`: each one that is a directory, and
+/// else the nearest directory above it, without the ones another mount covers
+/// already. A file is not mounted alone: chap looks for files beside it.
 ///
-/// `Err` names a path whose only existing parent is the root directory,
-/// which is not a thing to hand a container.
+/// `Err` names a path with only the root directory above it, which is not a
+/// thing to hand a container.
 pub fn mount_dirs(
     paths: &[PathBuf],
     covered: &[PathBuf],
-    exists: impl Fn(&Path) -> bool,
+    is_dir: impl Fn(&Path) -> bool,
 ) -> Result<Vec<PathBuf>, PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     for path in paths {
         let mut dir = path.clone();
-        while !exists(&dir) {
+        while !is_dir(&dir) {
             if !dir.pop() {
                 break;
             }
@@ -409,6 +427,10 @@ pub fn pulls_first(asked: Option<&str>, offline: bool) -> bool {
 pub struct RunSpec {
     /// `<repository>:<tag>`.
     pub image: String,
+    /// The name of the container, for a run that chap-devops can stop.
+    pub name: Option<String>,
+    /// Whether docker may not pull the image: `--offline`.
+    pub offline: bool,
     /// The directory chap runs in, mounted at the same path.
     pub cwd: PathBuf,
     /// More directories mounted at the same path, for the paths outside `cwd`.
@@ -456,6 +478,13 @@ pub fn docker_args(spec: &RunSpec) -> Vec<String> {
         out.push("-t".to_string());
     }
     out.push("--init".to_string());
+    if let Some(name) = &spec.name {
+        out.push("--name".to_string());
+        out.push(name.clone());
+    }
+    if spec.offline {
+        out.extend(crate::docker::NEVER_PULL.map(str::to_string));
+    }
     out.push("--platform".to_string());
     out.push(crate::compose::AMD64_PLATFORM.to_string());
     if let Some((uid, gid)) = spec.user {

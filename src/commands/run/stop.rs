@@ -1,13 +1,14 @@
 //! `chap-devops stop`, and the stop key of `chap-devops top`.
 
 use super::group::remove_if_empty;
+use super::message::group_flag;
 use super::ps::scope;
 use super::{DEFAULT_GROUP, with_dir};
 use crate::cli::ModelStopArgs;
 use crate::commands::Ctx;
-use crate::commands::enable::enabled_id;
+use crate::commands::enable::{DisableReport, enabled_id};
 use crate::error::{ChapError, Result};
-use crate::output::Report;
+use crate::output::{Level, Message, Report};
 use crate::project::Project;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -27,7 +28,7 @@ struct StoppedModel {
     group: Option<String>,
     id: String,
     #[serde(flatten)]
-    report: crate::commands::enable::DisableReport,
+    report: DisableReport,
     notes: Vec<String>,
 }
 
@@ -39,8 +40,18 @@ pub fn stop(ctx: &Ctx, args: &ModelStopArgs) -> Result<()> {
     let scope = scope(ctx, args.group.as_deref())?;
     // Which deployment holds which model, settled before anything is locked.
     let mut wanted: Vec<(Option<String>, PathBuf, String)> = Vec::new();
+    // A group that cannot be read does not keep the others from a stop.
+    let mut unread: Vec<String> = Vec::new();
     for (group, dir) in &scope {
-        let project = Project::load(dir)?;
+        let project = match Project::load(dir) {
+            Ok(project) => project,
+            Err(err) if scope.len() > 1 => {
+                let name = group.as_deref().unwrap_or(DEFAULT_GROUP);
+                unread.push(format!("could not read group {name}: {err:#}"));
+                continue;
+            }
+            Err(err) => return Err(err),
+        };
         match &args.id {
             Some(id) => {
                 if let Some(id) = enabled_id(&project, id) {
@@ -58,6 +69,9 @@ pub fn stop(ctx: &Ctx, args: &ModelStopArgs) -> Result<()> {
     }
     if let Some(id) = &args.id {
         if wanted.is_empty() {
+            for line in &unread {
+                crate::output::warn(line);
+            }
             return Err(anyhow::anyhow!(
                 "{id} is not running {}; `chap-devops ps` lists what is",
                 match scope.as_slice() {
@@ -121,7 +135,22 @@ pub fn stop(ctx: &Ctx, args: &ModelStopArgs) -> Result<()> {
         removed,
         removed_volumes,
     };
-    ctx.out.report_ok(&report, |lines| say(&report, lines))
+    let lines = |lines: &mut Report| {
+        for line in &unread {
+            lines.warning(line);
+        }
+        if !report.stopped.is_empty() || unread.is_empty() {
+            say(&report, lines);
+        }
+    };
+    // Every model was to stop, and the ones of an unread group can still run.
+    if args.id.is_none() && !unread.is_empty() {
+        let mut value = serde_json::to_value(&report)?;
+        value["ok"] = false.into();
+        ctx.out.report(&value, lines)?;
+        std::process::exit(1);
+    }
+    ctx.out.report_ok(&report, lines)
 }
 
 /// The closing lines of `chap-devops stop`.
@@ -147,31 +176,66 @@ fn say(report: &StopReport, lines: &mut Report) {
     }
     match report.stopped.as_slice() {
         [] => lines.hint("`chap-devops ps` lists what runs"),
-        [one] => lines.hint(match one.group.as_deref() {
-            Some(g) if g != DEFAULT_GROUP => {
-                format!("`chap-devops run {} --group {g}` starts it again", one.id)
-            }
-            _ => format!("`chap-devops run {}` starts it again", one.id),
-        }),
+        [one] => lines.hint(format!(
+            "`chap-devops run {}{}` starts it again",
+            one.id,
+            group_flag(one.group.as_deref())
+        )),
         _ => lines.hint("`chap-devops run <model>` starts one again"),
     };
 }
 
-/// One note of a stopped model, at its level: a volume that went is info,
-/// what was kept is background, and what did not work needs attention.
-fn say_note(report: &crate::commands::enable::DisableReport, note: &str, lines: &mut Report) {
+/// One note of a stopped model, at its level.
+fn say_note(report: &DisableReport, note: &str, lines: &mut Report) {
+    match note_level(report, note) {
+        Level::Info => lines.info(note),
+        Level::Hint => lines.hint(note),
+        Level::Warning => lines.warning(note),
+    };
+}
+
+/// How much a note of [`stop_in`] matters: a volume that went is info, what
+/// was kept is background, and what did not work needs attention.
+fn note_level(report: &DisableReport, note: &str) -> Level {
     let removed = report
         .purged
         .iter()
         .any(|volume| note == format!("removed volume {volume}"));
-    let fine = note.starts_with("stopped and removed ")
-        || note.starts_with("kept volume ")
-        || (note.starts_with("volume ") && note.ends_with(" not found"));
-    match (removed, fine) {
-        (true, _) => lines.info(note),
-        (false, true) => lines.hint(note),
-        (false, false) => lines.warning(note),
+    match (removed, crate::commands::docker::did_not_go(note)) {
+        (true, _) => Level::Info,
+        (false, false) => Level::Hint,
+        (false, true) => Level::Warning,
+    }
+}
+
+/// What the stop key of `chap-devops top` says about a [`stop_in`] of `id` in
+/// `dir`: that it stopped, or what did not work.
+pub(crate) fn stop_line(
+    id: &str,
+    dir: &Path,
+    outcome: &Result<(DisableReport, Vec<String>)>,
+) -> Message {
+    let (report, notes) = match outcome {
+        Ok(done) => done,
+        Err(err) => {
+            return Message::warning(format!(
+                "could not stop {id}: {}",
+                with_dir(&err.to_string(), dir)
+            ));
+        }
     };
+    let problem = notes
+        .iter()
+        .find(|note| note_level(report, note) == Level::Warning);
+    match (problem, &report.stopped) {
+        (Some(note), _) => Message::warning(format!(
+            "{id} is out of the deployment, but {}",
+            with_dir(note, dir)
+        )),
+        (None, Some(_)) => Message::info(format!("stopped {id}")),
+        // No container was found, so nothing stopped.
+        (None, None) => Message::info(format!("took {id} out of the deployment")),
+    }
 }
 
 /// Stop one enabled model of the deployment in `dir`, printing nothing: what
@@ -181,7 +245,7 @@ pub(crate) fn stop_in(
     dir: &Path,
     id: &str,
     purge: bool,
-) -> Result<(crate::commands::enable::DisableReport, Vec<String>)> {
+) -> Result<(DisableReport, Vec<String>)> {
     let ctx = &Ctx {
         project_dir: dir.to_path_buf(),
         ..ctx.clone()

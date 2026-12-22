@@ -51,6 +51,36 @@ pub fn non_empty(body: &str, key: &str) -> Option<String> {
     value(body, key).filter(|value| !value.is_empty())
 }
 
+/// The host port `key` sets, or `None` when its value is not one.
+///
+/// Port 0 means "any free port" to the kernel and nothing at all to compose,
+/// so it is not a port here either.
+pub fn port(body: &str, key: &str) -> Option<u16> {
+    non_empty(body, key)?
+        .parse::<u16>()
+        .ok()
+        .filter(|port| *port != 0)
+}
+
+/// Every variable the active lines of a `.env` body set to something, in the
+/// order they first appear.
+pub fn keys(body: &str) -> Vec<String> {
+    let mut keys: Vec<String> = Vec::new();
+    for line in body.lines().map(str::trim) {
+        if line.starts_with('#') {
+            continue;
+        }
+        let Some((key, _)) = strip_export(line).split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        if !key.is_empty() && non_empty(body, key).is_some() && !keys.iter().any(|k| k == key) {
+            keys.push(key.to_string());
+        }
+    }
+    keys
+}
+
 /// The value of the last commented `# key=` line that still carries one.
 ///
 /// [`comment_out`] keeps the value behind the `#`, so this is how
@@ -283,7 +313,10 @@ fn is_commented(line: &str, key: &str) -> bool {
 /// database password, which nothing else records - and the API token, the
 /// registration key and the passwords in it are never readable by other
 /// users of the machine.
-pub fn write(path: &std::path::Path, body: &str) -> crate::error::Result<()> {
+pub fn write(
+    path: &std::path::Path,
+    body: &(impl AsRef<[u8]> + ?Sized),
+) -> crate::error::Result<()> {
     use std::io::Write;
     let name = path
         .file_name()
@@ -299,7 +332,7 @@ pub fn write(path: &std::path::Path, body: &str) -> crate::error::Result<()> {
         options.mode(0o600);
     }
     let written = options.open(&tmp).and_then(|mut file| {
-        file.write_all(body.as_bytes())?;
+        file.write_all(body.as_ref())?;
         file.sync_all()
     });
     if let Err(e) = written {

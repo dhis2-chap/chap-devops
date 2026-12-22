@@ -53,7 +53,7 @@ fn jobs_lists_what_chap_core_has_run_newest_first() {
 
     let lines: Vec<&str> = text.lines().collect();
     assert!(lines[0].starts_with("ID  "), "{text}");
-    for header in ["TYPE", "NAME", "STATUS", "STARTED", "DURATION"] {
+    for header in ["TYPE", "NAME", "STATUS", "QUEUED", "DURATION"] {
         assert!(lines[0].contains(header), "{header} is missing:\n{text}");
     }
     // Newest first, and the ids are short because eight characters tell these

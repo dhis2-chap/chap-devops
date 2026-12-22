@@ -2,9 +2,10 @@
 //!
 //! The order matters and is the whole design:
 //!
-//! 1. stop `chap`, `worker`, the model services and any component whose
-//!    volume is about to be swapped, so nothing writes while their storage
-//!    changes under them (skipped when nothing is running),
+//! 1. unpack the files and check that the archive holds everything its
+//!    manifest lists, then stop `chap`, `worker`, the model services and any
+//!    component whose volume is about to be swapped, so nothing writes while
+//!    their storage changes under them (skipped when nothing is running),
 //! 2. write the project files back and re-render the compose files from the
 //!    `.chap-devops/` that just arrived. Everything after this step works from the
 //!    project as it now is - its compose file list, its components, its
@@ -24,24 +25,26 @@
 mod database;
 mod dhis2;
 mod files;
+mod lines;
+mod plan;
 mod volumes;
 
-use crate::backup::{
-    self, FILES_MEMBER, MANIFEST_MEMBER, Manifest, PlannedComponent, PlannedModel, RestorePlan,
-    Stage,
-};
+use crate::backup::{self, RestorePlan, Stage};
 use crate::cli::RestoreArgs;
 use crate::commands::Ctx;
 use crate::docker;
-use crate::error::Result;
+use crate::error::{ChapError, Result};
+use crate::interrupt;
 use crate::output;
-use crate::project::{CHAP_DEVOPS_DIR, PROJECT_FILE, Project};
+use crate::project::Project;
 use database::restore_database;
-use files::restore_files;
+use files::{restore_files, unpack_files};
+use lines::{restored_line, say, unfinished_line};
+use plan::{archived_identity, check_members, plan, read_manifest};
 use serde::Serialize;
 use std::collections::BTreeSet;
 use std::io::{BufRead, IsTerminal, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use volumes::{restore_components, restore_models};
 
 /// The shape of `chap-devops backup restore --json`.
@@ -74,11 +77,18 @@ pub struct RestoreReport {
     pub stopped: Vec<String>,
     /// Whether Chap was started again.
     pub started: bool,
+    /// What needs attention, for the closing lines.
+    #[serde(skip)]
+    pub warnings: Vec<String>,
+    /// What the step that runs now leaves half-written if it stops, for the
+    /// error of a restore that does not finish.
+    #[serde(skip)]
+    pub half_done: Option<String>,
 }
 
 /// Read the archive, confirm, then restore.
 pub fn run(ctx: &Ctx, args: &RestoreArgs) -> Result<()> {
-    let (mut project, _lock) = ctx.project_mut()?;
+    let (project, _lock) = ctx.project_to_restore()?;
     let archive = crate::ports::real_path(&args.archive);
     if !archive.is_file() {
         return Err(anyhow::anyhow!("{} is not a file", archive.display()));
@@ -88,27 +98,23 @@ pub fn run(ctx: &Ctx, args: &RestoreArgs) -> Result<()> {
     backup::check_manifest_files(&manifest, &archive)?;
     let members: BTreeSet<String> = backup::tar_list(&archive)?.into_iter().collect();
     // Files-only never looks at Docker, so it also never asks it what is up.
-    let running = if args.files_only {
-        BTreeSet::new()
-    } else {
-        docker::running_services(&project)
+    let up = match args.files_only {
+        true => BTreeSet::new(),
+        false => services_up(&project)?,
     };
-    let archived_identity = archived_identity(&archive, &members);
-    let mut plan = plan(
-        &project,
-        &archive,
-        manifest,
-        &members,
-        &running,
-        archived_identity,
-        args,
-    );
-    // Asked before the restore writes this directory into the record, which
-    // keeps one directory per name.
+    let archived_identity = archived_identity(&archive, &manifest)?;
+    let mut plan = plan(&project, &archive, manifest, &up, archived_identity, args);
+    check_members(&plan, &members)?;
+    // An archive with a name that this deployment does not have, taken over.
     if plan.adopt_identity
-        && plan.archived_compose_project.as_deref() == Some(plan.compose_project.as_str())
+        && plan.archived_compose_project.is_some()
         && project.compose_project_name().as_deref() != Some(plan.compose_project.as_str())
     {
+        if !args.files_only {
+            check_not_running(&plan.compose_project)?;
+        }
+        // Asked before the restore writes this directory into the record,
+        // which keeps one directory per name.
         let files_only = args.files_only;
         plan.shared_with =
             crate::known::claimed_elsewhere(&plan.compose_project, &project.dir, &|| {
@@ -135,171 +141,169 @@ pub fn run(ctx: &Ctx, args: &RestoreArgs) -> Result<()> {
         components: Vec::new(),
         stopped: Vec::new(),
         started: false,
+        warnings: Vec::new(),
+        half_done: None,
         plan,
     };
 
-    if !report.plan.stop.is_empty() {
-        let mut args = vec!["stop".to_string()];
-        args.extend(report.plan.stop.iter().cloned());
-        compose(&project, &args)?;
-        report.stopped = report.plan.stop.clone();
+    // Not before the question: a handler would keep Ctrl-C from ending it.
+    interrupt::install();
+    let result = restore(ctx, project, &archive, args, &mut report);
+    if result.is_err() {
+        // The report that would carry them is not printed.
+        for warning in &report.warnings {
+            output::warn(warning);
+        }
     }
+    result?;
+    ctx.out.report(&report, |lines| say(&report, lines))
+}
 
+/// Everything after the yes: the archive is unpacked and checked, then the
+/// data is replaced, then the deployment is started.
+///
+/// Ctrl-C stops it at the next step, with the state it leaves and the stage
+/// removed. A second Ctrl-C exits at once.
+fn restore(
+    ctx: &Ctx,
+    project: Project,
+    archive: &Path,
+    args: &RestoreArgs,
+    report: &mut RestoreReport,
+) -> Result<()> {
     let stage = Stage::new(&project.chap_devops_dir(), "restore")?;
-    if !report.plan.files.is_empty() {
+    let unpacked = match report.plan.files.is_empty() {
+        true => None,
+        // Before anything is stopped or replaced, so an archive that is not
+        // complete changes nothing.
+        false => Some(unpack_files(archive, &stage, &report.plan)),
+    };
+    let unpacked = match unpacked.transpose() {
+        Err(_) if interrupt::requested() => return Err(interrupted(report)),
+        unpacked => unpacked?,
+    };
+    let project = match replace(ctx, project, archive, &stage, unpacked, args, report) {
+        Ok(project) => project,
+        Err(_) if interrupt::requested() => return Err(interrupted(report)),
+        Err(err) => {
+            return Err(err.context(format!(
+                "the restore did not finish: {}; fix the cause, then run \
+                 `chap-devops backup restore` again",
+                unfinished_line(report)
+            )));
+        }
+    };
+    if report.plan.start {
+        start(ctx, &project, report)?;
+        report.started = true;
+    }
+    Ok(())
+}
+
+/// Stop what writes to the data, then replace the files, the database and the
+/// volumes. Gives back the deployment as the restored files describe it.
+fn replace(
+    ctx: &Ctx,
+    mut project: Project,
+    archive: &Path,
+    stage: &Stage,
+    unpacked: Option<PathBuf>,
+    args: &RestoreArgs,
+    report: &mut RestoreReport,
+) -> Result<Project> {
+    stop_first(&project, report)?;
+    if let Some(from) = unpacked {
+        go_on()?;
         // Everything below works from the deployment the archive just made of
         // this directory: the `-f` list it renders may now hold
         // compose.ogs.yml, and the credentials the database is reached with
         // are the ones in the `.env` that arrived.
-        project = restore_files(ctx, &project, &archive, &stage, args, &mut report)?;
+        project = restore_files(ctx, &project, &from, args, report)?;
     }
     if report.plan.database {
-        restore_database(&project, &archive, &stage, &running, &mut report)?;
+        go_on()?;
+        restore_database(&project, archive, stage, report)?;
     }
     if !report.plan.models.is_empty() {
-        restore_models(&project, &archive, &stage, &mut report)?;
+        restore_models(&project, archive, stage, report)?;
     }
     if !report.plan.components.is_empty() {
-        restore_components(&project, &archive, &stage, &mut report)?;
+        restore_components(&project, archive, stage, report)?;
     }
-    if report.plan.start {
-        start(ctx, &project, &report)?;
-        report.started = true;
-    }
-
-    ctx.out.report(&report, |lines| say(&report, lines))
+    Ok(project)
 }
 
-/// The compose project name the archive was taken under, when its
-/// `.chap-devops/project.yaml` recorded one.
+/// Stop the services of the plan. A restore that takes over another compose
+/// project name stops the whole deployment, because nothing in this directory
+/// reaches its containers afterwards.
+fn stop_first(project: &Project, report: &mut RestoreReport) -> Result<()> {
+    let services = report.plan.stop.clone();
+    if services.is_empty() {
+        return Ok(());
+    }
+    let mut args = vec!["stop".to_string()];
+    if report.plan.leaves.is_none() {
+        args.extend(services.iter().cloned());
+    }
+    report.half_done = Some(format!(
+        "some of {} may be stopped; `chap-devops up` starts them",
+        services.join(", ")
+    ));
+    compose(project, &args)?;
+    report.half_done = None;
+    report.stopped = services;
+    Ok(())
+}
+
+/// An error when Ctrl-C was pressed: asked before each step that changes
+/// data, so that a restore stops between two of them.
+pub(super) fn go_on() -> Result<()> {
+    match interrupt::requested() {
+        true => Err(anyhow::anyhow!("stopped by Ctrl-C")),
+        false => Ok(()),
+    }
+}
+
+/// The error of a restore that Ctrl-C stopped: the state it leaves.
+fn interrupted(report: &RestoreReport) -> anyhow::Error {
+    ChapError::Interrupted(format!(
+        "{}; run `chap-devops backup restore` again",
+        unfinished_line(report)
+    ))
+    .into()
+}
+
+/// The services of this deployment with a container that is up, paused ones
+/// included: a paused container holds its volume too.
 ///
-/// Read out of the archive without unpacking it, because the plan says what
-/// will happen to this deployment's identity before anything is touched.
-fn archived_identity(archive: &Path, members: &BTreeSet<String>) -> Option<String> {
-    let member = format!("{FILES_MEMBER}/{CHAP_DEVOPS_DIR}/{PROJECT_FILE}");
-    if !members.contains(&member) {
-        return None;
-    }
-    let body = backup::tar_read_member(archive, &member).ok()?;
-    backup::archived_compose_project(&body)
+/// An error when docker does not say. A service that runs and is taken for a
+/// stopped one would have its volume emptied under it.
+fn services_up(project: &Project) -> Result<BTreeSet<String>> {
+    docker::running_containers_or_why(project)
+        .map(|containers| docker::service_names(&containers).into_iter().collect())
+        .map_err(|why| {
+            anyhow::anyhow!(
+                "chap-devops cannot tell which services run, so nothing was changed: {why}; start \
+                 Docker, or write a missing compose file again with `chap-devops sync`, then run \
+                 the restore again"
+            )
+        })
 }
 
-/// The manifest, read without unpacking the archive.
-fn read_manifest(archive: &Path) -> Result<Manifest> {
-    let body = backup::tar_read_member(archive, MANIFEST_MEMBER).map_err(|e| {
-        e.context(format!(
-            "{} has no {MANIFEST_MEMBER}; is it a chap-devops backup?",
-            archive.display()
-        ))
-    })?;
-    backup::parse_manifest(&body, archive)
-}
-
-/// What this invocation would do, given what the archive holds and what is up.
-fn plan(
-    project: &Project,
-    archive: &Path,
-    manifest: Manifest,
-    members: &BTreeSet<String>,
-    running: &BTreeSet<String>,
-    archived_identity: Option<String>,
-    args: &RestoreArgs,
-) -> RestorePlan {
-    let want_files = !args.db_only;
-    let want_db = !args.files_only && manifest.database.is_some();
-    let want_models = !args.files_only && !args.db_only && !args.no_models;
-    let want_components = !args.files_only && !args.db_only && !args.no_components;
-
-    let files = if want_files {
-        manifest
-            .files
-            .iter()
-            .filter(|rel| members.contains(&format!("{FILES_MEMBER}/{rel}")))
-            .cloned()
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let models: Vec<PlannedModel> = if want_models {
-        manifest
-            .captured_models()
-            .filter(|m| m.path.as_deref().is_some_and(|path| members.contains(path)))
-            .map(|m| PlannedModel {
-                service_id: m.service_id.clone(),
-                data_dir: m.data_dir.clone(),
-                volume: m.volume.clone(),
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let components: Vec<PlannedComponent> = if want_components {
-        manifest
-            .captured_components()
-            .filter(|c| c.path.as_deref().is_some_and(|path| members.contains(path)))
-            .map(|c| PlannedComponent {
-                name: c.name.clone(),
-                service: c.service.clone(),
-                data_dir: c.data_dir.clone(),
-                volume: c.volume.clone(),
-                dump: c.path.as_deref().is_some_and(backup::is_dhis2_db_dump),
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
-
-    // Only what is actually up is stopped, and only what this run disturbs:
-    // chap and worker hold the database open, each model and each component
-    // holds its own volume.
-    let mut stop: Vec<String> = Vec::new();
-    if !args.files_only {
-        for service in ["chap", "worker"] {
-            if running.contains(service) {
-                stop.push(service.to_string());
-            }
-        }
-        for model in &models {
-            if running.contains(&model.service_id) {
-                stop.push(model.service_id.clone());
-            }
-        }
-        for part in &components {
-            if running.contains(&part.service) {
-                stop.push(part.service.clone());
-            }
-        }
-    }
-
-    // The identity only comes into it when `.chap-devops/project.yaml` is one of the
-    // files being written; without that nothing can change it.
-    let archived_identity = archived_identity.filter(|_| {
-        files
-            .iter()
-            .any(|rel| rel == &format!("{CHAP_DEVOPS_DIR}/{PROJECT_FILE}"))
-    });
-    let destination = project.compose_project_name().unwrap_or_default();
-    let compose_project = backup::restored_compose_project(
-        &destination,
-        archived_identity.as_deref().unwrap_or(&destination),
-        args.adopt_identity,
-    );
-
-    RestorePlan {
-        archive: archive.to_path_buf(),
-        project_dir: project.dir.clone(),
-        files,
-        database: want_db,
-        models,
-        components,
-        stop,
-        start: !args.files_only && !args.no_start,
-        files_only: args.files_only,
-        compose_project,
-        archived_compose_project: archived_identity,
-        adopt_identity: args.adopt_identity,
-        shared_with: Vec::new(),
-        manifest,
+/// Refuse to take over the compose project `name` while its containers run,
+/// from another directory: this restore would refill their volumes under them.
+fn check_not_running(name: &str) -> Result<()> {
+    match docker::project_is_running(name) {
+        Some(false) => Ok(()),
+        Some(true) => Err(anyhow::anyhow!(
+            "containers of {name} run, and this restore takes over that name and replaces its \
+             data, so nothing was changed; run `docker compose -p {name} stop`, then run the \
+             restore again"
+        )),
+        None => Err(anyhow::anyhow!(
+            "docker is not answering, so chap-devops cannot tell whether containers of {name} \
+             run, and nothing was changed; start Docker, then run the restore again"
+        )),
     }
 }
 
@@ -310,7 +314,7 @@ fn confirm(ctx: &Ctx, plan: &RestorePlan, yes: bool) -> Result<()> {
     if ctx.out.json {
         eprint!("{text}");
     } else {
-        print!("{text}");
+        crate::output::print_text(&text)?;
         let _ = std::io::stdout().flush();
     }
     if yes {
@@ -339,7 +343,7 @@ fn confirm(ctx: &Ctx, plan: &RestorePlan, yes: bool) -> Result<()> {
 fn compose(project: &Project, args: &[String]) -> Result<()> {
     let code = docker::run_compose(project, args)?;
     if code != 0 {
-        return Err(crate::error::ChapError::DockerFailed(code).into());
+        return Err(ChapError::DockerFailed(code).into());
     }
     Ok(())
 }
@@ -351,6 +355,14 @@ fn compose(project: &Project, args: &[String]) -> Result<()> {
 /// was restored before it says why the start failed.
 fn start(ctx: &Ctx, project: &Project, report: &RestoreReport) -> Result<()> {
     let restored = restored_line(report);
+    let stopped = || {
+        ChapError::Interrupted(format!(
+            "{restored}, and did not start the deployment; run `chap-devops up` to start it"
+        ))
+    };
+    if interrupt::requested() {
+        return Err(stopped().into());
+    }
     if let Err(why) = crate::commands::docker::preflight(ctx, project, false) {
         // The data steps may have started postgres or dhis2-db, so "nothing
         // was started" is true of the start alone and is left out.
@@ -360,6 +372,9 @@ fn start(ctx: &Ctx, project: &Project, report: &RestoreReport) -> Result<()> {
         ));
     }
     let code = docker::run_compose(project, &["up".to_string(), "-d".to_string()])?;
+    if code != 0 && interrupt::requested() {
+        return Err(stopped().into());
+    }
     if code != 0 {
         return Err(anyhow::anyhow!(
             "{restored}, and `docker compose up -d` exited {code}; fix what the lines above say, \
@@ -367,116 +382,6 @@ fn start(ctx: &Ctx, project: &Project, report: &RestoreReport) -> Result<()> {
         ));
     }
     Ok(())
-}
-
-/// What was restored, in one line: `restored 12 files, the chap_core
-/// database, the data of chapkit-ewars-model`.
-fn restored_line(report: &RestoreReport) -> String {
-    let mut parts = Vec::new();
-    match report.files.len() {
-        0 => {}
-        1 => parts.push("1 file".to_string()),
-        n => parts.push(format!("{n} files")),
-    }
-    if report.database {
-        let name = report
-            .plan
-            .manifest
-            .database
-            .as_ref()
-            .map(|d| d.name.as_str())
-            .unwrap_or("chap-core");
-        parts.push(format!("the {name} database"));
-    }
-    let volumes: Vec<&str> = report
-        .models
-        .iter()
-        .chain(&report.components)
-        .map(String::as_str)
-        .collect();
-    if !volumes.is_empty() {
-        parts.push(format!("the data of {}", volumes.join(", ")));
-    }
-    match parts.is_empty() {
-        true => "restored nothing".to_string(),
-        false => format!("restored {}", parts.join(", ")),
-    }
-}
-
-/// What was restored in one line, the details under `-v`, and the next step.
-fn say(report: &RestoreReport, lines: &mut output::Report) {
-    lines.info(restored_line(report));
-
-    if !report.stopped.is_empty() {
-        lines.hint(format!("stopped {} first", report.stopped.join(", ")));
-    }
-    if !report.files.is_empty() {
-        lines.hint(format!("files: {}", report.files.join(", ")));
-    }
-    if !report.removed_state.is_empty() {
-        lines.hint(format!(
-            "removed {}: the archive has none, so this deployment has none now",
-            report.removed_state.join(", ")
-        ));
-    }
-    if let Some(kept) = &report.env_backup {
-        lines.hint(format!("the previous .env is in {kept}"));
-    }
-    if !report.kept_credentials.is_empty() {
-        lines.hint(format!(
-            "kept this deployment's {} in .env: its database volumes stayed, and they open \
-             only with these values",
-            report.kept_credentials.join(", ")
-        ));
-    }
-    if !report.database_warnings.is_empty() {
-        lines.hint(format!(
-            "pg_restore gave {} warning(s), shown above",
-            report.database_warnings.len()
-        ));
-    }
-    // The plan printed this before the confirmation. A takeover is repeated
-    // as info, because it is the one thing to be sure of afterwards.
-    let identity = backup::identity_line(&report.plan);
-    let identity = identity.trim().trim_start_matches("identity").trim();
-    match (identity.is_empty(), report.plan.adopt_identity) {
-        (true, _) => {}
-        (false, true) => {
-            lines.info(identity);
-        }
-        (false, false) => {
-            lines.hint(identity);
-        }
-    }
-    for other in &report.plan.shared_with {
-        lines.warning(crate::known::shared_name_line(
-            &report.plan.compose_project,
-            other,
-        ));
-    }
-    match report.started {
-        true => lines
-            .info("the deployment is starting")
-            .hint("`chap-devops status` shows when it answers"),
-        false => lines.info("run `chap-devops up` to apply"),
-    };
-    if loaded_dhis2_dump(report) {
-        lines.info(DHIS2_ANALYTICS_LINE);
-    }
-}
-
-/// The next step after a DHIS2 database came back from its dump, which has
-/// no analytics tables.
-const DHIS2_ANALYTICS_LINE: &str = "the DHIS2 dump has no analytics tables; when DHIS2 \
-     answers, run `chap-devops dhis2 analytics` to make them again";
-
-/// Whether this restore loaded a DHIS2 database from a `pg_dump`.
-fn loaded_dhis2_dump(report: &RestoreReport) -> bool {
-    report
-        .plan
-        .components
-        .iter()
-        .any(|part| part.dump && report.components.contains(&part.service))
 }
 
 #[cfg(test)]

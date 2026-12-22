@@ -99,8 +99,8 @@ pub(crate) const CHAP_RELEASES: &[(&str, &str)] = &[
     ("v2.3.0", "2026-09-11T09:20:41Z"),
 ];
 
-/// The day the hub's `dev` branch was last committed to.
-pub(crate) const DEV_COMMITTED: &str = "2026-09-24T08:15:00Z";
+/// The day a branch of the hub was last committed to.
+pub(crate) const BRANCH_COMMITTED: &str = "2026-09-24T08:15:00Z";
 
 /// chap-core's `compose.ghcr.yml` as the hub publishes it at one ref.
 ///
@@ -176,6 +176,15 @@ impl Hub {
     pub(crate) fn advanced(self) -> Hub {
         Hub {
             published: vec![NEW_TAG.to_string(), OLD_TAG.to_string()],
+            ..self
+        }
+    }
+
+    /// The same, with `count` commits on the branch and no image of any.
+    pub(crate) fn never_built(self, count: usize) -> Hub {
+        Hub {
+            commits: (0..count).map(|n| format!("{n:040x}")).rev().collect(),
+            published: Vec::new(),
             ..self
         }
     }
@@ -483,12 +492,12 @@ impl Hub {
                 200,
                 json,
                 format!(
-                    r#"[{{"sha":"{NEW_SHA}","commit":{{"committer":{{"date":"{DEV_COMMITTED}"}}}}}}]"#
+                    r#"[{{"sha":"{NEW_SHA}","commit":{{"committer":{{"date":"{BRANCH_COMMITTED}"}}}}}}]"#
                 ),
             ));
         }
         // The raw host: `/<repo>/<ref>/compose.ghcr.yml`. Every release and
-        // the two branches publish one; anything else is a 404, which is what
+        // the two moving tags publish one; anything else is a 404, which is what
         // a tag that was never built looks like.
         let reference = path
             .strip_prefix(&format!("/{REPO}/"))?

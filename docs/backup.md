@@ -93,7 +93,14 @@ in the manifest. A read that fails - the busybox image cannot be pulled, tar
 errors out - is different: the archive is still written, for what it does
 hold, and the volume is recorded as failed in the manifest, but `backup
 create` exits non-zero and names what it could not read, so a cron job or a
-script does not take a partial backup for a whole one.
+script does not take a partial backup for a whole one. The same applies when
+Docker does not answer: chap-devops then does not know that a volume is missing or
+that a service is stopped, so it does not read the data and says why:
+
+```text
+error: /srv/ogs/chap-devops-backup-ogs-20261012-113057.tar.gz was written without the data of ogs_data; fix what stopped the read, then run `chap-devops backup create` again
+  caused by: ogs_data: docker is not answering, so the ogs_data volume was not read
+```
 
 Component data is read through a throwaway `busybox` container instead: no
 component one-shot - `s3-init`, `dhis2-dump`, `dhis2-prep` - mounts a volume
@@ -192,10 +199,18 @@ warning: ogs is paused while chap-devops copies 3.1 GB of `mychap_ogs_data`, and
 ```
 
 Two things to know about the pause. Docker cannot run a health check on a
-frozen container, so a paused service is reported unhealthy until its next
-probe succeeds - up to one health check interval (30 seconds for the services
-here) after the backup, `chap-devops status` and `docker compose ps` may still say
-so about a service that is fine. And a `chap-devops backup create` that is killed
+frozen container, so it marks a paused service unhealthy until its next health
+check, up to 30 seconds after the pause. A `chap-devops up` in that time would
+fail with `dependency failed to start`. So `backup create` waits, after the
+archive is written, until each service that was healthy before is healthy
+again:
+
+```text
+waiting for the next health check of s3, which Docker marks unhealthy after the pause
+```
+
+The wait ends after 60 seconds, with a warning that names the services. A
+Ctrl-C in that time ends only the wait: the archive is complete. And a `chap-devops backup create` that is killed
 outright cannot unpause what it paused; `chap-devops docker run -- unpause SERVICE`
 lets it go.
 
@@ -206,8 +221,9 @@ place only once tar has finished. The staging directory is removed afterwards,
 also when the backup fails. A failure halfway leaves no half-written archive,
 and any archive already at that path - last night's, say - exactly as it was.
 
-Ctrl-C removes the staging directory too. A staging directory that a killed
-run left behind is removed by the next `chap-devops backup create`: each one holds a
+Ctrl-C removes the staging directory too, in a backup and in a restore. A
+staging directory that a killed run left behind is removed by the next
+`chap-devops backup create` or `chap-devops backup restore`: each one holds a
 lock in `.chap-devops/tmp/<kind>-<pid>.lock`, and a staging directory whose lock no
 run holds is a leftover.
 
@@ -244,6 +260,16 @@ stop, and asks. `--yes` answers in advance; without a terminal to ask at and
 without `--yes` it refuses rather than guessing. Nothing is touched before the
 plan has been printed and confirmed.
 
+The restore stops before it changes anything when it cannot be sure of the
+result:
+
+- Docker does not say which services run, for example because a compose file is
+  missing. A volume must not be emptied while its service runs. Start Docker,
+  or write the compose file again with `chap-devops sync`.
+- The archive does not hold something that its manifest lists. The error names
+  what is missing and, for data, the option that leaves it out.
+- The archive lists a name that `chap-devops backup create` does not write.
+
 Then, in order:
 
 1. `docker compose stop chap worker <models> <components>`, only the services
@@ -252,11 +278,14 @@ Then, in order:
    the compose files from the `.chap-devops/` that just arrived. A
    `.chap-devops/models.yaml`, `.chap-devops/models-manual.yaml` or `.chap-devops/components.yaml`
    the archive does not carry is removed here rather than kept: the deployment
-   the backup came from had none, and keeping this one's would mix the two. A
+   the backup came from had none, and keeping this one's would mix the two. The
+   `removes` line of the plan names each one, and no copy is kept. A
    path in the archive's manifest that leads outside the project directory,
    or a compose file name in the restored `.chap-devops/` that does, stops the
    restore before anything is written. A `.env` that differs
-   from the one in the archive is kept as `.env.before-restore`. The database
+   from the one in the archive is kept as `.env.before-restore`. If that file is
+   there already, the copy gets the name `.env.before-restore-2`, then `-3`, and
+   so on: a copy is never replaced. The database
    credentials in it stay this deployment's: `POSTGRES_USER`,
    `POSTGRES_PASSWORD`, `POSTGRES_DB`, `CHAP_DATABASE_URL` and
    `DHIS2_DB_PASSWORD`. A role and its password live in the database volume,
@@ -361,6 +390,24 @@ the database was restored, and neither the model volumes nor
 common case - the wrong credentials, a postgres that is not up yet - fails
 before anything has been dropped, with the error PostgreSQL actually gave.
 
+### When the restore does not finish
+
+A step that fails stops the restore. The error says what is restored, what can
+be half-written and which services do not run:
+
+```text
+error: the restore did not finish: restored 11 files; the chap_core database may be incomplete; chap, worker were stopped and do not run; fix the cause, then run `chap-devops backup restore` again
+  caused by: pg_restore failed (exit 1): could not execute query: ERROR:  out of shared memory
+```
+
+The restore can run again from the start: it replaces the same files, database
+and volumes.
+
+A Ctrl-C stops the restore at the next step, with the same line and exit code
+130. chap-devops removes the staging directory and the `busybox` container that
+wrote to a component volume. A second Ctrl-C stops chap-devops at once, with no
+message.
+
 ### Whose deployment it becomes
 
 A restore never takes the archive's compose project name. That name is what
@@ -434,8 +481,18 @@ machine, and should answer to its name again. The plan says so:
 
 ```text
   identity    compose project chapx-31ab52, taken over from the archive (--adopt-identity)
+  leaves      the containers and volumes of chapy-8df379, if it has any, stay in Docker, and this directory does not name them any more
   shared      /srv/chapx also records the compose project name chapx-31ab52, so the two directories use the same containers and volumes; use only one of them, or remove /srv/chapx
 ```
+
+The `leaves` line is about the name that this deployment had before. The
+restore stops all its containers first, and not only the services of step 1.
+To delete them and their data, run `docker compose -p chapy-8df379 down`, then
+`chap-devops cleanup`.
+
+If containers of the archive's name run on this machine, the restore stops
+before it changes anything, because it would replace their data while they use
+it. The error names the `docker compose -p chapx-31ab52 stop` that stops them.
 
 On the same machine, the old directory then has the same compose project name.
 The `shared` line is in the plan only when the old directory is still there,

@@ -13,13 +13,15 @@
 
 mod config;
 mod env;
+mod old_ogs;
 
 pub use config::{
-    KeyEdit, dhis2_config_path, has_config_key, read_only_value, set_read_only, write_dhis2_config,
-    write_ogs_config,
+    KeyEdit, dhis2_config_path, has_config_key, is_read_only, own_storage_warning, read_only_value,
+    set_read_only, write_dhis2_config, write_ogs_config,
 };
 pub(crate) use env::append_env_pins;
 pub use env::{EnvTag, refresh_env_pin, set_env_chap_tag};
+pub use old_ogs::{old_ogs_tag, old_ogs_warning};
 
 use crate::components::{DHIS2_COMPOSE, OGS_COMPOSE, S3_COMPOSE};
 use crate::compose::overrides;
@@ -73,6 +75,14 @@ impl SyncReport {
             self.removed.len()
         )
     }
+}
+
+/// The warning for an enabled model that the registry does not list.
+pub fn unlisted_warning(id: &str) -> String {
+    format!(
+        "{id} is enabled but not in the registry; its overlay header names the image in place \
+         of the repository"
+    )
 }
 
 /// Render every enabled model's overlay and the umbrella from the project
@@ -237,10 +247,7 @@ pub fn sync(project: &mut Project, registry: &Registry, check: bool) -> Result<S
         let mut spec = match registry.get(id) {
             Some(m) => OverlaySpec::from_enabled(id, model, m),
             None => {
-                report.warnings.push(format!(
-                    "{id} is enabled but not in the registry; its overlay header \
-                     names the image in place of the repository"
-                ));
+                report.warnings.push(unlisted_warning(id));
                 OverlaySpec::from_enabled_without_registry(id, model)
             }
         };
@@ -289,6 +296,8 @@ pub fn sync(project: &mut Project, registry: &Registry, check: bool) -> Result<S
         MARKETPLACE_COMPOSE.to_string(),
         render_umbrella(&overlays, project_name.as_deref()),
     ));
+
+    report.warnings.extend(old_ogs_warning(project));
 
     // Two outputs of one name would be one file, the second written over the
     // first; refused before anything is written.
@@ -389,7 +398,20 @@ pub fn sync(project: &mut Project, registry: &Registry, check: bool) -> Result<S
     // The `-f` list follows the components: an enabled component puts its
     // files in the list, and a disabled one takes them out.
     project.state.compose_files = compose_files_for(&components);
-    project.state.rendered_files = desired.into_iter().map(|(f, _)| f).collect();
+    // A base file that was left as it is stays ours: `components disable
+    // chap-core` has to remove it later.
+    let kept = (components.chap_core.enabled
+        && !wanted.contains(BASE_COMPOSE)
+        && project
+            .state
+            .rendered_files
+            .iter()
+            .any(|f| f == BASE_COMPOSE))
+    .then(|| BASE_COMPOSE.to_string());
+    project.state.rendered_files = kept
+        .into_iter()
+        .chain(desired.into_iter().map(|(f, _)| f))
+        .collect();
     project.save()?;
     Ok(report)
 }
@@ -418,14 +440,15 @@ fn base_compose(project: &Project) -> (Option<String>, Vec<String>) {
             Err(_) => (
                 None,
                 vec![format!(
-                    "{} is missing, so {BASE_COMPOSE} is left as it is; check the chap-core \
-                     checkout is still at {path}, or re-run `chap-devops init --force --source PATH`",
+                    "{} is missing, so {BASE_COMPOSE} is left as it is; put the chap-core checkout \
+                     back at {path}, or set its new path in `chap_compose_source` in \
+                     `.chap-devops/project.yaml`",
                     file.display()
                 )],
             ),
         };
     }
-    let ComposeSource::Fetched { tag, sha256, .. } = &project.state.chap_compose_source else {
+    let ComposeSource::Fetched { tag, sha256, url } = &project.state.chap_compose_source else {
         return (Some(embedded()), Vec::new());
     };
 
@@ -440,8 +463,8 @@ fn base_compose(project: &Project) -> (Option<String>, Vec<String>) {
         return (
             None,
             vec![format!(
-                ".chap-devops/{name} is missing, so {BASE_COMPOSE} is left as it is; \
-                 re-run `chap-devops init --force --chap-tag {tag}` to fetch it again"
+                "`.chap-devops/{name}` is missing, so {BASE_COMPOSE} is left as it is; \
+                 download {url} to that file"
             )],
         );
     };

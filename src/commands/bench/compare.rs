@@ -55,8 +55,43 @@ pub fn child_args(args: &[String]) -> Vec<String> {
     out
 }
 
-/// Run this `bench` again with `extra`, and give its `--json` result.
-pub fn child(extra: &[String]) -> std::result::Result<Value, String> {
+/// What one run of a series gave.
+pub struct Child {
+    /// Its `--json` result.
+    pub value: Value,
+    /// Whether it exited with 0.
+    pub passed: bool,
+}
+
+/// The warnings of the runs, each with the name of its run in front.
+pub fn warnings<'a>(runs: impl Iterator<Item = (String, &'a Child)>) -> Vec<String> {
+    runs.flat_map(|(name, run)| {
+        run.value["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|m| m["level"] == "warning")
+            .filter_map(|m| m["text"].as_str())
+            .map(|text| format!("{name}: {text}"))
+            .collect::<Vec<_>>()
+    })
+    .collect()
+}
+
+/// End the process with the exit code of a series: Ctrl-C first, then 1 when
+/// a part of it failed.
+pub fn exit(stopped: bool, failed: bool) -> Result<()> {
+    if stopped {
+        std::process::exit(crate::interrupt::EXIT_CODE);
+    }
+    if failed {
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+/// Run this `bench` again with `extra`.
+pub fn child(extra: &[String]) -> std::result::Result<Child, String> {
     let exe = std::env::current_exe()
         .map_err(|e| format!("could not find this chap-devops binary to run again: {e}"))?;
     let argv: Vec<String> = std::env::args().skip(1).collect();
@@ -67,12 +102,16 @@ pub fn child(extra: &[String]) -> std::result::Result<Value, String> {
         .stderr(std::process::Stdio::inherit())
         .output()
         .map_err(|e| format!("could not run `chap-devops bench` again: {e}"))?;
-    serde_json::from_slice::<Value>(&out.stdout).map_err(|_| {
-        format!(
+    match serde_json::from_slice::<Value>(&out.stdout) {
+        Ok(value) => Ok(Child {
+            value,
+            passed: out.status.success(),
+        }),
+        Err(_) => Err(format!(
             "it gave no result (exit code {})",
             out.status.code().unwrap_or(-1)
-        )
-    })
+        )),
+    }
 }
 
 pub fn run(ctx: &Ctx, args: &BenchArgs, local: bool) -> Result<()> {
@@ -89,13 +128,19 @@ pub fn run(ctx: &Ctx, args: &BenchArgs, local: bool) -> Result<()> {
     for &count in &args.workers {
         super::super::workers::check(&project, count)?;
     }
+    super::super::workers::require_running(&project)?;
     let before = super::super::workers::configured(&project);
 
-    let mut runs: Vec<(u32, usize, Value)> = Vec::new();
+    // From here on, Ctrl-C ends the series, and the count is set back.
+    crate::interrupt::install();
+    let mut runs: Vec<(u32, usize, Child)> = Vec::new();
     let mut failed = None;
     for &count in &args.workers {
+        if crate::interrupt::requested() {
+            break;
+        }
         let running = match super::super::workers::set_workers(ctx, &project, count) {
-            Ok(n) => n,
+            Ok(set) => set.running,
             Err(e) => {
                 failed = Some(e);
                 break;
@@ -107,12 +152,16 @@ pub fn run(ctx: &Ctx, args: &BenchArgs, local: bool) -> Result<()> {
             ));
             break;
         }
+        if crate::interrupt::requested() {
+            break;
+        }
         crate::output::notice(&format!(
             "timing with {running} API worker{}",
             super::super::workers::plural(running)
         ));
         match child(&[]) {
-            Ok(value) => runs.push((count, running, value)),
+            Ok(run) => runs.push((count, running, run)),
+            Err(_) if crate::interrupt::requested() => break,
             Err(why) => {
                 failed = Some(anyhow::anyhow!(
                     "the run with {count} API workers failed: {why}; run it alone with \
@@ -121,20 +170,18 @@ pub fn run(ctx: &Ctx, args: &BenchArgs, local: bool) -> Result<()> {
                 break;
             }
         }
-        if crate::interrupt::requested() {
-            break;
-        }
     }
+    let stopped = crate::interrupt::requested();
     let restored = super::super::workers::set_workers(ctx, &project, before);
 
     if !ctx.out.json && !runs.is_empty() {
         let headers: Vec<String> = runs.iter().map(|(c, ..)| format!("{c} WORKERS")).collect();
-        let values: Vec<Value> = runs.iter().map(|(.., v)| v.clone()).collect();
-        print!("{}", table(ctx, &headers, &values));
+        let values: Vec<Value> = runs.iter().map(|(.., r)| r.value.clone()).collect();
+        crate::output::print_text(&table(ctx, &headers, &values))?;
     }
     let value = serde_json::json!({
-        "runs": runs.iter().map(|(count, running, value)| serde_json::json!({
-            "api_workers": count, "running": running, "result": value,
+        "runs": runs.iter().map(|(count, running, run)| serde_json::json!({
+            "api_workers": count, "running": running, "result": run.value,
         })).collect::<Vec<_>>(),
         "restored_api_workers": before,
         "fresh_database": fresh,
@@ -142,7 +189,7 @@ pub fn run(ctx: &Ctx, args: &BenchArgs, local: bool) -> Result<()> {
     ctx.out.report(&value, |lines| {
         let counts: Vec<String> = runs.iter().map(|(c, ..)| c.to_string()).collect();
         lines.info(format!(
-            "ran the same bench with {} of {} API worker counts ({}){}; set back to {before}",
+            "ran the same bench with {} of {} API worker counts ({}){}{}",
             runs.len(),
             args.workers.len(),
             counts.join(", "),
@@ -150,8 +197,21 @@ pub fn run(ctx: &Ctx, args: &BenchArgs, local: bool) -> Result<()> {
                 ", each on an empty database"
             } else {
                 ""
+            },
+            match &restored {
+                Ok(_) => format!("; set back to {before}"),
+                Err(_) => String::new(),
             }
         ));
+        for warning in warnings(runs.iter().map(|(c, n, r)| {
+            let name = format!("{c} API worker{}", super::super::workers::plural(*n));
+            (name, r)
+        })) {
+            lines.warning(warning);
+        }
+        if stopped {
+            lines.warning("stopped by Ctrl-C");
+        }
         if let Some(e) = &failed {
             lines.warning(e.to_string());
         }
@@ -161,10 +221,11 @@ pub fn run(ctx: &Ctx, args: &BenchArgs, local: bool) -> Result<()> {
             ));
         }
     })?;
-    if failed.is_some() {
-        std::process::exit(1);
-    }
-    Ok(())
+    let every_run_passed = runs.iter().all(|(.., r)| r.passed);
+    exit(
+        stopped,
+        failed.is_some() || restored.is_err() || !every_run_passed,
+    )
 }
 
 /// One row for each number the runs share, one column for each run.
@@ -213,7 +274,11 @@ pub fn rows(runs: &[Value]) -> Vec<(String, Vec<Option<f64>>)> {
                 .flatten()
                 .filter_map(|b| b["seconds"].as_f64())
                 .fold(None, |m: Option<f64>, s| Some(m.map_or(s, |m| m.max(s))));
-            add("slowest job".to_string(), at, slowest.map(|s| s * 1000.0));
+            add(
+                "slowest job, queue + run".to_string(),
+                at,
+                slowest.map(|s| s * 1000.0),
+            );
         }
         add("whole run".to_string(), at, secs("seconds"));
     }

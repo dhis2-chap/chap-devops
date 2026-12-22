@@ -48,7 +48,8 @@ volume stays, so the next run starts with the model's trained state. `--rm`
 removes the data volume too, and the group when it has no model left
 (`removed group default`), as `chap-devops stop --purge` does. A second Ctrl-C exits at once. A model that ran
 before the command is not stopped: Ctrl-C then stops only the log. With
-`--no-wait`, you watch the model start in its log. `--json` always returns.
+`--no-wait`, you watch the model start in its log. `-a` and `--json` together are
+refused, because `--json` prints one document and returns.
 
 **Ctrl-C during the start**, with or without `-a`, takes back out what the start
 put in: a model that this run enabled goes back out of the group, as after a
@@ -183,6 +184,14 @@ deployment, `run` publishes as that deployment does. See
 state `chap-devops status` would give it: `up` when its `/health` answers,
 `running, not answering` while it starts or when it failed to,
 `not running` when its container is gone.
+
+If docker cannot be asked, the state is `unknown`, and a warning gives the
+reason. The same applies to one group that docker refuses. A group whose files
+cannot be read gets a warning, and the other groups are listed:
+
+```text
+warning: could not ask docker about the models: `docker compose ps --format json` did not answer within 30 seconds
+```
 
 When it finds no model, `chap-devops ps` says where it looked:
 

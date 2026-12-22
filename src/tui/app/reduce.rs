@@ -1,8 +1,8 @@
 //! The reducer's per-mode halves, and moving about the list.
 
 use super::{
-    Action, App, CHANNELS, DISCARDED_HINT, Mode, NOTHING_TO_DISCARD_HINT, Outcome, PAGE_JUMP, Page,
-    PortWant,
+    Action, App, CHANNELS, DISCARDED_HINT, Mode, NOTHING_TO_DISCARD_HINT, NOTHING_TO_SAVE_HINT,
+    Outcome, PAGE_JUMP, Page, PortWant,
 };
 use crate::components::Component;
 use crate::registry::Model;
@@ -163,6 +163,10 @@ impl App<'_> {
                 self.filter.pop();
                 self.refilter();
             }
+            Action::FilterClear => {
+                self.filter.clear();
+                self.refilter();
+            }
             Action::FilterDone => self.mode = Mode::Browse,
             Action::FilterCancel => {
                 self.filter.clear();
@@ -200,7 +204,8 @@ impl App<'_> {
             Action::ChannelPrompt if self.selected_component() == Component::Dhis2 => {
                 self.open_dhis2_version_prompt()
             }
-            // Nor is a component filtered or hidden: three rows need neither.
+            // Nor is a component filtered or hidden: a handful of rows needs
+            // neither.
             Action::ToggleStarters if self.page == Page::Models => {
                 self.show_starters = !self.show_starters;
                 self.refilter();
@@ -241,10 +246,20 @@ impl App<'_> {
             Action::ImageRef if self.page == Page::Models => self.show_image_ref(),
             Action::Configs => self.open_configs(),
             Action::Help => self.mode = Mode::Help,
-            Action::Save => return Some(Outcome::Save),
+            Action::Save => return self.save(),
             Action::Quit => return self.quit(),
             _ => {}
         }
+        None
+    }
+
+    /// Hand the changes over, or say that there are none: a save closes the
+    /// browser, and one that writes nothing has no reason to.
+    pub(super) fn save(&mut self) -> Option<Outcome> {
+        if self.has_changes() {
+            return Some(Outcome::Save);
+        }
+        self.message = Some(NOTHING_TO_SAVE_HINT.to_string());
         None
     }
 

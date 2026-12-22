@@ -117,6 +117,36 @@ fn a_run_with_no_summary_block_reads_as_nothing_at_all() {
     assert!(parse_summary("Trainings completed:   1\n").is_none());
 }
 
+/// chapkit stops before its summary when it cannot make a config, and then
+/// the `[FAILED]` line is the only reason there is.
+#[test]
+fn a_run_that_stops_before_the_summary_still_has_a_reason() {
+    let text = concat!(
+        "  [OK] healthy\n",
+        "  [FAILED] Failed to create config: ",
+        r#"{"type":"urn:servicekit:error:validation-failed","title":"Validation Error","#,
+        r#""status":422,"detail":"Request validation failed","errors":[{"type":"#,
+        r#""string_pattern_mismatch","loc":["body","data","region"],"#,
+        r#""msg":"String should match pattern '^[a-z]+$'"}]}"#,
+        "\n",
+    );
+    assert_eq!(
+        failure_in(text).as_deref(),
+        Some("config: `region`: String should match pattern '^[a-z]+$'")
+    );
+    // A body with no field list has a `detail`, and a plain text is itself.
+    assert_eq!(
+        failure_in(r#"[FAILED] Failed to create config: {"detail":"the store is full"}"#)
+            .as_deref(),
+        Some("config: the store is full")
+    );
+    assert_eq!(
+        failure_in("[FAILED] Failed to create config: Internal Server Error").as_deref(),
+        Some("config: Internal Server Error")
+    );
+    assert_eq!(failure_in("Traceback (most recent call last):\n"), None);
+}
+
 #[test]
 fn an_image_without_chapkit_is_told_apart_from_a_model_that_failed() {
     // `docker compose exec` with nothing to exec.
@@ -445,10 +475,17 @@ fn the_scores_cell_is_three_of_the_fourteen_chap_core_reports() {
         "coverage_10_90": 0.6,
         "rmse": 34.88,
     });
-    assert_eq!(metrics_cell(&metrics), "crps 20.0  mae 29.0  rmse 34.9");
-    // Only the ones that are there, and something honest when none are.
-    assert_eq!(metrics_cell(&serde_json::json!({"mae": 1.0})), "mae 1.0");
-    assert_eq!(metrics_cell(&serde_json::json!({})), "no scores reported");
+    assert_eq!(
+        metrics_cell(&metrics).as_deref(),
+        Some("crps 20.0  mae 29.0  rmse 34.9")
+    );
+    // Only the ones that are there, and nothing when none is a number.
+    assert_eq!(
+        metrics_cell(&serde_json::json!({"mae": 1.0, "crps": null})).as_deref(),
+        Some("mae 1.0")
+    );
+    assert_eq!(metrics_cell(&serde_json::json!({})), None);
+    assert_eq!(metrics_cell(&serde_json::json!({"crps": null})), None);
 }
 
 #[test]

@@ -1,6 +1,7 @@
 //! Named volumes: listing a deployment's, measuring and removing them.
 
-use super::{compose_args, docker_capture, first_stderr_line, trace_command};
+use super::failure::first_stderr_line;
+use super::{compose_args, docker_capture, trace_command};
 use crate::project::Project;
 use std::collections::BTreeMap;
 use std::process::{Command, Stdio};
@@ -45,8 +46,8 @@ pub fn volume_names_with_prefix(prefix: &str) -> Vec<String> {
 /// whether or not a compose file still declares them: a model stopped
 /// earlier took its overlay, and so its volume's only trace, with it.
 ///
-/// Best-effort: an empty list when docker could not be asked.
-pub fn volume_names_of_project(name: &str) -> Vec<String> {
+/// `None` when docker could not be asked, which is not the same as no volumes.
+pub fn volumes_of_project(name: &str) -> Option<Vec<String>> {
     let args = vec![
         "volume".to_string(),
         "ls".to_string(),
@@ -55,14 +56,20 @@ pub fn volume_names_of_project(name: &str) -> Vec<String> {
         "--format".to_string(),
         "{{.Name}}".to_string(),
     ];
-    let Some(text) = docker_capture(&args) else {
-        return Vec::new();
-    };
-    text.lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .map(str::to_string)
-        .collect()
+    let text = docker_capture(&args)?;
+    Some(
+        text.lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(str::to_string)
+            .collect(),
+    )
+}
+
+/// [`volumes_of_project`] for the callers that only list what docker answers:
+/// an empty list when it could not be asked.
+pub fn volume_names_of_project(name: &str) -> Vec<String> {
+    volumes_of_project(name).unwrap_or_default()
 }
 
 /// The same volumes, each with the time docker created it.
@@ -186,7 +193,7 @@ pub fn ogs_data_bytes(project: &Project) -> Option<u64> {
 /// behind: a size nobody can get is not worth a word on stdout, and it is
 /// worth one under `-v`.
 fn du_bytes(args: &[&str], what: &str) -> Option<u64> {
-    let outcome = crate::commands::doctor::run_bounded("docker", args, SIZE_TIMEOUT);
+    let outcome = super::run_bounded("docker", args, SIZE_TIMEOUT);
     if !outcome.succeeded() {
         crate::output::verbose(&format!("  no size for {what}: {}", outcome.stderr()));
         return None;
@@ -207,21 +214,33 @@ pub fn parse_du_kilobytes(text: &str) -> Option<u64> {
         .map(|kb| kb.saturating_mul(1024))
 }
 
-/// Whether a named docker volume exists.
+/// Whether a named docker volume exists, or `None` when docker could not be
+/// asked. For the callers that act on "it is not there".
+///
+/// `docker volume inspect` fails in the same way for a volume that is not
+/// there and for a docker that does not answer, so a failure is followed by
+/// the list of volumes, which only the second one fails.
+pub fn volume_found(name: &str) -> Option<bool> {
+    if volume_exists(name) {
+        return Some(true);
+    }
+    let args = [
+        "volume",
+        "ls",
+        "--filter",
+        &format!("name={name}"),
+        "--format",
+        "{{.Name}}",
+    ]
+    .map(str::to_string);
+    docker_capture(&args).map(|text| text.lines().any(|line| line.trim() == name))
+}
+
+/// Whether a named docker volume exists. `false` when docker could not be
+/// asked too: see [`volume_found`] for a caller to which that matters.
 pub fn volume_exists(name: &str) -> bool {
-    trace_command(&[
-        "volume".to_string(),
-        "inspect".to_string(),
-        name.to_string(),
-    ]);
-    Command::new("docker")
-        .args(["volume", "inspect", name])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+    let args = ["volume", "inspect", name].map(str::to_string);
+    super::docker_query(&args).is_some_and(|out| out.ok)
 }
 
 /// Copy the contents of the volume `from` into a new volume `to` of the
@@ -273,6 +292,28 @@ pub fn copy_volume(from: &str, to: &str, project: &str) -> crate::error::Result<
     Ok(())
 }
 
+/// Why docker answers no question here, or `None` when its daemon answers.
+fn daemon_problem() -> Option<String> {
+    let args = ["version", "--format", "{{.Server.Version}}"].map(str::to_string);
+    trace_command(&args);
+    let limit = super::deadline::query_limit();
+    match super::deadline::output_within(Command::new("docker").args(&args), limit) {
+        Ok(None) => Some(format!(
+            "docker did not answer within {} seconds",
+            limit.as_secs()
+        )),
+        Ok(Some(out)) if out.status.success() => None,
+        Ok(Some(out)) => Some(
+            first_stderr_line(&String::from_utf8_lossy(&out.stderr))
+                .unwrap_or_else(|| "the docker daemon does not answer".to_string()),
+        ),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            Some("`docker` was not found on PATH".to_string())
+        }
+        Err(err) => Some(err.to_string()),
+    }
+}
+
 /// What became of one `docker volume rm`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Removal {
@@ -293,11 +334,17 @@ pub enum Removal {
 /// difference between "there was nothing to remove" and "it would not go" is
 /// the whole of what the caller reports.
 ///
-/// [`Removal::Refused`] where docker could not be run at all, so a machine
-/// with no daemon is told why rather than told the volume is gone.
+/// [`Removal::Refused`] where docker could not be asked at all, so a machine
+/// with no docker or no daemon is told why rather than told the volume is
+/// gone.
 pub fn remove_volume(name: &str) -> Removal {
-    if !volume_exists(name) {
-        return Removal::NotFound;
+    match volume_found(name) {
+        Some(true) => {}
+        Some(false) => return Removal::NotFound,
+        None => {
+            let why = daemon_problem();
+            return Removal::Refused(why.unwrap_or_else(|| "docker is not answering".to_string()));
+        }
     }
     let args = ["volume".to_string(), "rm".to_string(), name.to_string()];
     trace_command(&args);

@@ -33,7 +33,7 @@ impl App<'_> {
     /// published - which is the one the footer then names.
     pub(super) fn open_component(&mut self) {
         let component = self.selected_component();
-        let recorded = crate::open::resolve(component, &self.initial_components, &self.api_base());
+        let recorded = crate::open::resolve(component, &self.initial_components, &self.api_url);
         // A component this session turned on has no compose file yet, so its
         // address belongs to nothing: that is a different answer from a
         // component the deployment simply does not have.
@@ -53,16 +53,6 @@ impl App<'_> {
             Openable::NoWeb => self.message = Some(crate::open::NO_WEB_INTERFACE.to_string()),
             Openable::Off => self.message = Some(OPEN_NEEDS_COMPONENT.to_string()),
         }
-    }
-
-    /// Where chap-core's API is reached from this machine, as this browser knows
-    /// it.
-    ///
-    /// The recorded API port, which is exactly what the REACH column prints:
-    /// the browser reads no `.env`, so a `CHAP_API_PORT` or `CHAP_ROOT_PATH`
-    /// written there is `chap-devops open`'s to honour and not this page's.
-    fn api_base(&self) -> String {
-        format!("http://localhost:{}", self.api_port)
     }
 
     /// Put the selected model's image reference on the status line, where it

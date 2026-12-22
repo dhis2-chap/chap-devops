@@ -6,8 +6,8 @@ use crate::cli::{ComponentsEnableArgs, OgsConfigArgs};
 use crate::commands::Ctx;
 use crate::components::{
     Component, Components, DHIS2_COMPOSE, DHIS2_CONNECT_NOTE, DHIS2_FIRST_START_NOTE,
-    DHIS2_TAG_ENV_VAR, OGS_DATA_SOURCE_ENV_VARS, OGS_DATA_SOURCE_NOTE, S3_OPTION_NOTE,
-    S3_TAKES_OGS_NOTE, S3_WITHOUT_OGS_NOTE, dhis2_seed_note,
+    DHIS2_TAG_ENV_VAR, OGS_CONFIG_FILE, OGS_DATA_SOURCE_ENV_VARS, OGS_DATA_SOURCE_NOTE, OGS_DIR,
+    S3_OPTION_NOTE, S3_TAKES_OGS_NOTE, S3_WITHOUT_OGS_NOTE, dhis2_seed_note,
 };
 use crate::compose::spec::{Dhis2ConfigSpec, OgsConfigRequest};
 use crate::compose::sync::{KeyEdit, sync, write_dhis2_config, write_ogs_config};
@@ -93,16 +93,16 @@ pub fn enable(ctx: &Ctx, args: &ComponentsEnableArgs) -> Result<()> {
             ))),
             // Values were given for a file that is already there. Silently
             // discarding them would be the worst of the three answers.
-            None if asked_for => notes.push(Note::warning(format!(
-                "{} is already there, so the --ogs-* values were not used; edit that file \
-                 instead, or delete it and enable ogs again",
-                label(&project, &project.ogs_config_path())
-            ))),
+            None if asked_for => notes.push(Note::warning(ogs_values_unused())),
             None => {}
         }
         // And the read-only switch after it, so a component enabled and set
         // read-only in one command edits the file this run just scaffolded.
-        match set_read_only(&mut project, args)? {
+        let wanted = (args.read_only || args.read_write).then_some(args.read_only);
+        match wanted
+            .map(|wanted| set_read_only(&mut project, wanted))
+            .transpose()?
+        {
             // The flag did nothing, and the reader has to edit the block.
             Some((KeyEdit::Kept, text)) => notes.push(Note::warning(text)),
             // A hint for now; the line is settled once the run knows whether
@@ -157,8 +157,13 @@ pub fn enable(ctx: &Ctx, args: &ComponentsEnableArgs) -> Result<()> {
         notes.push(Note::hint(S3_WITHOUT_OGS_NOTE));
     }
     // The store taking over `catalog/` from a running OGS hides the datasets
-    // already in its data folder, so that is a warning.
-    if component == Component::S3 && !before.s3.enabled && before.ogs.enabled {
+    // already in its data folder, so that is a warning. It takes nothing over
+    // from an OGS with a `storage` value of the operator's own.
+    if matches!(component, Component::Ogs | Component::S3)
+        && let Some(line) = crate::compose::sync::own_storage_warning(&project)
+    {
+        notes.push(Note::warning(line));
+    } else if component == Component::S3 && !before.s3.enabled && before.ogs.enabled {
         notes.push(Note::warning(S3_TAKES_OGS_NOTE));
     }
     // `components disable chap-core` gave each model a host port, and this
@@ -176,8 +181,8 @@ pub fn enable(ctx: &Ctx, args: &ComponentsEnableArgs) -> Result<()> {
         && project.state.chap_compose_source == crate::project::ComposeSource::Embedded
     {
         notes.push(Note::hint(format!(
-            "compose.yml is rendered from the chap-core compose file built into chap-devops, at tag \
-             `{}`; `chap-devops update --pin-chap-core` moves it to the newest release",
+            "compose.yml is rendered from the chap-core compose file built into chap-devops; \
+             `chap-devops update` gets the one of `{}`",
             project.state.chap_image_tag
         )));
     }
@@ -427,6 +432,15 @@ pub fn request(args: &OgsConfigArgs) -> OgsConfigRequest {
     }
 }
 
+/// The warning for `--ogs-*` values that an instance config already there
+/// kept out.
+pub fn ogs_values_unused() -> String {
+    format!(
+        "{OGS_DIR}/{OGS_CONFIG_FILE} is already there, so the --ogs-* values were not used; edit \
+         that file instead, or delete it and run this again"
+    )
+}
+
 /// Record a host port for a component that can publish one, or `None` to take
 /// the published port away and leave it on the compose network.
 pub(super) fn set_port(
@@ -505,25 +519,13 @@ pub(super) fn base_url_line(before: &Option<String>, after: &Option<String>) -> 
     })
 }
 
-/// Apply `--read-only` or `--read-write` to `ogs/geoservice.yaml` and to
-/// the component record, and say what changed.
+/// Make OGS read-only, or writable, in `ogs/geoservice.yaml` and in the
+/// component record: what happened to the file, and the line that says it.
 ///
 /// The file is what OGS reads and the record is only a record of it, so the
-/// file is edited first and the record follows. `None` when neither flag was
-/// given; otherwise what happened to the file, and the line that says it.
-fn set_read_only(
-    project: &mut Project,
-    args: &ComponentsEnableArgs,
-) -> Result<Option<(KeyEdit, String)>> {
-    if !args.read_only && !args.read_write {
-        return Ok(None);
-    }
-    let wanted = args.read_only;
-    let config = format!(
-        "{}/{}",
-        crate::components::OGS_DIR,
-        crate::components::OGS_CONFIG_FILE
-    );
+/// file is edited first and the record follows.
+pub fn set_read_only(project: &mut Project, wanted: bool) -> Result<(KeyEdit, String)> {
+    let config = format!("{OGS_DIR}/{OGS_CONFIG_FILE}");
     let key = crate::components::OGS_AUTH_KEY;
     let Some(edit) = crate::compose::sync::set_read_only(&project.dir, wanted)? else {
         return Err(anyhow::anyhow!(
@@ -536,19 +538,19 @@ fn set_read_only(
         KeyEdit::Unchanged => format!("{config} is already writable"),
         KeyEdit::Rewritten => format!("set {key}: {value} in {config}"),
         KeyEdit::Appended => format!("added {key}: {value} to {config}"),
-        // The operator's block decides, so the record stays as it was.
+        // The operator's value decides, so the record stays as it was.
         KeyEdit::Kept => {
-            return Ok(Some((
+            return Ok((
                 edit,
                 format!(
-                    "{config} has an {key} block of your own, so chap-devops did not change it; \
-                     set `enabled: {wanted}` in that block"
+                    "{config} has an {key} value of your own, so chap-devops did not change it; \
+                     set `enabled: {wanted}` in it"
                 ),
-            )));
+            ));
         }
     };
     project.state.components.ogs.read_only = wanted;
-    Ok(Some((edit, text)))
+    Ok((edit, text))
 }
 
 /// Whether OGS was on before the run and nothing but its read mode differs

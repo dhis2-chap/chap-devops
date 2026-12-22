@@ -45,7 +45,9 @@ ask for is refused rather than quietly dropped. There is no `--ogs-read-write` t
 match,
 so a `--force` over a directory whose `ogs/geoservice.yaml` already says
 `authentication: {enabled: true}` has no init-side way back - `chap-devops components enable ogs
---read-write` is the route, and the file is the operator's either way. See
+--read-write` is the route, and the file is the operator's either way. `init`
+records the read mode that the file has. If the file does not take
+`--ogs-read-only` or an `--ogs-*` value, `init` warns and names what to edit. See
 [Read-only instances](#read-only-instances).
 
 Afterwards, in the deployment directory:
@@ -137,7 +139,7 @@ enabled dhis2 on http://localhost:8780
 hint: wrote dhis2/dhis.conf; it is yours to edit, and chap-devops never rewrites it
 hint: the first `chap-devops up` restores https://databases.dhis2.org/climate/laos/2.42/laos.sql.gz into `dhis2_db`, once, on the database it creates; after that only `chap-devops components disable dhis2 --purge` makes it happen again; the restore empties the data values that analytics cannot read as a number, and `chap-devops logs dhis2-db` lists them
 hint: the first `chap-devops up` takes minutes before DHIS2 answers - it migrates its schema on the way up - and `chap-devops logs dhis2` is where that shows
-the Modeling App reaches chap-core through a DHIS2 route, and this deployment has none yet; once DHIS2 answers, `chap-devops dhis2 connect` adds it, generates analytics and installs the apps
+the Modeling App reaches chap-core through a DHIS2 route; once DHIS2 answers, `chap-devops dhis2 connect` sets it, generates analytics and installs the apps
 hint: wrote compose.dhis2.yml
 hint: wrote .env
 run `chap-devops up` to apply
@@ -176,7 +178,8 @@ removed, so `chap-devops down --volumes` no longer reaches it. A volume docker d
 not have - the component was never started - is not named, since nothing was
 kept. `--purge` removes them
 with the component, after the containers, and
-reports `removed volume <name>` or `volume <name> not found` per volume; `--json` carries
+reports `removed volume <name>` or `volume <name> not found` per volume, and a warning for
+a volume that docker did not remove; `--json` carries
 `purged` and `kept_volumes`. `--purge` works on a component that is already
 off, so a volume that was forgotten can still be removed by name.
 
@@ -207,6 +210,17 @@ warning: this directory had the s3 component and this run does not ask for it, s
 So `chap-devops init . --force --with ogs` keeps OGS and drops the store, and
 `chap-devops init . --force --with ogs,s3` keeps both. A component named in
 `--without` is not warned about: you said so.
+
+chap-core goes in the same way when `--only` does not name it. Then the line
+names the `--only` list that keeps it. The chap-core image tag in `.env` and the
+compose file of that release stay, and `chap-devops components enable chap-core`
+uses them again. A chap-core elsewhere goes when the run does not repeat
+`--chap-core-url`:
+
+```text
+warning: this directory had the chap-core component and this run does not ask for it, so compose.yml and compose.chap-devops.yml are removed and its data volumes are left behind; re-run with `--only ogs,chap-core` to keep it
+warning: this directory used the chap-core at http://10.0.0.9:8000 and this run does not ask for it; re-run with `--chap-core-url http://10.0.0.9:8000` to keep it
+```
 
 What a dropped component loses is its compose file and its containers, which
 are stopped and removed while the compose file that names them is still on disk
@@ -266,14 +280,19 @@ dhis2:
 Every field has a default, so a missing field, or a missing file, loads as
 "chap-core on, nothing else".
 
-Two keys in there are records rather than intent, and each is marked as such
-where it appears. `ogs.read_only` mirrors the `authentication` line of `ogs/geoservice.yaml`,
-because OGS reads that file and not this one; `dhis2.connected_at` notes when
-`chap-devops dhis2 connect` last finished, and its only job is to stop `chap-devops up` and
-`chap-devops status` asking for a connect that has already happened. Neither is ever
-read as evidence - see [`connected_at`, and what it is
-not](./dhis2.md#connected_at-and-what-it-is-not), which names the command that
-does ask DHIS2.
+Three keys in there are records rather than intent:
+
+- `ogs.read_only` mirrors the `authentication` line of `ogs/geoservice.yaml`,
+  because OGS reads that file and not this one.
+- `dhis2.connected_at` notes when `chap-devops dhis2 connect` last finished. Its
+  only job is to stop `chap-devops up` and `chap-devops status` asking for a connect
+  that has already happened. It is not evidence:
+  [`connected_at`, and what it is
+  not](./dhis2.md#connected_at-and-what-it-is-not) names the command that does
+  ask DHIS2.
+- `dhis2.database` notes what the DHIS2 database was made from. `chap-devops up`
+  writes it when it creates the database; see [The record of the
+  seed](./dhis2.md#the-record-of-the-seed).
 
 The component compose files sit in the `-f` list between `compose.chap-devops.yml`
 and `compose.marketplace.yml`:
@@ -300,8 +319,7 @@ opening the DHIS2 user interface at http://localhost:18080
 ```
 
 Before that line, chap-devops sends one request to that address, with a
-three-second limit. Any HTTP answer counts, a 401 from a protected `/docs`
-included. With `-v`, a hint gives the result:
+three-second limit. Any HTTP answer counts, an error answer too. With `-v`, a hint gives the result:
 
 ```text
 hint: dhis2 answered at that address; `chap-devops status` reports the rest of this deployment
@@ -320,12 +338,16 @@ always the useful page:
 | `dhis2` | the root of its host port | That is the DHIS2 login page, and the whole of its UI hangs off it. |
 | `s3` | nothing | The object store speaks the S3 API and serves no web interface; a browser aimed at it gets an XML error document. |
 
-chap-core's address follows `CHAP_API_PORT` and `CHAP_ROOT_PATH` in `.env`, so a
+A chap-core or a DHIS2 that runs elsewhere is opened at its recorded URL: `/docs`
+for chap-core, the root for DHIS2. chap-devops asks docker nothing about it, and
+the list says `external`.
+
+The address of this deployment's chap-core follows `CHAP_API_PORT` and `CHAP_ROOT_PATH` in `.env`, so a
 deployment served under a path prefix opens `/master/docs` rather than `/docs`:
 the prefix moves every route chap-core serves. See
 [How the API port is set](./ports.md#how-the-api-port-is-set) and
-[What `.env` holds](./concepts.md#what-env-holds). A deployment with an API token
-also gets a line that says that `/docs` is behind it, and that
+[What `.env` holds](./concepts.md#what-env-holds). In a deployment with an API
+token, the page opens without it, but its requests need it.
 `chap-devops auth show --reveal` prints the token to paste into the page's Authorize
 button; see [Authentication](./auth.md).
 
@@ -423,8 +445,8 @@ the listing under `components`.
 
 ### From the terminal UI
 
-`o` on the components page of `chap-devops ui` does the same thing for the row under the
-cursor, and `Open web interface` in the palette does it by name. It opens what
+`o` on the components page of `chap-devops models` does the same thing for the row under the
+cursor, and `Open the web interface` in the palette does it by name. It opens what
 this deployment publishes **now**, so a component enabled in this session, or one
 whose port was changed and not yet saved, is said in the footer rather than
 opened: nothing is running behind an address `chap-devops sync` has not written yet.
@@ -433,12 +455,17 @@ not the page's. See [The components page](./models.md#the-components-page).
 
 ## OGS
 
-The `ogs` component runs `ghcr.io/dhis2/open-geo-service`. OGS publishes no
-release tags yet, so the pin follows the moving `main` tag; `OGS_IMAGE_TAG` in
-`.env` pins a build of your own, and `chap-devops update` reports which of the two is
-in force. The image is multi-arch, so no `platform:` pin is needed and an arm64
-host runs it natively - unlike chap-core and the model images, which are amd64
-only. It ships its own `HEALTHCHECK`, so the compose file declares none.
+The `ogs` component runs `ghcr.io/dhis2/open-geo-service` at the moving `main`
+tag. The newest OGS release, `0.2.0` (also tagged `0.2` and `latest`), is older than
+the authentication and the S3 storage of OGS. It ignores both settings without a
+message: a read-only instance accepts changes from everyone, and the S3 store stays
+empty. Do not pin that release for an instance that uses one of them. `up`,
+`sync` and `doctor` warn when `.env` pins such a version number.
+
+To stay on one build, set `OGS_IMAGE_TAG` in `.env` to `main@sha256:<digest>`,
+or to a build of your own. `chap-devops update` reports whether a pin is in force. The image is multi-arch, so no `platform:` pin is needed and an arm64
+host runs it natively - unlike chap-core and most model images, which run as
+amd64. It ships its own `HEALTHCHECK`, so the compose file declares none.
 
 OGS serves a web interface as well as an API, so it is published on a host port
 by default (8790). chap-core reaches it inside the deployment at
@@ -492,7 +519,7 @@ chap-devops components enable ogs --ogs-bbox -13.5,6.9,-10.1,10.0
 
 OGS's own documentation describes every other field, including the scheduler
 and the workflow triggers: see the
-[instance guide](https://dhis2.github.io/open-geo-service/instance_guide/).
+[instance guide](https://open-geo-service.dhis2.org/setup/instance-guide/).
 
 ### Schedules
 
@@ -538,9 +565,11 @@ need nothing, so a deployment that only wants those needs none of this.
 | [Copernicus Data Space Ecosystem](https://dataspace.copernicus.eu/) | `CDSE_S3_ACCESS_KEY`, `CDSE_S3_SECRET_KEY` | CLMS NDVI |
 | WorldPop, CHIRPS3 | none | population, precipitation |
 
-Each dataset reads one account. The OGS docs give the steps to get each key:
-[ERA5-Land datasets](https://github.com/dhis2/open-geo-service/blob/main/docs/era5_land_datasets.md)
-and [built-in datasets](https://github.com/dhis2/open-geo-service/blob/main/docs/built_in_datasets.md).
+Each dataset reads one account. The OGS docs give the steps to get each key in
+[Data source credentials](https://open-geo-service.dhis2.org/setup/credentials/),
+and describe the datasets in
+[ERA5-Land datasets](https://open-geo-service.dhis2.org/datasets/sources/era5/)
+and [built-in data sources](https://open-geo-service.dhis2.org/datasets/sources/).
 For the Climate Data Store, also accept the licence of each dataset on its
 website before you ingest it.
 
@@ -668,12 +697,12 @@ The old `read_only: true` key does not work any more: OGS refuses to start with
 it. `chap-devops doctor` fails its `components` line while the file has it,
 and names the command above.
 
-If you wrote an `authentication:` block of your own, with tokens or an OIDC
-provider, `chap-devops` does not change it. One line cannot replace a block
-without losing what is in it, so the command warns and names the setting:
+If you wrote an `authentication` value of your own, with tokens or an OIDC
+provider, `chap-devops` does not change it, because the tokens would be lost. The
+command warns and names the setting:
 
 ```text
-warning: ogs/geoservice.yaml has an authentication block of your own, so chap-devops did not change it; set `enabled: true` in that block
+warning: ogs/geoservice.yaml has an authentication value of your own, so chap-devops did not change it; set `enabled: true` in it
 ```
 
 OGS reads the file once, when it starts, so the instance has to be recreated.
@@ -720,14 +749,15 @@ characters; `openssl rand -hex 32` makes one. Add `GEOSERVICE_OPERATOR_TOKEN` to
 the `environment` of the `ogs` service in a `compose.override.yml`, because
 `compose.ogs.yml` passes only the variables it names. From then on, `chap-devops`
 leaves the block alone. See
-[Authentication](https://github.com/dhis2/open-geo-service/blob/main/docs/instance_guide.md#authentication)
-in the OGS instance guide.
+[Authentication](https://open-geo-service.dhis2.org/security/authentication/)
+in the OGS docs.
 
 ### Dataset plugins
 
 OGS loads extra datasets, processes and workflows from a plugin directory. Put
-them in `ogs/plugins/`, in the folders OGS reads: `rasters/` and `vectors/` for
-dataset templates, `processes/` and `workflows/` for the rest.
+them in `ogs/plugins/`, in the folders OGS reads: `rasters/`, `vectors/` and
+`tables/` for data sources, `processes/` and `workflows/` for calculations, and
+`exports/` for exports.
 
 ```text
 mychap/
@@ -744,7 +774,7 @@ A `datasets/` or `features/` folder is the layout from before `rasters/` and
 `components` line while one of them is in `ogs/plugins/`. Move the templates and
 modules in `datasets/` to `rasters/`, and those in `features/` to `vectors/`.
 See
-[Adding custom datasets](https://github.com/dhis2/open-geo-service/blob/main/docs/adding_custom_datasets.md)
+[Raster plugins](https://open-geo-service.dhis2.org/plugins/rasters/)
 for the template fields.
 
 The directory existing is the whole declaration. `chap-devops sync` then renders the
@@ -836,6 +866,17 @@ warning: OGS keeps its datasets in its data folder again from its next start; th
 
 So decide on the store before the first ingestion.
 
+If `ogs/geoservice.yaml` has a `storage` value of your own, `chap-devops` does
+not change it, and OGS does not use the store. `components enable s3` and
+`components enable ogs` then give the line to put there:
+
+```text
+warning: `ogs/geoservice.yaml` has a `storage` value of your own, so OGS does not use the S3 store; to use the store, replace the value with `storage: {backend: s3, bucket: ogs, ...}`
+```
+
+After an update, a newer OGS can refuse the bucket of the older one; see
+[`this data_dir's records are not those server ... left`](./troubleshooting.md#this-data_dirs-records-are-not-those-server--left-in-chap-devops-logs-ogs).
+
 OGS also keeps a writer lease in the bucket, so that only one process writes to
 it. OGS releases the lease when it stops, but only while the store answers. So
 `chap-devops components disable s3` stops OGS together with the store, and says
@@ -878,7 +919,7 @@ is often deployed with DHIS2 and not always, so this is one way to get one rathe
 than something a deployment needs.
 
 It is the largest component here - four services, three volumes, a mandatory
-instance config and a seeded database - and the only one with settings the terminal
+instance config and a seeded database - and it has the most settings that the terminal
 UI and the `--port` flag do not cover. It has a chapter of its own:
 
 - **[DHIS2](./dhis2.md)**, which covers why it brings its own PostgreSQL,
@@ -924,12 +965,14 @@ running, never that Chap is not, because there is no Chap here to be running.
 `init` asks GitHub nothing about chap-core for such a deployment: no release is
 looked up and no `compose.ghcr.yml` is downloaded. The commands that only
 chap-core can answer (`chap-devops jobs`, `chap-devops api` without `--url`,
-`chap-devops models test`, and `chap-devops update --chap-tag` or `--pin-chap-core`) refuse
-with one line naming `chap-devops components enable chap-core`. `chap-devops update` on its
-own still pulls the components' images. `chap-devops backup create` has no database to
-dump and says so on its `database` line. Turning chap-core on later renders
+`chap-devops models test --backtest`, `chap-devops auth enable` and `rotate`, and
+`chap-devops update --chap-tag` or `--pin-chap-core`) refuse with one line naming
+`chap-devops components enable chap-core`. `chap-devops update` on its own still pulls
+the components' images. `chap-devops backup create` has no database to dump and
+says so on its `database` line. Turning chap-core on later renders
 `compose.yml` from the copy built into chap-devops and says so;
-`chap-devops update --pin-chap-core` then moves it to the newest release.
+`chap-devops update` then gets the one of the tag, and
+`chap-devops update --pin-chap-core` moves the tag to the newest release.
 
 ## Model services without chap-core
 
@@ -952,14 +995,16 @@ What changes for a model when the deployment has no chap-core:
   is unset. The overlay also stops waiting for `chap` in `depends_on`. See
   [What an overlay contains](./models.md#what-an-overlay-contains).
 - **It gets a host port by default,** the lowest free one from 5001 up, because
-  nothing else in the deployment can reach it. `--port N` picks one,
-  `--port none` asks for none (the service is then only reachable from other
-  containers on the compose network).
+  nothing else in the deployment can reach it. `--port N` picks one.
+  `chap-devops models unexpose` refuses here, because nothing outside the
+  deployment could then reach the model.
 - **`chap-devops status` asks the model itself.** Each row is judged by its container
   and then by `GET /health` on its host port: `up`, `running, not answering` or
   `not running`. `chap-devops doctor` counts the same rows.
-- **The chap-core commands refuse**: `chap-devops models test` and `chap-devops jobs` run
-  models through chap-core, so they name `chap-devops components enable chap-core`.
+- **The chap-core commands refuse**: `chap-devops models test --backtest` and
+  `chap-devops jobs` need chap-core, so they name
+  `chap-devops components enable chap-core`. `chap-devops models test` without
+  `--backtest` works.
 
 It works in both directions on an existing deployment. `chap-devops components disable
 chap-core` under enabled models keeps them, publishes a host port for each one
@@ -1007,8 +1052,8 @@ chap-core-external:
     but one) listens on 8000, so the host port maps to 8000. servicekit 3,
     which these images have, checks 8000 before it registers.
   - An image whose command names no port reads `PORT` (the Simple Multistep
-    model). Its servicekit 2 checks only `SERVICEKIT_PORT`, so chap-devops sets
-    `PORT` to the host port and maps that port on both sides.
+    model), so chap-devops sets `PORT` to the host port and maps that port on
+    both sides.
 
   Every model gets a host port,
   as in any deployment without chap-core of its own. `localhost` is right for a
@@ -1078,7 +1123,11 @@ chap-devops's own again, and `components disable chap-core` forgets it too.
 - **`chap-devops update`** reports each component's image. `ogs` and `s3` follow moving
   tags, so there is no pin to move, only a pull: `docker compose pull` takes
   whatever the tag points at today. An active `OGS_IMAGE_TAG` or `S3_IMAGE_TAG`
-  line in `.env` is your own pin, and is reported as such. `dhis2` is pinned to a
+  line in `.env` is your own pin, and is reported as such. With `ogs` on its
+  moving tag and data in the object store, `update` warns and names
+  `chap-devops backup create`, because a newer OGS can [refuse the datasets of an
+  older one](./troubleshooting.md#this-data_dirs-records-are-not-those-server--left-in-chap-devops-logs-ogs).
+  `dhis2` is pinned to a
   minor line, which means the same tag is a newer patch release tomorrow: a pull
   moves it without anything on the screen changing, and a newer DHIS2 migrates
   `dhis2_db` irreversibly on the next `chap-devops up`. A run that would re-pull it
@@ -1093,7 +1142,7 @@ chap-devops's own again, and `components disable chap-core` forgets it too.
   [Backing it up](./dhis2.md#backing-it-up). `dhis2_dump` is left
   out on purpose - it is a download cache the one-shot refills - so no archive
   carries the seed dump. See [Backup and restore](./backup.md).
-- **`chap-devops ui`** has a components page beside the models one: `Tab` moves
+- **The terminal UI** (`chap-devops models`) has a components page beside the models one: `Tab` moves
   between them, the rows are the ones `chap-devops components list` prints, and
   `space`, `p` and `P` do there what they do for a model. `o` opens the row's web
   interface, the same page `chap-devops open` opens, and says in the footer when there

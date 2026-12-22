@@ -104,7 +104,7 @@ fn init_writes_every_file_of_a_deployment() {
     // override rather than an edit of the upstream base file.
     let chap_devops_overlay = read(&dir.join("compose.chap-devops.yml"));
     assert!(chap_devops_overlay.contains("ports: !override"));
-    assert!(chap_devops_overlay.contains("\"${CHAP_API_PORT:-8700}:8000\""));
+    assert!(chap_devops_overlay.contains(":}${CHAP_API_PORT:-8700}:8000\""));
 
     // The generated .env carries a fresh password and the model's pin.
     let env = read(&dir.join(".env"));
@@ -750,8 +750,10 @@ fn a_cached_compose_file_that_goes_missing_leaves_compose_yml_alone() {
         .assert()
         .success()
         .stderr(predicates::str::contains(
-            "warning: .chap-devops/compose.chap-core.v9.9.9.yml is missing",
+            "warning: `.chap-devops/compose.chap-core.v9.9.9.yml` is missing",
         ))
+        // `init --force` would reset the components and the models too.
+        .stderr(predicates::str::contains("init --force").not())
         .get_output()
         .stdout
         .clone();
@@ -777,7 +779,11 @@ fn the_port_base_moves_the_whole_range() {
         ])
         .assert()
         .success();
-    assert_eq!(state(&dir)["port_range"], serde_json::json!([base, 5999]));
+    assert_eq!(
+        state(&dir)["port_range"],
+        serde_json::json!([base, base + 998]),
+        "as many ports as the default range has"
+    );
 
     // The range only matters once a port is asked for.
     sandbox
@@ -1232,7 +1238,7 @@ fn restart_on_a_deployment_that_was_never_started_says_to_start_it() {
         .assert()
         .failure()
         .stdout(predicates::str::contains(
-            "Chap is not running; start it with `chap-devops up`",
+            "this deployment is not running; start it with `chap-devops up`",
         ));
 
     // And the same before it has any opinion about the service names it was
@@ -1240,7 +1246,7 @@ fn restart_on_a_deployment_that_was_never_started_says_to_start_it() {
     chap_in(&sandbox, &dir, &["restart", "--all", "chap"])
         .assert()
         .failure()
-        .stdout(predicates::str::contains("Chap is not running"));
+        .stdout(predicates::str::contains("this deployment is not running"));
 }
 
 #[test]
@@ -1294,8 +1300,7 @@ fn the_help_lists_only_the_commands_that_can_work_here() {
         .clone();
     let inside = String::from_utf8(inside).expect("help is text");
     for name in [
-        "up", "down", "logs", "restart", "docker", "backup", "status", "sync", "update", "ui",
-        "auth",
+        "up", "down", "logs", "restart", "docker", "backup", "status", "sync", "update", "auth",
     ] {
         assert!(
             inside.contains(&format!("\n  {name} ")),

@@ -1,10 +1,13 @@
-use super::data::{Kind, build};
-use super::view::{App, Confirm, Entry, draw};
+//! The tree that comes from docker's answers, and the fixtures of the screen
+//! tests in `tests/`.
+
+mod app;
+mod view;
+
+use super::app::App;
+use super::data::{Deployment, Kind, Node, build};
 use crate::docker::{Labeled, Usage};
 use crate::project::{EnabledModel, Project, ProjectState};
-use crate::tui::theme::Theme;
-use ratatui::Terminal;
-use ratatui::backend::TestBackend;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -55,6 +58,7 @@ fn model(service: &str, port: Option<u16>) -> EnabledModel {
         host_port: port,
         bind: None,
         data_dir: "/app/data".to_string(),
+        data_dir_given: false,
         user: "1000:1000".to_string(),
         user_from: Default::default(),
         platform: None,
@@ -63,8 +67,8 @@ fn model(service: &str, port: Option<u16>) -> EnabledModel {
     }
 }
 
-/// A loader that knows one project, `demo`, with chap-core and one model.
-fn loader(dir: &Path) -> Option<Project> {
+/// A reader that knows one deployment, `demo`, with chap-core and two models.
+fn loader(dir: &Path) -> Option<Deployment> {
     (dir == Path::new("/deploy/demo")).then(|| {
         let mut state = ProjectState {
             compose_project: "demo".to_string(),
@@ -79,11 +83,37 @@ fn loader(dir: &Path) -> Option<Project> {
             "auto_arima_chapkit".to_string(),
             model("auto-arima-chapkit", None),
         );
-        Project {
-            dir: PathBuf::from("/deploy/demo"),
-            state,
+        Deployment {
+            project: Project {
+                dir: PathBuf::from("/deploy/demo"),
+                state,
+            },
+            services: vec![("chap".to_string(), "chap-core")],
         }
     })
+}
+
+/// The tree of `containers`, with no numbers.
+fn tree(containers: &[Labeled]) -> Vec<Node> {
+    build(containers, &BTreeMap::new(), &[], &loader)
+}
+
+/// A screen that shows `containers`.
+fn app_with(containers: &[Labeled]) -> App {
+    let mut app = App {
+        interval: 2,
+        ..App::default()
+    };
+    app.looked(Ok(tree(containers)), "12:00:00".to_string());
+    app
+}
+
+/// `demo` with chap-core and a model, both up.
+fn demo() -> [Labeled; 2] {
+    [
+        container("demo", "chap", "chap-core", "running", "Up (healthy)"),
+        container("demo", "chapkit-ewars-model", "model", "running", "Up"),
+    ]
 }
 
 #[test]
@@ -132,8 +162,12 @@ fn containers_group_into_deployments_with_chap_core_first_and_urls_filled_in() {
     assert_eq!(demo.name, "demo");
     assert_eq!(demo.kind, Kind::Init);
     let services: Vec<&str> = demo.services.iter().map(|s| s.service.as_str()).collect();
-    // The finished init container is left out.
-    assert_eq!(services, ["chap", "chapkit-ewars-model"]);
+    // The finished init container is left out, and the model with no
+    // container is not.
+    assert_eq!(
+        services,
+        ["chap", "auto-arima-chapkit", "chapkit-ewars-model"]
+    );
     assert_eq!(demo.services[0].health.as_deref(), Some("healthy"));
     assert_eq!(demo.services[0].cpu.as_deref(), Some("3.10%"));
     assert_eq!(
@@ -141,7 +175,7 @@ fn containers_group_into_deployments_with_chap_core_first_and_urls_filled_in() {
         Some("http://localhost:8700")
     );
     assert_eq!(
-        demo.services[1].url.as_deref(),
+        demo.services[2].url.as_deref(),
         Some("http://localhost:5001")
     );
     assert_eq!(demo.running(), 2);
@@ -150,8 +184,9 @@ fn containers_group_into_deployments_with_chap_core_first_and_urls_filled_in() {
     assert_eq!(nodes[1].services[0].url, None);
 }
 
+/// A deployment that was never started shows everything `up` would start.
 #[test]
-fn a_known_deployment_lists_its_models_that_have_no_container() {
+fn a_known_deployment_lists_its_services_that_have_no_container() {
     let nodes = build(
         &[],
         &BTreeMap::new(),
@@ -167,111 +202,143 @@ fn a_known_deployment_lists_its_models_that_have_no_container() {
     assert_eq!(
         states,
         [
-            ("auto-arima-chapkit", "not running"),
-            ("chapkit-ewars-model", "not running")
+            ("chap", "not created"),
+            ("auto-arima-chapkit", "not created"),
+            ("chapkit-ewars-model", "not created")
         ]
     );
+    assert_eq!(nodes[0].count(), "0/3 running");
     // No host port, but chap-core's proxy reaches it.
     assert!(
-        nodes[0].services[0]
+        nodes[0].services[1]
             .url
             .as_deref()
             .unwrap()
             .contains("/v2/services/auto-arima-chapkit/run/"),
         "{:?}",
-        nodes[0].services[0].url
+        nodes[0].services[1].url
     );
 }
 
-fn screen(app: &App) -> String {
-    let mut terminal = Terminal::new(TestBackend::new(110, 12)).expect("a test backend");
-    terminal
-        .draw(|frame| draw(frame, app, &Theme::monochrome()))
-        .expect("draw");
-    let buffer = terminal.backend().buffer().clone();
-    (0..buffer.area.height)
-        .map(|y| {
-            (0..buffer.area.width)
-                .map(|x| buffer.cell((x, y)).map(|c| c.symbol()).unwrap_or(" "))
-                .collect::<String>()
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
+/// The services come from the compose files of the directory, and a one-shot
+/// is not one of them: it is not there to stay up.
 #[test]
-fn the_tree_draws_each_deployment_with_its_services_under_it_and_folds() {
-    let containers = [
-        container("demo", "chap", "chap-core", "running", "Up (healthy)"),
-        container("demo", "chapkit-ewars-model", "model", "running", "Up"),
-    ];
-    let mut app = App {
-        interval: 2,
-        ..App::default()
+fn a_deployment_reads_its_services_from_its_compose_files() {
+    let temp = tempfile::tempdir().expect("a directory");
+    let project = Project {
+        dir: temp.path().to_path_buf(),
+        state: ProjectState {
+            compose_project: "demo".to_string(),
+            compose_files: vec!["compose.yml".to_string(), "compose.dhis2.yml".to_string()],
+            ..ProjectState::default()
+        },
     };
-    app.replace(
-        build(&containers, &BTreeMap::new(), &[], &loader),
-        "12:00:00".to_string(),
-    );
-    let text = screen(&app);
-    assert!(text.contains("1 deployment  2/2 running"), "{text}");
-    assert!(text.contains("▾ demo  init"), "{text}");
-    assert!(text.contains("├─ chap"), "{text}");
-    assert!(text.contains("└─ chapkit-ewars-model"), "{text}");
-    assert!(text.contains("running (healthy)"), "{text}");
-
-    app.toggle();
-    assert_eq!(app.entries(), [Entry::Node(0)]);
-    let text = screen(&app);
-    assert!(text.contains("▸ demo"), "{text}");
-    assert!(!text.contains("chapkit-ewars-model"), "{text}");
-}
-
-#[test]
-fn a_refresh_keeps_the_cursor_on_the_same_service() {
-    let first = [
-        container("demo", "chap", "chap-core", "running", "Up"),
-        container("demo", "chapkit-ewars-model", "model", "running", "Up"),
-    ];
-    let mut app = App::default();
-    app.replace(build(&first, &BTreeMap::new(), &[], &loader), String::new());
-    app.down();
-    app.down();
-    assert_eq!(
-        app.selected_service().map(|(_, s)| s.service.as_str()),
-        Some("chapkit-ewars-model")
-    );
-    // A new service sorts in ahead of it.
-    let second = [
-        container("demo", "chap", "chap-core", "running", "Up"),
-        container("demo", "dhis2", "dhis2", "running", "Up"),
-        container("demo", "chapkit-ewars-model", "model", "running", "Up"),
-    ];
-    app.replace(
-        build(&second, &BTreeMap::new(), &[], &loader),
-        String::new(),
-    );
-    assert_eq!(
-        app.selected_service().map(|(_, s)| s.service.as_str()),
-        Some("chapkit-ewars-model")
-    );
-}
-
-/// A stop takes the model out of the deployment, and the prompt says so: an
-/// operator who only means to restart it must not find it gone after `up`.
-#[test]
-fn the_stop_prompt_says_the_model_leaves_the_deployment() {
-    let app = App {
-        confirm: Some(Confirm {
-            dir: std::path::PathBuf::from("/srv/chap"),
-            id: "chapkit_ewars_model".to_string(),
-            deployment: "chap".to_string(),
-        }),
-        ..App::default()
+    project.save().expect("the state is written");
+    let write = |file: &str, text: &str| {
+        std::fs::write(temp.path().join(file), text).expect("a compose file");
     };
-    let text = screen(&app);
-    assert!(
-        text.contains("stop chapkit_ewars_model and take it out of chap (its data stays)?"),
-        "{text}"
+    write("compose.yml", "services:\n  chap: {}\n  redis: {}\n");
+    write(
+        "compose.dhis2.yml",
+        "services:\n  dhis2: {}\n  dhis2-db: {}\n  dhis2-dump: {}\n  dhis2-prep: {}\n",
+    );
+    // Not in the `-f` list, so not in the deployment.
+    write("compose.ogs.yml", "services:\n  ogs: {}\n");
+
+    let read = super::data::read(temp.path()).expect("a deployment");
+    let services: Vec<(&str, &str)> = read
+        .services
+        .iter()
+        .map(|(name, role)| (name.as_str(), *role))
+        .collect();
+    assert_eq!(
+        services,
+        [
+            ("chap", "chap-core"),
+            ("redis", "chap-core"),
+            ("dhis2", "dhis2"),
+            ("dhis2-db", "dhis2")
+        ]
+    );
+}
+
+/// An init container that failed is why its model does not start, so it shows;
+/// the one that did its task does not.
+#[test]
+fn an_init_container_that_failed_shows_with_its_exit_code() {
+    let init = |status: &str| {
+        tree(&[container(
+            "demo",
+            "chapkit-ewars-model-init",
+            "model",
+            "exited",
+            status,
+        )])
+    };
+    let failed = init("Exited (1) 2 minutes ago");
+    let row = failed[0]
+        .services
+        .iter()
+        .find(|s| s.service == "chapkit-ewars-model-init")
+        .expect("the init container");
+    assert_eq!(row.state_text(), "exited (1)");
+    assert_eq!(failed[0].count(), "0/4 running");
+
+    assert!(init("Exited (0) 2 minutes ago").is_empty());
+}
+
+/// A one-shot that ended well is done: not a service that is down.
+#[test]
+fn a_one_shot_that_ended_well_is_done_and_not_in_the_count() {
+    let nodes = tree(&[
+        container("other", "dhis2", "dhis2", "running", "Up 1 minute"),
+        container(
+            "other",
+            "dhis2-db",
+            "dhis2",
+            "exited",
+            "Exited (0) 1 minute ago",
+        ),
+        container(
+            "other",
+            "dhis2-dump",
+            "dhis2",
+            "exited",
+            "Exited (0) 1 minute ago",
+        ),
+        container(
+            "other",
+            "dhis2-prep",
+            "dhis2",
+            "exited",
+            "Exited (3) 1 minute ago",
+        ),
+        container(
+            "other",
+            "ogs",
+            "ogs",
+            "restarting",
+            "Restarting (137) 1 second ago",
+        ),
+    ]);
+    let states: Vec<String> = nodes[0].services.iter().map(|s| s.state_text()).collect();
+    assert_eq!(
+        states,
+        [
+            "running",
+            "exited (0)",
+            "done",
+            "exited (3)",
+            "restarting (137)"
+        ]
+    );
+    assert_eq!(nodes[0].count(), "1/4 running");
+}
+
+#[test]
+fn a_log_line_holds_only_what_a_cell_can_show() {
+    assert_eq!(
+        super::printable("\tat Foo\u{7}.bar()\r"),
+        "    at Foo.bar()"
     );
 }

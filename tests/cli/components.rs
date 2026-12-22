@@ -438,6 +438,35 @@ fn open_outside_a_deployment_says_there_is_none() {
         .stderr(predicates::str::contains("not a chap-devops deployment"));
 }
 
+/// A chap-core that runs elsewhere is what `open chap-core` opens.
+#[test]
+fn open_goes_to_a_chap_core_that_runs_elsewhere() {
+    let sandbox = Sandbox::new();
+    let url = format!("http://127.0.0.1:{}", free_port());
+    sandbox
+        .init(&["--models", "none", "--chap-core-url", &url])
+        .assert()
+        .success();
+    let report = json_of(
+        sandbox
+            .open(&["chap-core", "--no-browser", "--json"])
+            .env("PATH", ""),
+    );
+    assert_eq!(report["url"], format!("{url}/docs"), "{report}");
+    assert_eq!(report["running"], "external", "{report}");
+
+    // The list names it too, with the command that recorded it.
+    sandbox
+        .open(&[])
+        .env("PATH", "")
+        .assert()
+        .success()
+        .stdout(predicates::str::contains(format!("{url}/docs")))
+        .stdout(predicates::str::contains(
+            "external, recorded by `chap-devops components enable chap-core --url`",
+        ));
+}
+
 /// A western extent starts with a minus sign, and the spelling without `=` is
 /// the one anyone types first.
 #[test]
@@ -1338,8 +1367,8 @@ fn read_only_leaves_an_authentication_block_of_the_operator_alone() {
         .assert()
         .success()
         .stderr(predicates::str::contains(
-            "warning: ogs/geoservice.yaml has an authentication block of your own, so chap-devops \
-             did not change it; set `enabled: true` in that block",
+            "warning: ogs/geoservice.yaml has an authentication value of your own, so chap-devops \
+             did not change it; set `enabled: true` in it",
         ));
     assert_eq!(read(&path), block);
     assert_eq!(
@@ -1347,4 +1376,32 @@ fn read_only_leaves_an_authentication_block_of_the_operator_alone() {
         Yaml::Bool(false),
         "the record follows the file, which did not change"
     );
+}
+
+/// OGS 0.2.0 reads neither `authentication` nor `storage`, and says nothing.
+#[test]
+fn a_pin_on_an_ogs_without_authentication_is_a_warning() {
+    let sandbox = Sandbox::new();
+    let dir = sandbox.project();
+    sandbox
+        .init(&["--only", "ogs", "--models", "none", "--ogs-read-only"])
+        .assert()
+        .success();
+    let env = sandbox.env();
+    let expected = "OGS 0.2.0 accepts changes from everyone, although it is set to read-only";
+    let sync = || chap_in(&sandbox, &dir, &["sync", "--check"]).assert();
+    sync().stderr(predicates::str::contains("accepts changes").not());
+
+    std::fs::write(dir.join(".env"), format!("{env}\nOGS_IMAGE_TAG=0.2.0\n")).expect("a pin");
+    sync().stderr(predicates::str::contains(expected));
+    chap_in(&sandbox, &dir, &["doctor"])
+        .assert()
+        .failure()
+        .stdout(predicates::str::contains(expected))
+        .stdout(predicates::str::contains(
+            "remove `OGS_IMAGE_TAG` from `.env`",
+        ));
+
+    std::fs::write(dir.join(".env"), format!("{env}\nOGS_IMAGE_TAG=0.3.0\n")).expect("a pin");
+    sync().stderr(predicates::str::contains("accepts changes").not());
 }

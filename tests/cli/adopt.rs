@@ -251,3 +251,75 @@ fn adopt_keeps_a_password_that_needs_quotes() {
         .stderr(predicates::str::contains("POSTGRES_PASSWORD in "))
         .stderr(predicates::str::contains("change it in the database"));
 }
+
+/// An option that is given wins over what the old deployment had, also when
+/// its value is the default of a new deployment.
+#[cfg(unix)]
+#[test]
+fn adopt_takes_an_option_that_names_the_default() {
+    let (_temp, bin, _log) = fake_docker("");
+    let adopted = |args: &[&str]| {
+        let sandbox = Sandbox::new();
+        let old = old_deployment(&sandbox);
+        let env = read(&old.join(".env"));
+        std::fs::write(old.join(".env"), format!("{env}CHAP_IMAGE_TAG=v2.4.0\n")).unwrap();
+        let mut cmd = sandbox.init(&["--adopt", old.to_str().unwrap()]);
+        cmd.args(args).env(
+            "PATH",
+            format!(
+                "{}:{}",
+                bin.display(),
+                std::env::var("PATH").unwrap_or_default()
+            ),
+        );
+        cmd.assert().success();
+        state(&sandbox.project())
+    };
+    let kept = adopted(&[]);
+    assert_eq!(kept["api_port"], 8000);
+    assert_eq!(kept["chap_image_tag"], "v2.4.0");
+    let given = adopted(&["--api-port", "8700", "--chap-tag", "latest"]);
+    assert_eq!(given["api_port"], 8700);
+    assert_eq!(given["chap_image_tag"], "latest");
+}
+
+/// A `.env` in the new directory would be kept, with another database
+/// password than the volume has, so the takeover stops before it writes.
+#[test]
+fn adopt_refuses_a_target_with_its_own_env() {
+    let sandbox = Sandbox::new();
+    let old = old_deployment(&sandbox);
+    let dir = sandbox.project();
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(".env"), "POSTGRES_PASSWORD=other\n").unwrap();
+    sandbox
+        .init(&["--adopt", old.to_str().unwrap()])
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains(
+            ".env is there already, and --adopt must write that file with the database password \
+             of the old deployment; move it away, or give a new directory",
+        ));
+    assert_eq!(read(&dir.join(".env")), "POSTGRES_PASSWORD=other\n");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+}
+
+/// The old directory is read and never written, so it cannot be the new one.
+#[test]
+fn adopt_refuses_the_old_directory_as_the_target() {
+    let sandbox = Sandbox::new();
+    let old = old_deployment(&sandbox);
+    sandbox
+        .chap()
+        .arg("init")
+        .arg(&old)
+        .args(["--adopt", old.join(".").to_str().unwrap()])
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains(
+            "is the directory of the old deployment, and --adopt does not write there; run \
+             `chap-devops init NEW --adopt ",
+        ));
+    assert_eq!(read(&old.join("compose.yml")), "services: {}\n");
+    assert!(!old.join(".chap-devops").exists());
+}

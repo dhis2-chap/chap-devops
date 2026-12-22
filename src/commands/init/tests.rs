@@ -452,13 +452,23 @@ fn a_re_init_says_which_components_it_is_taking_away() {
     // And nothing is dropped when the flags bring them back.
     assert!(dropped_components(&previous, &previous, &[]).is_empty());
 
-    // chap-core has no compose file of its own to take away, and can only go
-    // off because `--without chap-core` said so.
+    // chap-core goes with the rest when `--only` does not name it.
     let mut core_off = previous.clone();
     core_off.set_enabled(Component::ChapCore, false);
-    assert_eq!(dropped_components(&previous, &core_off, &[]), Vec::new());
+    assert_eq!(
+        dropped_components(&previous, &core_off, &[]),
+        vec![Component::ChapCore]
+    );
 
-    let line = component_dropped(Component::Ogs);
+    let line = component_dropped(Component::ChapCore, Some("ogs,s3"));
+    assert!(
+        line.contains("compose.yml and compose.chap-devops.yml are removed"),
+        "{line}"
+    );
+    assert!(line.contains("`--only ogs,s3,chap-core`"), "{line}");
+    let line = component_dropped(Component::Ogs, Some("none"));
+    assert!(line.contains("`--only ogs`"), "{line}");
+    let line = component_dropped(Component::Ogs, None);
     assert!(line.contains("compose.ogs.yml is removed"), "{line}");
     assert!(line.contains("`--with ogs`"), "{line}");
     assert!(!line.contains('\n'), "one line: {line}");
@@ -501,6 +511,28 @@ fn the_compose_file_of_a_dropped_component_is_removed() {
         vec![s3.clone()]
     );
     assert!(!s3.is_file());
+}
+
+/// A deployment that turns chap-core off keeps the release it was on and the
+/// compose file of that release, unless a tag was asked for.
+#[test]
+fn a_re_init_without_chap_core_keeps_its_pin() {
+    let source = chap_core::fetched("v2.9.0", "services: {}\n");
+    let previous = Project {
+        dir: PathBuf::from("/srv/chap"),
+        state: ProjectState {
+            chap_image_tag: "v2.9.0".into(),
+            chap_compose_source: source.clone(),
+            ..ProjectState::default()
+        },
+    };
+    let kept = chap_core_off(None, Some(&previous));
+    assert_eq!((kept.tag.as_str(), kept.source), ("v2.9.0", source));
+
+    let asked = chap_core_off(Some("v2.8.0"), Some(&previous));
+    assert_eq!(asked.tag, "v2.8.0");
+    assert_eq!(asked.source, ComposeSource::Embedded);
+    assert_eq!(chap_core_off(None, None).tag, MOVING_DEFAULT_TAG);
 }
 
 /// Which of the previous project's models the new selection brings back, by
@@ -554,6 +586,7 @@ fn model_record() -> crate::project::EnabledModel {
         host_port: None,
         bind: None,
         data_dir: "/app/data".into(),
+        data_dir_given: false,
         user: "chapkit:chapkit".into(),
         user_from: Default::default(),
         platform: None,
@@ -698,23 +731,54 @@ fn a_cached_compose_file_is_reused_instead_of_downloaded() {
         "nonsense: [",
     )
     .unwrap();
+    // A copy that a deployment already records keeps the checksum of the
+    // download, so a hand edit in it does not pass for the original.
+    let mut project = Project {
+        dir: dir.path().to_path_buf(),
+        state: Default::default(),
+    };
+    project.state.chap_compose_source = ComposeSource::Fetched {
+        url: chapcore::compose_url("v2.3.1"),
+        tag: "v2.3.1".to_string(),
+        sha256: chapcore::sha256_hex(b"as downloaded"),
+    };
+    project.save().unwrap();
+    let again = resolve_chap_core(&offline_ctx(), dir.path(), "v2.3.1");
+    assert_eq!(again.source, project.state.chap_compose_source);
+
     let ignored = resolve_chap_core(&offline_ctx(), dir.path(), "v2.2.0");
     assert_eq!(ignored.source, ComposeSource::Embedded);
 }
 
+/// A moved range is as large as the default one, wherever it starts, and
+/// stops at the last port there is.
 #[test]
-fn an_active_api_port_line_is_read_out_of_an_env_file() {
-    let body = "POSTGRES_DB=chap_core\nCHAP_API_PORT=8123\n# CHAP_IMAGE_TAG=latest\n";
-    assert_eq!(env_api_port(body), Some(8123));
-    // A commented placeholder is not a setting, and neither is nonsense.
-    assert_eq!(env_api_port("# CHAP_API_PORT=8123\n"), None);
-    assert_eq!(env_api_port("CHAP_API_PORT=\nCHAP_API_PORT=nope\n"), None);
-    assert_eq!(env_api_port("POSTGRES_DB=chap_core\n"), None);
-    // The first usable value wins, the way compose reads the file.
+fn a_moved_port_range_leaves_room_above_its_base() {
+    assert_eq!(port_range(5001), crate::project::DEFAULT_PORT_RANGE);
+    assert_eq!(port_range(1024), (1024, 5999));
+    assert_eq!(port_range(5990), (5990, 6988));
+    assert_eq!(port_range(6000), (6000, 6998));
+    assert_eq!(port_range(65000), (65000, 65535));
+}
+
+/// Two services of the new deployment on one port: one line, on the one to
+/// move, with a port that is free for it.
+#[test]
+fn two_new_services_on_one_port_are_warned_about() {
+    let mut components = Components::default();
+    components.ogs.enabled = true;
+    components.ogs.port = Some(18790);
+    components.dhis2.enabled = true;
+    components.dhis2.port = Some(18791);
+    let warned = warn_about_ports(&components, 18790, &|_| false, &[], &[]);
     assert_eq!(
-        env_api_port("CHAP_API_PORT=8010\nCHAP_API_PORT=8020\n"),
-        Some(8010)
+        warned.lines,
+        vec![
+            "port 18790 (needed by ogs) is also published by chap in this deployment, so \
+             `chap-devops up` cannot start both; run `chap-devops components enable ogs --port 18792`"
+        ]
     );
+    assert!(warned.busy.is_empty() && warned.claimed.is_empty());
 }
 
 #[test]

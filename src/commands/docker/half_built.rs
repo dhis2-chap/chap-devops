@@ -111,7 +111,7 @@ pub(crate) fn status_warning(
     if !migration_failed(&logs) || !half_built(project) {
         return None;
     }
-    row.state = ComponentState::Unhealthy;
+    row.break_by(DHIS2_SERVICE);
     Some(format!(
         "the DHIS2 database is half-built, because DHIS2 stopped while it built it, so DHIS2 does \
          not start; run `chap-devops down`, then {}, then `chap-devops up` to build a new one",

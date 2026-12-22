@@ -27,8 +27,15 @@ fn an_unreadable_record_is_an_empty_one() {
 fn a_deployment_is_gone_only_when_that_can_be_proven() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().join("demo");
-    // Deleted from a parent that is still there.
-    assert_eq!(presence("demo-1a2b3c", &dir), Presence::Gone);
+    std::fs::write(temp.path().join("notes.txt"), "").unwrap();
+    // Deleted from a parent that is still there and holds other files.
+    assert_eq!(
+        presence("demo-1a2b3c", &dir),
+        Presence::Gone(format!(
+            "the directory is missing, and {} is still there",
+            temp.path().display()
+        ))
+    );
 
     let mut project = Project {
         dir: dir.clone(),
@@ -38,7 +45,97 @@ fn a_deployment_is_gone_only_when_that_can_be_proven() {
     project.save().unwrap();
     assert_eq!(presence("demo-1a2b3c", &dir), Presence::Present);
     // `init --force` wrote a new deployment over it: the old name is gone.
-    assert_eq!(presence("demo-999999", &dir), Presence::Gone);
+    assert_eq!(
+        presence("demo-999999", &dir),
+        Presence::Gone("the directory now holds the deployment demo-1a2b3c".to_string())
+    );
+}
+
+/// The `project.yaml` of a deployment in `dir`.
+fn deployment_in(dir: &Path, name: &str) {
+    let state = dir.join(".chap-devops");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(
+        state.join("project.yaml"),
+        format!("compose_project: {name}\n"),
+    )
+    .unwrap();
+}
+
+/// "Permission denied" is not "is not there": the deployment is behind a
+/// parent directory without search permission.
+#[cfg(unix)]
+#[test]
+fn a_directory_that_cannot_be_read_is_not_proof() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let parent = temp.path().join("deploy");
+    let dir = parent.join("demo");
+    deployment_in(&dir, "demo-1a2b3c");
+    let mode = |mode| {
+        std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    mode(0o600);
+    let blocked = dir.try_exists().is_err();
+    let found = presence("demo-1a2b3c", &dir);
+    mode(0o700);
+    // Root reads it all the same, and then it is simply there.
+    match blocked {
+        true => assert!(
+            matches!(&found, Presence::Unsure(why) if why.contains("cannot be read")),
+            "{found:?}"
+        ),
+        false => assert_eq!(found, Presence::Present),
+    }
+}
+
+/// A deployment that is down and was moved has no container that protects
+/// it: it is found beside the old directory, and in a tree that was renamed.
+#[test]
+fn a_moved_deployment_is_not_gone() {
+    let temp = tempfile::tempdir().unwrap();
+    deployment_in(&temp.path().join("renamed"), "demo-1a2b3c");
+    let found = presence("demo-1a2b3c", &temp.path().join("demo"));
+    let Presence::Unsure(why) = &found else {
+        panic!("{found:?}");
+    };
+    let now = crate::ports::real_path(&temp.path().join("renamed"));
+    assert!(
+        why.contains(&format!("`chap-devops -C {} sync`", now.display())),
+        "{why}"
+    );
+
+    deployment_in(&temp.path().join("new").join("demo"), "tree-4d5e6f");
+    let found = presence("tree-4d5e6f", &temp.path().join("old").join("demo"));
+    assert!(matches!(found, Presence::Unsure(_)), "{found:?}");
+}
+
+/// A link to a path that is missing points at a disk that is not mounted as
+/// often as at a deleted directory.
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_missing_path_is_not_proof() {
+    let temp = tempfile::tempdir().unwrap();
+    let link = temp.path().join("deploy");
+    std::os::unix::fs::symlink(temp.path().join("disk"), &link).unwrap();
+    for dir in [link.clone(), link.join("demo")] {
+        let found = presence("demo-1a2b3c", &dir);
+        assert!(
+            matches!(&found, Presence::Unsure(why) if why.contains("symbolic link")),
+            "{found:?}"
+        );
+    }
+}
+
+/// A mount point stays when its disk goes, and a disk can mount anywhere
+/// (`/srv/data`), so a missing deployment in an empty directory is no proof.
+#[test]
+fn an_empty_parent_can_be_a_mount_point_with_no_disk() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("demo");
+    assert!(absence("demo-1a2b3c", &dir).is_err());
+    std::fs::write(temp.path().join("notes.txt"), "").unwrap();
+    assert!(absence("demo-1a2b3c", &dir).is_ok());
 }
 
 #[test]
@@ -91,7 +188,13 @@ fn a_deleted_tree_is_gone_and_a_mount_place_is_not_proof() {
     std::fs::write(temp.path().join("other-file"), "still here").unwrap();
     let deep = temp.path().join("session").join("scratchpad").join("demo");
     assert!(!could_be_unmounted(&deep));
-    assert_eq!(presence("demo-1a2b3c", &deep), Presence::Gone);
+    assert_eq!(
+        presence("demo-1a2b3c", &deep),
+        Presence::Gone(format!(
+            "the directory is missing, and {} still holds other files",
+            temp.path().display()
+        ))
+    );
 
     for dir in [
         "/Volumes/chap-devops-no-such-disk/deploy/demo",

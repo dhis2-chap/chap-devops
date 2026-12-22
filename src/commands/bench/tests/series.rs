@@ -99,17 +99,18 @@ fn an_answer_says_whether_it_came_packed_only_when_it_is_large_enough() {
 }
 
 #[test]
-fn a_job_runs_from_its_start_to_its_end_to_the_millisecond() {
-    use super::super::runs::job_times;
+fn a_job_takes_from_the_queue_to_its_end_to_the_millisecond() {
     let job = crate::jobs::Job {
         start_time: Some("2026-11-13T11:00:00.250000".to_string()),
         end_time: Some("2026-11-13T11:00:02.750000+00:00".to_string()),
         ..crate::jobs::Job::default()
     };
-    let (start, end) = job_times(&job);
-    assert_eq!(end.zip(start).map(|(e, s)| e - s), Some(2.5));
-    let queued = crate::jobs::Job::default();
-    assert_eq!(job_times(&queued), (None, None));
+    assert_eq!(job.seconds(), Some(2.5));
+    let running = crate::jobs::Job {
+        end_time: None,
+        ..job
+    };
+    assert_eq!(running.seconds(), None);
 }
 
 #[test]

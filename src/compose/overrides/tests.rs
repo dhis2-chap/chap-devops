@@ -1,23 +1,38 @@
 use super::*;
 
+/// The ids come from `vendor/marketplace/`, which the binary ships, and not
+/// from the frozen fixture that the unit tests embed.
 #[test]
 fn every_vendored_model_is_in_the_table() {
-    let registry = crate::registry::load_embedded().unwrap();
-    for m in &registry.models {
+    let models = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("vendor/marketplace/models");
+    let ids: Vec<String> = std::fs::read_dir(models)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .map(|path| path.file_stem().unwrap().to_string_lossy().into_owned())
+        .collect();
+    assert!(!ids.is_empty());
+    for id in &ids {
         assert!(
-            known_override(&m.id).is_some(),
-            "{} has no entry; check its Dockerfile before enabling it",
-            m.id
+            known_override(id).is_some(),
+            "{id} has no entry; check its Dockerfile before enabling it"
         );
     }
-    assert_eq!(KNOWN.len(), registry.models.len());
+    // CHAP-EWARS is the one entry that the marketplace no longer lists.
+    let dropped: Vec<&str> = KNOWN
+        .iter()
+        .map(|(id, _)| *id)
+        .filter(|id| !ids.iter().any(|listed| listed == id))
+        .collect();
+    assert_eq!(dropped, ["chapkit_ewars_model"]);
 }
 
 /// The table is the last resort, so it has to land where reading the
 /// image config would have. Each pair below was read off the published
 /// image the `stable` channel pins, anonymously from ghcr: a pull token,
 /// the OCI index, the amd64 manifest inside it and the config blob it
-/// names - `config.User` and `config.WorkingDir` verbatim. `docker image
+/// names - `config.User` and `config.WorkingDir` verbatim, but for the `app`
+/// of two images, which is the `useradd --uid 10001` in the image history.
+/// `docker image
 /// inspect` of the same tags agrees, except for the simple multistep
 /// model, whose local copy on the development machine carries an empty
 /// config; ghcr is what is quoted here.
@@ -29,7 +44,10 @@ fn the_table_matches_what_the_marketplace_images_declare() {
         ("chapkit_simple_multistep_model", "/app", "chap"),
         ("chapkit_rwanda_malaria_bym_model", "/work", "chapkit"),
         ("auto_arima_chapkit", "/work", "root"),
-        ("chapkit_ghr_model", "/work", "app"),
+        ("chapkit_ghr_model", "/work", "10001:10001"),
+        ("chap_mstl_arima", "/work", "chapkit"),
+        ("chapkit_timestral_tsfm", "/work", "chapkit"),
+        ("deep_auto_regressive", "/work", "10001:10001"),
         ("chapkit_minimalist_example_py", "/work", "root"),
         ("chapkit_minimalist_example_r", "/work", "root"),
     ];
@@ -44,8 +62,8 @@ fn the_table_matches_what_the_marketplace_images_declare() {
     }
 }
 
-/// The three images that end on `USER root` get no `user:` line; the four
-/// that drop to an account of their own do. All seven get an init
+/// The three images that end on `USER root` get no `user:` line; the ones
+/// that drop to an account of their own do. All of them get an init
 /// container.
 #[test]
 fn the_table_says_which_images_run_as_root() {
@@ -104,23 +122,10 @@ fn numeric_user_gives_up_on_a_name_it_does_not_know() {
 }
 
 /// The init container chowns from busybox, so a table user that cannot be
-/// turned into numbers is a `chown` that fails. GHRmodel is the one
-/// deliberate exception: its `app` is nobody's convention, so it stays out
-/// of `KNOWN_IDS` and is asked of the image instead. Enabling it reaches
-/// the registry or the local daemon and records `10001:10001`; only a run
-/// that can reach neither lands on this row, and `chap-devops sync` warns there.
+/// turned into numbers is a `chown` that fails.
 #[test]
 fn every_user_in_the_table_is_resolvable() {
-    const PROBED: &[&str] = &["chapkit_ghr_model"];
     for (id, o) in KNOWN {
-        if PROBED.contains(id) {
-            assert_eq!(
-                numeric_pair(o.user),
-                None,
-                "{id} would no longer be probed for its uid"
-            );
-            continue;
-        }
         assert!(
             numeric_pair(o.user).is_some(),
             "{id} runs as {} which the init container cannot chown to",

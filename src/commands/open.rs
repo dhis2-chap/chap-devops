@@ -31,8 +31,8 @@ pub enum Running {
     /// Docker could not be asked at all, so there is nothing to claim either
     /// way.
     Unknown,
-    /// It is not a container of this deployment: an external DHIS2 recorded
-    /// by `chap-devops dhis2 use`, which no docker here can say anything about.
+    /// It is not a container of this deployment: an external DHIS2 or
+    /// chap-core, which no docker here can say anything about.
     External,
 }
 
@@ -150,8 +150,7 @@ pub fn run(ctx: &Ctx, args: &OpenArgs) -> Result<()> {
     // Docker is only asked once there is something to open, so a refusal costs
     // no `docker compose ps` - and so the tests for those refusals need no
     // docker at all.
-    let external =
-        component == Component::Dhis2 && project.state.components.dhis2_external.is_some();
+    let external = project.state.components.is_external(component);
     let running = match external {
         true => Running::External,
         false => running(&project, component),
@@ -302,15 +301,12 @@ fn running_note(running: Running, component: Component) -> Option<String> {
     }
 }
 
-/// The note for an API behind a token, whose `/docs` is behind it too.
-///
-/// `/health`, `/health/ready` and `/system/info` are the only open paths, so a
-/// browser sent to `/docs` on an authenticated deployment is answered 401 - and
-/// that looks like a broken deployment rather than a closed door.
+/// The note for an API behind a token: its `/docs` opens without one, and the
+/// requests a reader makes from that page need it.
 fn auth_note(project: &Project, component: Component) -> Option<String> {
     (component == Component::ChapCore && project.state.auth.api_token).then(|| {
-        "this API needs a token, and `/docs` is behind it: `chap-devops auth show --reveal` prints the \
-         token to paste into the page's Authorize button"
+        "this API needs a token: `chap-devops auth show --reveal` prints it, to paste into the \
+         page's Authorize button"
             .to_string()
     })
 }
@@ -325,10 +321,12 @@ fn list(ctx: &Ctx, project: &Project) -> Result<()> {
                 Openable::Url { url, what, proxied } => (
                     Some(url),
                     match proxied {
-                        true if *component == Component::Dhis2
-                            && project.state.components.dhis2_external.is_some() =>
-                        {
-                            format!("{what}, external, recorded by `chap-devops dhis2 use`")
+                        true if project.state.components.is_external(*component) => {
+                            let recorded_by = match component {
+                                Component::Dhis2 => "`chap-devops dhis2 use`",
+                                _ => "`chap-devops components enable chap-core --url`",
+                            };
+                            format!("{what}, external, recorded by {recorded_by}")
                         }
                         true => format!("{what}, at the origin it records"),
                         false => what.to_string(),
@@ -370,7 +368,7 @@ fn list(ctx: &Ctx, project: &Project) -> Result<()> {
         proxy: project.state.components.has_chap_core_api(),
     };
     if !ctx.out.json {
-        print!("{}", human_list(&report, &ctx.out));
+        crate::output::print_text(&human_list(&report, &ctx.out))?;
     }
     ctx.out.report(&report, |lines| say_list(&report, lines))
 }

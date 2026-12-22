@@ -257,7 +257,7 @@ pub(super) fn plan(
                 .to_string(),
         );
     }
-    let left_out: Vec<String> = active_keys(env)
+    let left_out: Vec<String> = crate::dotenv::keys(env)
         .into_iter()
         .filter(|key| !CARRIED_KEYS.contains(&key.as_str()))
         .collect();
@@ -401,25 +401,6 @@ pub(super) fn compose_default_name(dir_name: &str) -> String {
         .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '_' || *c == '-')
         .collect();
     kept.trim_start_matches(['_', '-']).to_string()
-}
-
-/// The keys the active lines of a `.env` body set to something.
-fn active_keys(body: &str) -> Vec<String> {
-    let mut keys = Vec::new();
-    for line in body.lines().map(str::trim) {
-        if line.starts_with('#') {
-            continue;
-        }
-        let Some((key, _)) = line.split_once('=') else {
-            continue;
-        };
-        let key = key.trim().trim_start_matches("export ").trim().to_string();
-        if !key.is_empty() && crate::dotenv::non_empty(body, &key).is_some() && !keys.contains(&key)
-        {
-            keys.push(key);
-        }
-    }
-    keys
 }
 
 /// What docker says about the old deployment, asked before anything is

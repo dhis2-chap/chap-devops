@@ -48,7 +48,7 @@ them. See [Configured models](../models.md#configured-models).
 
 The host ports they were given while standalone stay published until you
 `chap-devops models unexpose ID`. The chap-core compose file comes from the copy built
-into chap-devops, and the image tag is `latest`, a moving tag: the `latest: running
+into chap-devops until `chap-devops update` gets the one of the tag. The image tag is `latest`, a moving tag: the `latest: running
 ...` cell in `chap-devops status` names the build that runs. `chap-devops update
 --pin-chap-core` moves it to the newest release, which is what `chap-devops init`
 with chap-core records.
@@ -83,7 +83,7 @@ The same goes for any other piece: `chap-devops components enable ogs`,
 `chap-devops components enable dhis2` or `chap-devops models enable ID`, then `chap-devops up`. A
 DHIS2 added this way runs the default version unless you name one:
 `chap-devops components enable dhis2 --tag 2.43` (or `--image dhis2/core-dev --tag
-master` for the unreleased one), or `v` on its row in `chap-devops ui` (see [Changing the DHIS2 version](../dhis2.md#changing-the-dhis2-version)).
+master` for the unreleased one), or `v` on its row in the terminal UI, `chap-devops models` (see [Changing the DHIS2 version](../dhis2.md#changing-the-dhis2-version)).
 Only the default version has a demo database. Another version starts empty, and
 the enable says so in a `warning:` line. If the deployment has chap-core, run
 `chap-devops dhis2 connect` once DHIS2 answers (see

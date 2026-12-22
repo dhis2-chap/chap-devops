@@ -224,7 +224,7 @@ pub fn list(ctx: &Ctx, args: &ConfigsListArgs) -> Result<()> {
         })
         .collect();
     if !ctx.out.json {
-        print!("{}", human_list(&models, args.all, &ctx.out));
+        crate::output::print_text(&human_list(&models, args.all, &ctx.out))?;
     }
     ctx.out
         .report(&serde_json::json!({ "models": models }), |lines| {

@@ -143,6 +143,15 @@ impl Ctx {
         self.trace_project(&project);
         Ok((project, lock))
     }
+
+    /// [`Ctx::project_mut`] for the command that puts a lost state file back.
+    pub fn project_to_restore(
+        &self,
+    ) -> crate::error::Result<(crate::project::Project, crate::project::StateLock)> {
+        let (project, lock) = crate::project::Project::find_locked_to_restore(&self.project_dir)?;
+        self.trace_project(&project);
+        Ok((project, lock))
+    }
 }
 
 #[cfg(test)]

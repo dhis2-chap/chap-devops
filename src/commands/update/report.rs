@@ -9,13 +9,17 @@ use crate::output::{Out, Report};
 /// What this run actually changed, as the closing line names it, or `None`
 /// when the answer is "nothing".
 ///
-/// Three clauses at most, in the order they matter: the pins that moved, and
-/// then the images that arrived. A moving tag that pulled the same image
+/// `compose_ref` is the ref of a chap-core compose file that came without a
+/// move of the pin.
+///
+/// Four clauses at most, in the order they matter: the pins that moved, the
+/// compose file, and then the images that arrived. A moving tag that pulled the same image
 /// again is not a change and says nothing here, which is the whole point of
 /// asking the image ids rather than trusting that a pull did something.
 pub fn updated_phrase(
     models: usize,
     chap_core: Option<(&str, &str)>,
+    compose_ref: Option<&str>,
     pulled_new: &[String],
 ) -> Option<String> {
     let mut parts = Vec::new();
@@ -27,6 +31,9 @@ pub fn updated_phrase(
     }
     if let Some((old, new)) = chap_core {
         parts.push(format!("chap-core {old} -> {new}"));
+    }
+    if let Some(reference) = compose_ref {
+        parts.push(format!("the chap-core compose file to {reference}"));
     }
     let pins = (!parts.is_empty()).then(|| parts.join(", "));
     // The images are a clause of their own, with its own verb: a pull is not
@@ -48,7 +55,17 @@ pub(super) fn updated(report: &UpdateReport) -> Option<String> {
         .as_ref()
         .filter(|c| c.changed)
         .map(|c| (c.old_tag.as_str(), c.new_tag.as_str()));
-    updated_phrase(report.changed().count(), chap_core, &report.pulled_new)
+    let compose_ref = report
+        .chap_core
+        .as_ref()
+        .filter(|c| c.brings_only_the_file())
+        .and_then(|c| c.compose_ref.as_deref());
+    updated_phrase(
+        report.changed().count(),
+        chap_core,
+        compose_ref,
+        &report.pulled_new,
+    )
 }
 
 /// The lines the run ends on.
@@ -82,7 +99,7 @@ pub fn closing(
         return;
     }
     match running {
-        Some(false) => lines.hint("Chap is not running; `chap-devops up` starts the new versions"),
+        Some(false) => lines.hint("nothing is running; `chap-devops up` starts the new versions"),
         Some(true) => lines.hint("nothing running needs a restart"),
         // Docker would not say what is running, so neither will we.
         None => lines.info("run `chap-devops restart` to apply it to what is running"),
@@ -194,6 +211,11 @@ pub(super) fn would(line: String, dry_run: bool) -> String {
 /// kept its `USER` line has nothing to report here.
 pub(super) fn user_line(m: &ModelUpdate) -> Option<String> {
     let (old, new) = m.moved_user()?;
+    if m.user_needs_pull {
+        return Some(format!(
+            "runs as `{new}`; the update pulls the image to read its ids"
+        ));
+    }
     Some(format!("user {old} -> {new} ({})", m.user_from.label()))
 }
 

@@ -99,7 +99,7 @@ See [The route is there but nothing answers through
 it](../troubleshooting.md#the-route-is-there-but-nothing-answers-through-it).
 
 Until `connect` gets an answer from chap-core through the route, `chap-devops up`
-ends with this line:
+prints this line:
 
 ```text
 chap-devops has not connected this DHIS2 to Chap; run `chap-devops dhis2 connect` once DHIS2 answers

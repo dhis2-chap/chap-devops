@@ -4,8 +4,8 @@
 //! generated from, so a new flag is completable as soon as it exists.
 //!
 //! The release archives carry four of the scripts under `completions/`, named
-//! the way each shell looks for them - `chap-devops.bash`, `_chap_devops`, `chap-devops.fish`
-//! and `_chap_devops.ps1` - and `install.sh` puts them in place; this command is
+//! the way each shell looks for them - `chap-devops.bash`, `_chap-devops`, `chap-devops.fish`
+//! and `_chap-devops.ps1` - and `install.sh` puts them in place; this command is
 //! what produced them.
 //!
 //! Every script also registers `cdx`, the short form `install.sh` and `make

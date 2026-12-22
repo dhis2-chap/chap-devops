@@ -75,6 +75,15 @@ fn a_refused_database_maps_to_the_database() {
         entry.hint.as_deref(),
         Some("the database or valkey did not come up; run `chap-devops logs postgres`")
     );
+    // DHIS2 has a database of its own.
+    let dhis2 = Unhealthy::of(
+        "dhis2",
+        "ERROR HikariPool-1 - Connection to dhis2-db:5432 refused: could not connect\n",
+    );
+    assert_eq!(
+        dhis2.hint.as_deref(),
+        Some("the DHIS2 database did not come up; run `chap-devops logs dhis2-db`")
+    );
 }
 
 #[test]
@@ -99,7 +108,7 @@ fn a_log_with_nothing_wrong_in_it_says_nothing() {
     let entry = Unhealthy::of("chap", logs);
     assert!(entry.is_empty());
     assert!(why_lines("").is_empty());
-    assert!(hint_for(&[]).is_none());
+    assert!(hint_for("chap", &[]).is_none());
     assert!(block(&[entry], &Out::default()).is_empty());
 }
 
@@ -253,26 +262,19 @@ fn the_block_names_the_service_and_indents_what_it_said() {
     // The headline is the line that names the cause, not just the newest
     // one: what a `doctor` check has room for is the reason.
     assert!(
-        headline(std::slice::from_ref(&entry))
+        headline(&entry)
             .unwrap()
             .contains("password authentication failed"),
         "{entry:#?}"
     );
     assert!(
-        headline(std::slice::from_ref(&entry))
-            .unwrap()
-            .chars()
-            .count()
-            <= HEADLINE_WIDTH,
+        headline(&entry).unwrap().chars().count() <= HEADLINE_WIDTH,
         "a headline fits the one line a doctor check gives it"
     );
     // With nothing recognisable in them, the newest line is the headline.
     let plain = Unhealthy::of("chap", "ERROR: it broke\nERROR: it broke again\n");
-    assert_eq!(
-        headline(std::slice::from_ref(&plain)).as_deref(),
-        Some("ERROR: it broke again")
-    );
-    assert_eq!(headline(&[]), None);
+    assert_eq!(headline(&plain).as_deref(), Some("ERROR: it broke again"));
+    assert_eq!(headline(&Unhealthy::of("chap", "")), None);
 
     // A container whose healthcheck has not failed - because docker keeps
     // resetting it while the container crash-loops - says the other thing.

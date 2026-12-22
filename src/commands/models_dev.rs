@@ -232,6 +232,11 @@ fn start(command: &mut Command) -> Result<Running> {
     }
 }
 
+/// The command that stops the container of a model and leaves it enabled.
+fn stop_command(service: &str) -> String {
+    format!("chap-devops docker run -- stop {service}")
+}
+
 /// Wait for the process to end; the result is its exit code. `look` runs
 /// while it does, and says how long to wait until its next run.
 fn until_stopped(mut running: Running, look: &mut dyn FnMut() -> Duration) -> Result<i32> {
@@ -346,8 +351,8 @@ impl Watch<'_> {
         if let Some(model) = self.enabled_as(id) {
             output::warn(&format!(
                 "this deployment enables {model} with the same service id, {id}; chap-core uses \
-                 the one that registered last, so run `chap-devops compose stop {id}` while you \
-                 develop"
+                 the one that registered last, so run `{}` while you develop",
+                stop_command(id)
             ));
         }
     }

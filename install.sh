@@ -306,6 +306,8 @@ done
 
 mkdir -p "$INSTALL_DIR" || die "could not create ${INSTALL_DIR}"
 [ -w "$INSTALL_DIR" ] || die "${INSTALL_DIR} is not writable; re-run with sudo, or pass --dir DIR"
+[ ! -d "${INSTALL_DIR}/chap-devops" ] ||
+  die "${INSTALL_DIR}/chap-devops is a directory; pass --dir DIR with another directory"
 
 install -m 0755 "$binary" "${INSTALL_DIR}/chap-devops" ||
   die "could not install into ${INSTALL_DIR}"

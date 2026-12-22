@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::commands::components::Note;
+use crate::components::{HOST_GATEWAY, host_and_port, is_loopback_host};
 
 /// How long `use` gives DHIS2 to answer: it asks once, and a DHIS2 that is
 /// still migrating is `chap-devops dhis2 show`'s to wait for.
@@ -245,7 +246,7 @@ pub fn use_external(ctx: &Ctx, args: &Dhis2UseArgs) -> Result<()> {
         next_is_hint,
     };
     if !ctx.out.json {
-        print!("{}", use_table(&report, &ctx.out));
+        crate::output::print_text(&use_table(&report, &ctx.out))?;
     }
     ctx.out.report(&report, |lines| use_summary(&report, lines))
 }
@@ -255,13 +256,10 @@ pub fn use_external(ctx: &Ctx, args: &Dhis2UseArgs) -> Result<()> {
 /// the network as they are. `None` for `https://`, and for this machine or a
 /// private address, where `http://` is the usual setup.
 pub(super) fn cleartext_note(url: &str) -> Option<String> {
-    let rest = url.strip_prefix("http://")?;
-    let authority = rest.split('/').next().unwrap_or_default();
-    let host = match authority.rsplit_once(':') {
-        Some((host, port)) if port.chars().all(|c| c.is_ascii_digit()) => host,
-        _ => authority,
+    if !url.starts_with("http://") {
+        return None;
     }
-    .trim_matches(['[', ']']);
+    let host = host_and_port(url)?.0.trim_matches(['[', ']']);
     let local = match host.parse::<std::net::IpAddr>() {
         Ok(std::net::IpAddr::V4(ip)) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
         Ok(std::net::IpAddr::V6(ip)) => ip.is_loopback(),
@@ -312,34 +310,22 @@ pub(super) fn external_url(raw: &str) -> Result<String> {
 /// which `localhost` is exactly right, or a container, which needs
 /// `host.docker.internal`; chap-devops cannot tell which, so the note says both.
 pub(super) fn loopback_note(dhis2_url: &str, chap_url: &str) -> Option<String> {
-    if !is_loopback(chap_url) {
+    let loopback = |url: &str| host_and_port(url).is_some_and(|(host, _)| is_loopback_host(host));
+    if !loopback(chap_url) {
         return None;
     }
-    Some(match is_loopback(dhis2_url) {
+    let (host, _) = host_and_port(chap_url)?;
+    Some(match loopback(dhis2_url) {
         true => format!(
             "{chap_url} is right for a DHIS2 running directly on this machine; one running in \
              Docker reaches chap-core at `{}` instead",
-            chap_url
-                .replacen("localhost", "host.docker.internal", 1)
-                .replacen("127.0.0.1", "host.docker.internal", 1)
+            chap_url.replacen(host, HOST_GATEWAY, 1)
         ),
         false => format!(
             "{chap_url} is this machine's own address, and DHIS2 resolves it to its own server; \
              give `--chap-url` the address chap-core is served at on the network"
         ),
     })
-}
-
-/// Whether a URL names this machine, which is a different machine for DHIS2.
-fn is_loopback(url: &str) -> bool {
-    let host = url
-        .split("://")
-        .nth(1)
-        .unwrap_or_default()
-        .split(['/', ':'])
-        .next()
-        .unwrap_or_default();
-    host == "localhost" || host.starts_with("127.") || host == "[::1]"
 }
 
 /// Ask the recorded DHIS2 whether it answers, and whether it takes the

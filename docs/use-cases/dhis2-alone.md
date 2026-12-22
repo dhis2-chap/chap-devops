@@ -57,7 +57,7 @@ database for 2.42 only, so 2.42 and every 2.42.x get it. Every other version
 starts empty, and `init` tells you so:
 
 ```text
-warning: chap-devops knows no DHIS2 demo dump for 2.43, so `dhis2_db` starts empty; name one with `seed:` in `.chap-devops/components.yaml` (a URL or a path) and run `chap-devops sync`
+warning: chap-devops knows no DHIS2 demo dump for 2.43, so a new `dhis2_db` starts empty; name one with `chap-devops components enable dhis2 --seed URL` (a URL or a path)
 ```
 
 An empty DHIS2 still has the `admin` / `district` login, as a superuser. A

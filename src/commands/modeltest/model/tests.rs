@@ -9,7 +9,7 @@ fn test_args(argv: &[&str]) -> crate::cli::ModelsTestArgs {
     let Command::Models(models) = cli.command else {
         panic!("expected models");
     };
-    let ModelsCmd::Test(args) = models.command else {
+    let Some(ModelsCmd::Test(args)) = models.command else {
         panic!("expected test");
     };
     args

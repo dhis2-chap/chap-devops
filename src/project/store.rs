@@ -98,7 +98,8 @@ impl Project {
     /// Read `dir/.chap-devops/project.yaml` and `dir/.chap-devops/models.yaml`.
     ///
     /// Errors with [`ChapError::NotAProject`] when `project.yaml` is absent;
-    /// a missing `models.yaml` means no models are enabled.
+    /// a missing `models.yaml` or `components.yaml` reads as an empty one, for
+    /// the commands that only read. [`Project::find_locked`] refuses it.
     pub fn load(dir: &Path) -> Result<Project> {
         let chap_devops = dir.join(CHAP_DEVOPS_DIR);
         let project_path = chap_devops.join(PROJECT_FILE);
@@ -147,7 +148,7 @@ impl Project {
             }
         };
 
-        // Every field of `Components` defaults, so a missing or comment-only
+        // Every field of `Components` defaults, so an empty or comment-only
         // file is "chap-core and nothing else" rather than an error.
         let components_path = chap_devops.join(COMPONENTS_FILE);
         state.components = match std::fs::read_to_string(&components_path) {
@@ -230,8 +231,8 @@ pub fn is_plain_file_name(name: &str) -> bool {
 /// Refuse state whose compose file names are not plain file names. See
 /// [`is_plain_file_name`].
 fn check_file_names(state: &ProjectState) -> Result<()> {
-    let way_out = "chap-devops only writes `compose.<service>.yml` there; correct the entry by hand, \
-                   or run `chap-devops init --force` to rebuild the state";
+    let way_out =
+        "chap-devops only writes `compose.<service>.yml` there; correct the entry by hand";
     for (id, model) in &state.models {
         if !is_plain_file_name(&model.compose_file) {
             return Err(anyhow::anyhow!(

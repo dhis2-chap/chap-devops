@@ -2,7 +2,7 @@
 //! as one JSON line per service at each tick, so a load test has the CPU and
 //! memory of every container over time.
 
-use super::data::{Node, Service};
+use super::data::{NOT_CREATED, Node, Service};
 use serde::Serialize;
 use std::io::Write;
 use std::path::Path;
@@ -36,9 +36,14 @@ pub struct Summary {
     pub ticks: u64,
     pub lines: u64,
     pub seconds: u64,
+    /// The ticks in which docker did not answer, so they have no samples.
+    pub missed: u64,
+    /// Why docker did not answer the last of them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_answer: Option<String>,
 }
 
-/// The samples of one tick, one for each service of each deployment.
+/// The samples of one tick, one for each container of each deployment.
 pub fn samples(nodes: &[Node], unix: u64) -> Vec<Sample> {
     let time = crate::output::local_rfc3339(unix);
     nodes
@@ -47,6 +52,7 @@ pub fn samples(nodes: &[Node], unix: u64) -> Vec<Sample> {
             let time = time.clone();
             node.services
                 .iter()
+                .filter(|s| s.state != NOT_CREATED)
                 .map(move |s| sample(&node.name, s, unix, &time))
         })
         .collect()
@@ -117,11 +123,13 @@ pub fn append(file: &mut impl Write, samples: &[Sample]) -> std::io::Result<()> 
     file.flush()
 }
 
-/// Look at docker every `interval` seconds and append to `path` until
-/// `duration` seconds have passed (if one is given) or Ctrl-C.
+/// Call `look` every `interval` seconds and append what it finds to `path`
+/// until `duration` seconds have passed (if one is given) or Ctrl-C. A docker
+/// that stops for a while leaves a gap in the recording and does not end it,
+/// but one that does not answer the first time ends it.
 pub fn record(
     path: &Path,
-    known: &[std::path::PathBuf],
+    look: &mut dyn FnMut() -> Result<Vec<Node>, String>,
     interval: u64,
     duration: Option<u64>,
 ) -> std::io::Result<Summary> {
@@ -132,12 +140,24 @@ pub fn record(
     let start = Instant::now();
     let mut summary = Summary::default();
     loop {
-        let nodes = super::data::collect(known);
-        let tick = samples(&nodes, unix_now());
-        append(&mut file, &tick)?;
         summary.ticks += 1;
-        summary.lines += tick.len() as u64;
-        let next = Duration::from_secs(interval * summary.ticks);
+        match look() {
+            Ok(nodes) => {
+                let tick = samples(&nodes, unix_now());
+                append(&mut file, &tick)?;
+                summary.lines += tick.len() as u64;
+            }
+            // Ctrl-C reaches docker too, which then does not answer.
+            Err(_) if crate::interrupt::requested() => summary.ticks -= 1,
+            Err(why) => {
+                summary.missed += 1;
+                summary.no_answer = Some(why);
+                if summary.ticks == 1 {
+                    return Ok(summary);
+                }
+            }
+        }
+        let next = Duration::from_secs(interval * summary.ticks.max(1));
         loop {
             let elapsed = start.elapsed();
             if crate::interrupt::requested()

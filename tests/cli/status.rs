@@ -131,6 +131,40 @@ fn status_calls_a_refused_token_a_refused_token_and_not_down() {
     assert_eq!(report["api"]["state"], "rejected");
 }
 
+/// The API token belongs to this deployment, so a `--url` that is another
+/// server does not get it. The deployment's own address does.
+#[test]
+fn status_sends_the_token_to_this_deployment_only() {
+    let sandbox = Sandbox::new();
+    let dir = sandbox.project();
+    let (own, own_seen) = Hub::new().start_seen();
+    let (other, other_seen) = Hub::new().start_seen();
+    sandbox
+        .init(&["--models", "none", "--api-port", &own.to_string()])
+        .assert()
+        .success();
+    sandbox.auth(&["enable"]).assert().success();
+    let token = env_value(&sandbox.env(), "CHAP_API_TOKEN")
+        .expect("a token in `.env`")
+        .to_string();
+
+    for (port, seen, wanted) in [
+        (own, own_seen, Some(format!("Bearer {token}"))),
+        (other, other_seen, None),
+    ] {
+        let url = format!("http://127.0.0.1:{port}");
+        chap_in(&sandbox, &dir, &["status", "--url", &url])
+            .env_remove("CHAP_API_TOKEN")
+            .output()
+            .expect("chap-devops runs");
+        let seen = seen.lock().expect("the request log");
+        assert!(!seen.is_empty(), "nothing asked at {url}");
+        for (path, authorization) in seen.iter() {
+            assert_eq!(authorization, &wanted, "{url}{path}");
+        }
+    }
+}
+
 /// The version on the chap-core line is the one the running build reports on
 /// `/system/info`, with its revision, and not the tag the project pins.
 #[test]
@@ -181,7 +215,7 @@ fn the_wrappers_speak_up_for_a_project_that_was_never_started() {
         .assert()
         .failure()
         .stdout(predicates::str::contains(
-            "nothing is running for this deployment; start Chap with `chap-devops up`",
+            "nothing is running for this deployment; start it with `chap-devops up`",
         ));
 
     // The same line for `docker ps`, which is a question, not a failure.
@@ -303,8 +337,6 @@ fn status_of_a_chap_core_elsewhere_shows_no_pin_and_no_chap_service() {
         .assert()
         .success();
 
-    // `--url`: with no container of this deployment running, a plain
-    // `status` only says that Chap is not running.
     let out = chap_in(&sandbox, &dir, &["status", "--url", &url])
         .assert()
         .failure()
@@ -399,4 +431,35 @@ fn status_names_a_dhis2_image_that_is_older_than_the_database() {
         stderr.contains("older than the database") && stderr.contains("`chap-devops up --pull`"),
         "{stderr}"
     );
+}
+
+/// A reader that went away is not an error: `chap-devops models list | head -1`.
+#[cfg(unix)]
+#[test]
+fn a_closed_pipe_is_not_an_error() {
+    let sandbox = Sandbox::new();
+    sandbox.init(&["--models", "none"]).assert().success();
+    for args in [
+        &["models", "list"][..],
+        &["components", "list"],
+        &["auth", "show"],
+    ] {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let mut listing = std::process::Command::new(env!("CARGO_BIN_EXE_chap-devops"));
+        let out = listing
+            .args(["-C", &sandbox.project().display().to_string(), "--offline"])
+            .args(args)
+            .env("CHAP_DEVOPS_CACHE_DIR", sandbox.cache.path())
+            .env("CHAP_DEVOPS_NO_DOCKER_PROBE", "1")
+            .stdout(writer)
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap()
+            .wait_with_output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{args:?}: {said}");
+        assert!(!said.contains("pipe"), "{args:?}: {said}");
+    }
 }

@@ -33,6 +33,9 @@ pub(super) const REACH_W: usize = 24;
 /// not fit: where a component is reached is worth more than the sentence
 /// saying what it is.
 pub(super) const REACH_MIN: usize = 10;
+/// The least width at which a summary says something. Only a wide terminal
+/// has that much left over.
+pub(super) const SUMMARY_MIN: usize = 24;
 /// The id column stops growing here: a table that stretches an id across a
 /// wide terminal only puts distance between the columns that matter.
 pub(super) const ID_MAX: usize = 34;
@@ -47,6 +50,7 @@ pub(super) struct Columns {
     pub(super) review: usize,
     pub(super) version: usize,
     pub(super) port: usize,
+    pub(super) summary: usize,
 }
 
 /// Hand out the width the table has, widest column last.
@@ -97,7 +101,10 @@ pub(super) fn columns(inner: usize, kind: bool) -> Columns {
     if port > 0 {
         let grow = (PORT_W - PORT_MIN).min(left);
         port += grow;
+        left -= grow;
     }
+    // What a wide terminal has left over says what the model is.
+    let summary = if left > SUMMARY_MIN { left - 1 } else { 0 };
     Columns {
         model,
         kind,
@@ -106,6 +113,7 @@ pub(super) fn columns(inner: usize, kind: bool) -> Columns {
         review,
         version,
         port,
+        summary,
     }
 }
 
@@ -116,7 +124,8 @@ pub(super) fn kind_column(app: &App) -> bool {
     app.show_starters || app.rows.iter().any(|row| app.model(row).manual)
 }
 
-/// `MODEL  ID  STATUS  REVIEW  VERSION  PORT`, over the columns they label.
+/// `MODEL  ID  STATUS  REVIEW  VERSION  PORT  WHAT IT IS`, over the columns
+/// they label.
 pub(super) fn draw_head(frame: &mut Frame, area: Rect, columns: &Columns, theme: &Theme) {
     if area.height == 0 {
         return;
@@ -130,6 +139,7 @@ pub(super) fn draw_head(frame: &mut Frame, area: Rect, columns: &Columns, theme:
         (columns.review, "REVIEW"),
         (columns.version, "VERSION"),
         (columns.port, "PORT"),
+        (columns.summary, "WHAT IT IS"),
     ] {
         if width == 0 {
             continue;
@@ -145,7 +155,7 @@ pub(super) fn draw_head(frame: &mut Frame, area: Rect, columns: &Columns, theme:
 
 /// The thin line between the headings and the rows, and between the rows and
 /// the summary strip.
-pub(super) fn draw_rule(frame: &mut Frame, area: Rect, theme: &Theme) {
+pub(crate) fn draw_rule(frame: &mut Frame, area: Rect, theme: &Theme) {
     if area.height == 0 || area.width == 0 {
         return;
     }
@@ -217,6 +227,7 @@ pub(super) fn row_line<'a>(
     let (mark, mark_style) = match (recorded, row.enabled) {
         (false, true) => ("+", theme.ok_style()),
         (true, false) => ("-", theme.bad_style()),
+        (_, true) if app.row_changed(row) => ("~", theme.warn_style()),
         (_, true) => ("✓", theme.ok_style()),
         (_, false) => (" ", theme.dim_style()),
     };
@@ -280,17 +291,25 @@ pub(super) fn row_line<'a>(
         spans.push(Span::raw(" "));
     }
     if columns.port > 0 {
-        let (text, style) = port_cell(row, recorded, columns.port, theme);
+        let (text, style) = port_cell(app, row, recorded, columns.port, theme);
         spans.push(Span::styled(fit(&text, columns.port), style));
+    }
+    if columns.summary > 0 {
+        spans.push(Span::raw(" "));
+        spans.push(Span::styled(
+            fit(&model.summary, columns.summary),
+            theme.dim_style(),
+        ));
     }
     Line::from(spans)
 }
 
 /// What the port column says: a pending change first, then how an enabled
 /// model is reached. A model without a host port of its own is reachable
-/// through chap-core and nowhere else, and the port of a row `p` has just
+/// through chap-core, if there is one, and nowhere else, and the port of a row `p` has just
 /// asked for is only picked when the selection is applied, hence `auto`.
 fn port_cell(
+    app: &App,
     row: &Row,
     recorded: bool,
     width: usize,
@@ -311,7 +330,7 @@ fn port_cell(
         (_, true) => match row.want {
             PortWant::Exact(port) => (port.to_string(), theme.accent_style()),
             PortWant::Auto => ("auto".to_string(), theme.warn_style()),
-            PortWant::None => ("via chap-core".to_string(), theme.dim_style()),
+            PortWant::None => (app.no_port_text().to_string(), theme.dim_style()),
         },
         (_, false) => (String::new(), theme.dim_style()),
     }
@@ -416,7 +435,8 @@ pub(super) fn draw_component_list(
 /// One components row: `▸ ✓ ogs  enabled  http://localhost:8790  Open ...`.
 ///
 /// The mark is the model page's: a tick for what this deployment has, `+` for
-/// one this session switched on, `-` for one it switched off.
+/// one this session switched on, `-` for one it switched off, `~` for one it
+/// gave another port or version.
 fn component_row_line<'a>(
     line: &ComponentLine,
     columns: &ComponentColumns,
@@ -426,6 +446,7 @@ fn component_row_line<'a>(
     let (mark, mark_style) = match (line.recorded, line.enabled) {
         (false, true) => ("+", theme.ok_style()),
         (true, false) => ("-", theme.bad_style()),
+        (_, true) if line.changed => ("~", theme.warn_style()),
         (_, true) => ("✓", theme.ok_style()),
         (_, false) => (" ", theme.dim_style()),
     };
@@ -441,6 +462,7 @@ fn component_row_line<'a>(
         let (text, style) = match (line.recorded, line.enabled) {
             (false, true) => ("adding", theme.ok_style()),
             (true, false) => ("removing", theme.bad_style()),
+            (_, true) if line.changed => ("changing", theme.warn_style()),
             (_, true) => ("enabled", theme.ok_style()),
             (_, false) => ("off", theme.dim_style()),
         };

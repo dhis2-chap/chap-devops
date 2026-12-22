@@ -16,6 +16,7 @@ mod edit;
 mod notes;
 mod open;
 mod palette;
+mod port;
 mod reduce;
 mod selection;
 
@@ -23,6 +24,7 @@ use crate::components::{Component, Components};
 use crate::project::{EnabledModel, ProjectState};
 use crate::registry::{Channel, Model, Registry, Version, VersionSelector};
 pub use notes::*;
+pub use port::PortWant;
 use std::cell::Cell;
 use std::collections::BTreeMap;
 
@@ -127,6 +129,8 @@ pub enum Action {
     StartFilter,
     FilterChar(char),
     FilterBackspace,
+    /// Empty the filter and keep typing in it.
+    FilterClear,
     FilterDone,
     FilterCancel,
     /// Esc in the list: drop an active filter, or leave when there is none.
@@ -239,34 +243,6 @@ impl Row {
     }
 }
 
-/// What a row asks for in its PORT column.
-///
-/// The browser cannot pick a port itself - only [`crate::compose::apply()`]
-/// knows what the compose files and the machine have taken - so `Auto` is a
-/// question the save answers, and `Exact` is one the save has to honour or
-/// fail on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum PortWant {
-    /// No host port: chap-core's proxy is the way in.
-    #[default]
-    None,
-    /// The lowest free port in the project's range, picked when saving.
-    Auto,
-    /// This port, or a save that says who has it.
-    Exact(u16),
-}
-
-impl PortWant {
-    /// What the PORT column and the prompt show for it.
-    pub fn text(&self) -> String {
-        match self {
-            PortWant::None => String::new(),
-            PortWant::Auto => "auto".to_string(),
-            PortWant::Exact(port) => port.to_string(),
-        }
-    }
-}
-
 /// One row of the components page, in the columns `chap-devops components list`
 /// prints: COMPONENT, STATE, REACH, WHAT IT IS.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -276,6 +252,8 @@ pub struct ComponentLine {
     pub enabled: bool,
     /// Whether the project had it on when the browser opened.
     pub recorded: bool,
+    /// Whether it stays on with another host port or another version.
+    pub changed: bool,
     /// Where it is reached: its own host port, the compose network, or `-`
     /// for a component this deployment does not have.
     pub reach: String,
@@ -345,8 +323,6 @@ pub struct Command {
     pub label: String,
     /// The key that does the same thing from the list, or `""`.
     pub key: &'static str,
-    /// The name the palette's own footer strip lists it under.
-    pub short: &'static str,
     /// Where the filter matched `label`, as character offsets.
     pub hit: Option<(usize, usize)>,
 }
@@ -379,6 +355,8 @@ pub struct App<'a> {
     pub port_range: (u16, u16),
     /// chap-core's own host port, which no model may take.
     pub api_port: u16,
+    /// Where chap-core's API is reached from this machine.
+    pub api_url: String,
     /// What is being typed into the port prompt.
     pub port_input: String,
     /// Why the last thing typed into it was refused.
@@ -450,6 +428,7 @@ impl<'a> App<'a> {
             initial: state.models.clone(),
             port_range: state.port_range,
             api_port: state.api_port,
+            api_url: format!("http://localhost:{}", state.api_port),
             port_input: String::new(),
             port_error: None,
             channel_cursor: 0,
@@ -515,7 +494,7 @@ impl<'a> App<'a> {
             return "-".to_string();
         }
         match component {
-            Component::ChapCore => format!("http://localhost:{}", self.api_port),
+            Component::ChapCore => self.api_url.clone(),
             Component::Ogs => self.components.ogs_reach(),
             Component::S3 => match self.components.s3.port {
                 Some(port) => format!("http://localhost:{port}"),
@@ -527,12 +506,16 @@ impl<'a> App<'a> {
 
     /// Every row of the components page, in [`Component::ALL`] order.
     pub fn component_lines(&self) -> Vec<ComponentLine> {
+        let changes = self.component_changes();
         Component::ALL
             .iter()
             .map(|component| ComponentLine {
                 component: *component,
                 enabled: self.components.is_enabled(*component),
                 recorded: self.initial_components.is_enabled(*component),
+                changed: changes
+                    .iter()
+                    .any(|c| c.kind == ChangeKind::Update && c.name == component.name()),
                 reach: self.component_reach(*component),
                 summary: component.summary(),
             })

@@ -193,15 +193,16 @@ impl Registry {
     /// need no branch for it. The marketplace wins a collision - the
     /// catalogue is the shared truth, and an id it has since published is a
     /// reason to rename the local one, not to shadow it - and every collision
-    /// is returned as a warning to show.
+    /// is returned as a warning to show. A model that is enabled from the
+    /// local definition keeps running from it until the operator moves it.
     pub fn with_manual(&mut self, manual: &crate::project::ManualModels) -> Vec<String> {
         let mut warnings = Vec::new();
         for (id, entry) in manual {
             if let Some(existing) = self.models.iter().find(|m| m.id == *id) {
                 warnings.push(format!(
-                    "{id} is in .chap-devops/models-manual.yaml and in the marketplace; \
-                     the marketplace entry ({}) is the one being used - \
-                     `chap-devops models remove {id}` drops the local one",
+                    "{id} is in `.chap-devops/models-manual.yaml` and in the marketplace ({}); \
+                     to use the marketplace entry, run `chap-devops models remove {id}`, then \
+                     `chap-devops models enable {id}`",
                     existing.display_name
                 ));
                 continue;

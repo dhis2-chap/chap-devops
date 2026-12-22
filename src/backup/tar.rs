@@ -6,7 +6,8 @@ use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-/// `tar`, configured the same way for every call.
+/// `tar`, configured the same way for every call. Each call puts `--` in front
+/// of the member names, so that no name is read as an option.
 fn tar_command() -> Command {
     let mut cmd = Command::new("tar");
     // Without this macOS tar stores an AppleDouble `._name` member beside every
@@ -18,20 +19,25 @@ fn tar_command() -> Command {
 
 /// Pack `members` of `stage` into `archive` as gzipped tar.
 ///
-/// The archive holds `.env` and the database dumps, so it is created
-/// readable by its owner only, as `.env` is. tar writes to stdout because
-/// it would create a file of its own with the default mode.
+/// The archive holds `.env` and the database dumps, so it is readable by its
+/// owner only, as `.env` is: the empty file is created with that mode, and
+/// tar writes into it. tar gets the path and not a stdout, because the tar of
+/// macOS pads what it writes to a stdout, and `gzip -t` then finds garbage
+/// after the end. The path is absolute, because GNU tar takes a `:` before the
+/// first `/` for the name of another machine.
 pub fn tar_create(archive: &Path, stage: &Path, members: &[String]) -> Result<()> {
-    let file = owner_only_file(archive)?;
+    drop(owner_only_file(archive)?);
+    let path = std::path::absolute(archive)
+        .map_err(|e| anyhow::anyhow!("writing {}: {e}", archive.display()))?;
     let mut cmd = tar_command();
-    cmd.arg("-czf").arg("-").arg("-C").arg(stage);
-    cmd.args(members);
-    cmd.stdout(Stdio::from(file));
+    cmd.arg("-czf").arg(path).arg("-C").arg(stage);
+    cmd.arg("--").args(members);
     finish_tar(cmd, &format!("writing {}", archive.display()))?;
     Ok(())
 }
 
-/// A new, empty file at `path` that only its owner can read and write.
+/// A new, empty file at `path` that only its owner can read and write. A
+/// link that is there already is removed, never followed.
 fn owner_only_file(path: &Path) -> Result<File> {
     let _ = std::fs::remove_file(path);
     let mut options = std::fs::OpenOptions::new();
@@ -61,19 +67,19 @@ pub fn tar_list(archive: &Path) -> Result<Vec<String>> {
 /// One member's bytes as text, without unpacking the archive.
 pub fn tar_read_member(archive: &Path, member: &str) -> Result<String> {
     let mut cmd = tar_command();
-    cmd.arg("-xzf").arg(archive).arg("-O").arg(member);
+    cmd.arg("-xzf").arg(archive).arg("-O").arg("--").arg(member);
     finish_tar(cmd, &format!("reading {member} from {}", archive.display()))
 }
 
 /// Unpack one member of `archive` to `dest`, keeping the member's own name out
 /// of it: the file lands at `dest` exactly.
 pub fn tar_extract_member_to(archive: &Path, member: &str, dest: &Path) -> Result<()> {
-    let file =
-        File::create(dest).map_err(|e| anyhow::anyhow!("creating {}: {e}", dest.display()))?;
+    let file = owner_only_file(dest)?;
     let mut cmd = tar_command();
     cmd.arg("-xzf")
         .arg(archive)
         .arg("-O")
+        .arg("--")
         .arg(member)
         .stdout(Stdio::from(file))
         .stderr(Stdio::piped());
@@ -98,7 +104,7 @@ pub fn tar_extract_into(archive: &Path, dest: &Path, members: &[String]) -> Resu
         .map_err(|e| anyhow::anyhow!("creating {}: {e}", dest.display()))?;
     let mut cmd = tar_command();
     cmd.arg("-xzf").arg(archive).arg("-C").arg(dest);
-    cmd.args(members);
+    cmd.arg("--").args(members);
     finish_tar(cmd, &format!("unpacking {}", archive.display()))?;
     Ok(())
 }

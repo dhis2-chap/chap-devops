@@ -529,7 +529,7 @@ fn a_report_keeps_the_order_of_its_lines_across_the_two_streams() {
         .warning("nothing answered through the route")
         .info("run `chap-devops dhis2 show`");
     assert_eq!(
-        report.lines(false, false),
+        report.lines(false, false, false),
         vec![
             (
                 Stream::Stdout,
@@ -557,4 +557,25 @@ fn a_date_time_is_local_and_rfc3339_carries_the_offset() {
         rfc3339_of(unix, -(3 * 3600 + 1800)),
         "2026-06-16T04:21:00-03:30"
     );
+}
+
+/// `chap-devops status 2>err.log` on a terminal colors stdout and writes plain
+/// text to the file, and the other way round.
+#[test]
+fn each_stream_has_its_own_color() {
+    let mut report = Report::default();
+    report.hint("a next command").warning("a problem");
+    let painted = |stdout, stderr| -> Vec<bool> {
+        report
+            .lines(true, stdout, stderr)
+            .iter()
+            .map(|(_, line)| line.contains('\u{1b}'))
+            .collect()
+    };
+    assert_eq!(painted(true, false), [true, false]);
+    assert_eq!(painted(false, true), [false, true]);
+
+    // What stdout is says nothing about stderr.
+    let decided = |out: Out| out.on_stderr().color;
+    assert_eq!(decided(colored()), decided(Out::default()));
 }

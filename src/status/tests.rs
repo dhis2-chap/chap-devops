@@ -414,6 +414,11 @@ fn the_version_is_read_wherever_the_info_body_keeps_it() {
         parse_version(r#"{"info":{"version":"2.4.0"}}"#).as_deref(),
         Some("2.4.0")
     );
+    // A key that is not there does not end the search.
+    assert_eq!(
+        parse_version(r#"{"chap_core":{"version":"2.4.0"}}"#).as_deref(),
+        Some("2.4.0")
+    );
     for body in [
         "{}",
         "<html>",
@@ -676,6 +681,7 @@ fn component(state: ComponentState) -> ComponentStatus {
         read_only: false,
         datasets: None,
         data_bytes: None,
+        broken: None,
     }
 }
 
@@ -703,6 +709,7 @@ fn report(api: ApiHealth, missing: &[&str], components: Vec<ComponentStatus>) ->
         dhis2_needs_connecting: false,
         chap_core_elsewhere: false,
         api_starting: false,
+        api_absent: false,
         dhis2_external: None,
         api_elsewhere: None,
         unhealthy: Vec::new(),
@@ -784,9 +791,9 @@ fn standalone_models_are_judged_by_their_own_health() {
         ("d".to_string(), None),
     ];
     let running: BTreeSet<String> = ["a", "b", "d"].iter().map(|s| s.to_string()).collect();
-    let asked = std::cell::RefCell::new(Vec::new());
+    let asked = std::sync::Mutex::new(Vec::new());
     let rows = standalone_model_rows(&enabled, &running, &|port| {
-        asked.borrow_mut().push(port);
+        asked.lock().unwrap().push(port);
         port == 5001
     });
     let states: Vec<ModelState> = rows.iter().map(|r| r.state).collect();
@@ -799,11 +806,9 @@ fn standalone_models_are_judged_by_their_own_health() {
             ModelState::Up,
         ]
     );
-    assert_eq!(
-        *asked.borrow(),
-        vec![5001, 5002],
-        "a stopped model costs no request"
-    );
+    let mut asked = asked.into_inner().unwrap();
+    asked.sort_unstable();
+    assert_eq!(asked, vec![5001, 5002], "a stopped model costs no request");
     assert_eq!(rows[0].reach, "http://localhost:5001");
 
     let lines = standalone_closing_lines(&rows, &[]);
@@ -1134,6 +1139,13 @@ fn reach_is_the_host_port_or_the_proxy() {
         reach(&project, None, "chapkit-ewars-model"),
         "internal (proxy: http://localhost:8123/v2/services/chapkit-ewars-model/run/)"
     );
+    // Without a chap-core, the proxy is not there either.
+    let mut alone = project;
+    alone.state.components.chap_core.enabled = false;
+    assert_eq!(
+        reach(&alone, None, "chapkit-ewars-model"),
+        "internal (no host port, and no chap-core)"
+    );
 }
 
 #[test]
@@ -1166,6 +1178,7 @@ fn report_helpers_describe_the_state() {
         dhis2_needs_connecting: false,
         chap_core_elsewhere: false,
         api_starting: false,
+        api_absent: false,
         dhis2_external: None,
         api_elsewhere: None,
         unhealthy: Vec::new(),
@@ -1184,6 +1197,63 @@ fn report_helpers_describe_the_state() {
     };
     assert!(report.is_up());
     assert!(report.is_complete());
+}
+
+/// A model that hangs costs a whole timeout, so the models are not asked one
+/// after the other, on either deployment shape.
+#[test]
+fn the_models_are_asked_at_the_same_time() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let (now, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let slow = || {
+        most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        now.fetch_sub(1, Ordering::SeqCst);
+    };
+    let ids: Vec<String> = (0..4).map(|n| format!("m{n}")).collect();
+    let services: Vec<RegisteredService> = ids.iter().map(|id| registered(id, 5)).collect();
+    let enabled: Vec<(String, Option<u16>)> =
+        ids.iter().map(|id| (id.clone(), Some(5001))).collect();
+    let up: BTreeSet<String> = ids.iter().cloned().collect();
+
+    let mut rows = model_rows(&enabled, &services, &up, NOW);
+    mark_unreachable(&mut rows, &services, &|_| {
+        slow();
+        None
+    });
+    assert!(most.swap(0, Ordering::SeqCst) > 1);
+
+    let rows = standalone_model_rows(&enabled, &up, &|_| {
+        slow();
+        true
+    });
+    assert!(most.load(Ordering::SeqCst) > 1);
+    assert_eq!(rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>(), ids);
+}
+
+/// What explains an API that does not answer is the log of its own container
+/// or of its database, never that of a model or of another component.
+#[test]
+fn only_chap_core_explains_an_api_that_does_not_answer() {
+    use crate::diagnose::Unhealthy;
+    let mut report = report(
+        ApiHealth::Down {
+            error: "connection refused".into(),
+        },
+        &["chapkit-ewars-model"],
+        Vec::new(),
+    );
+    let failing = |service: &str| Unhealthy::of(service, "ERROR: it broke\n");
+    report.unhealthy = vec![
+        failing("dhis2"),
+        failing("chapkit-ewars-model"),
+        failing("chapkit-ewars-model-init"),
+    ];
+    assert_eq!(report.api_failure(), None);
+    report.unhealthy.push(failing("postgres"));
+    assert_eq!(report.api_failure().unwrap().service, "postgres");
+    report.unhealthy.push(failing("chap"));
+    assert_eq!(report.api_failure().unwrap().service, "chap");
 }
 
 #[test]
@@ -1227,16 +1297,15 @@ fn a_registered_model_chap_core_cannot_reach_is_a_problem_with_the_way_out() {
         registered("auto-arima-chapkit", 5),
     ];
     let mut rows = model_rows(&enabled(), &registered, &BTreeSet::new(), NOW);
-    let asked = std::cell::RefCell::new(Vec::new());
+    let asked = std::sync::Mutex::new(Vec::new());
     mark_unreachable(&mut rows, &registered, &|id| {
-        asked.borrow_mut().push(id.to_string());
+        asked.lock().unwrap().push(id.to_string());
         (id == "chapkit-ewars-model").then(|| "HTTP 502".to_string())
     });
     // Only the registered rows are asked: the others have nothing to proxy to.
-    assert_eq!(
-        *asked.borrow(),
-        vec!["chapkit-ewars-model", "auto-arima-chapkit"]
-    );
+    let mut asked = asked.into_inner().unwrap();
+    asked.sort_unstable();
+    assert_eq!(asked, vec!["auto-arima-chapkit", "chapkit-ewars-model"]);
     assert_eq!(rows[0].state, ModelState::Unreachable);
     assert_eq!(rows[0].state.label(), "registered, unreachable");
     assert!(rows[0].state.is_problem());

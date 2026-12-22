@@ -6,7 +6,7 @@ use crate::api::Api;
 use crate::commands::Ctx;
 use crate::commands::modeltest::first_line;
 use crate::error::Result;
-use crate::jobs;
+use crate::jobs::{self, Job};
 use crate::modeltest;
 use crate::output::Message;
 use std::time::{Duration, Instant};
@@ -49,6 +49,13 @@ pub(crate) fn chap_core(ctx: &Ctx, url: Option<&str>, command: &str) -> Result<T
     Ok(Target { base, token, local })
 }
 
+impl Target {
+    /// A client for it, whose messages give commands that reach it.
+    pub fn api(&self, timeout: Duration) -> Api {
+        Api::new(&self.base, self.token.clone(), timeout).by_url(!self.local)
+    }
+}
+
 /// `POST path` with a JSON body, where a non-2xx is an error.
 pub(crate) fn post(api: &Api, path: &str, body: &serde_json::Value) -> Result<serde_json::Value> {
     post_text(api, path, &serde_json::to_string(body)?)
@@ -68,9 +75,9 @@ pub(crate) fn post_text(api: &Api, path: &str, text: &str) -> Result<serde_json:
 
 /// Poll one job until it is no longer running.
 ///
-/// `Ok(None)` when the deadline passed first, which leaves the job running:
-/// chap-core is doing the work and stopping it is the operator's call, so the
-/// caller names the job rather than cancelling it.
+/// `Ok(None)` when the deadline passed or Ctrl-C was pressed first, which
+/// leaves the job running: chap-core is doing the work and stopping it is the
+/// operator's call, so the caller names the job rather than cancelling it.
 pub(crate) fn wait(
     ctx: &Ctx,
     api: &Api,
@@ -83,12 +90,31 @@ pub(crate) fn wait(
         if !jobs::Outcome::of(&status).is_running() {
             return Ok(Some(status));
         }
-        if Instant::now() + every >= until {
+        if crate::interrupt::requested() || Instant::now() + every >= until {
             return Ok(None);
         }
         ctx.out.verbose(&format!("job {job} {status}"));
         std::thread::sleep(every);
     }
+}
+
+/// The jobs that `path` lists.
+pub(crate) fn job_list(api: &Api, path: &str) -> Result<Vec<Job>> {
+    serde_json::from_value(api.get_json(path)?)
+        .map_err(|e| anyhow::anyhow!("could not read the job list from {}: {e}", api.url(path)))
+}
+
+/// The list entries of the jobs with these ids, or none when chap-core does
+/// not give them.
+pub(crate) fn jobs_of(api: &Api, ids: &[&str]) -> Vec<Job> {
+    if ids.is_empty() {
+        return Vec::new();
+    }
+    let query: Vec<String> = ids
+        .iter()
+        .map(|id| crate::api::query_pair("ids", id))
+        .collect();
+    job_list(api, &crate::api::with_query(jobs::JOBS_PATH, &query)).unwrap_or_default()
 }
 
 /// The status from `GET /v1/jobs/{id}`.
@@ -117,11 +143,11 @@ pub(crate) fn database_result(api: &Api, job: &str) -> Option<i64> {
 
 /// Why a failed job failed, and what to run about it.
 ///
-/// The job description carries a status and nothing else, so the reason is in
-/// the log; the rule for picking the line out of it is the one
-/// `chap-devops jobs logs` already uses.
+/// The reason comes from the log, which has the model's own error; the `error`
+/// of the job is only chap-core's exception. The rule for picking the line out
+/// of it is the one `chap-devops jobs logs` already uses.
 pub(crate) fn job_failure(api: &Api, job: &str) -> (String, String) {
-    let next = format!("run `chap-devops jobs logs {job}`");
+    let next = format!("run {}", api.job_command("logs", job));
     let path = format!("{}/{}/logs", jobs::JOBS_PATH, crate::api::encode(job));
     let text = match api.send("GET", &path, None) {
         Ok(answer) if answer.is_success() => match answer.json() {
@@ -142,14 +168,9 @@ pub(crate) fn job_failure(api: &Api, job: &str) -> (String, String) {
     }
 }
 
-/// Delete the rows this run created, and nothing else. Returns what was kept
-/// or left behind, for the closing lines.
-///
-/// The rows go in the order chap-core accepts: the backtests of the
-/// baselines and of the model first, then the dataset they point at. Each
-/// backtest is one request: chap-core deletes the forecasts of a backtest
-/// one row at a time, and a batch of large backtests runs past the API
-/// worker's timeout (`BUGS.md`).
+/// Delete the rows this run created, and nothing else: [`delete_rows`] with
+/// the backtests that chap-core's baselines wrote on `dataset`, which the job
+/// `dataset_job` of the run made.
 pub(crate) fn drop_rows(
     ctx: &Ctx,
     api: &Api,
@@ -162,34 +183,56 @@ pub(crate) fn drop_rows(
         .map(|dataset| baselines::rows(ctx, api, dataset, dataset_job))
         .unwrap_or_default();
     backtests.extend_from_slice(made);
+    delete_rows(ctx, api, backtests, dataset, keep)
+}
+
+/// Delete `backtests` and then `dataset`, or keep them with `keep`. Returns
+/// what was kept or left behind, for the closing lines.
+///
+/// The rows go in the order chap-core accepts: the backtests first, then the
+/// dataset they point at. Each backtest is one request: chap-core deletes the
+/// forecasts of a backtest one row at a time, and a batch of large backtests
+/// runs past the API worker's timeout (`BUGS.md`).
+pub(crate) fn delete_rows(
+    ctx: &Ctx,
+    api: &Api,
+    mut backtests: Vec<i64>,
+    dataset: Option<i64>,
+    keep: bool,
+) -> Vec<Message> {
     backtests.sort_unstable();
     backtests.dedup();
-    let mut lines = Vec::new();
     if keep {
-        if let Some(line) = kept_line(&backtests, dataset) {
-            lines.push(Message::info(line));
-        }
-        return lines;
+        return kept_line(api, &backtests, dataset)
+            .map(Message::info)
+            .into_iter()
+            .collect();
     }
-    for path in row_paths(&backtests, dataset) {
-        let command = format!("`chap-devops api DELETE {path}`");
-        match api.send("DELETE", &path, None) {
-            Ok(answer) if answer.is_success() => ctx.out.verbose(&format!("deleted {path}")),
-            Ok(answer) => lines.push(Message::warning(format!(
-                "could not delete {path} ({}); remove it with {command}",
-                answer.status_line()
-            ))),
-            Err(err) => lines.push(Message::warning(format!(
-                "could not delete {path} ({}); remove it with {command}",
-                first_line(&err.to_string())
-            ))),
-        }
+    delete_paths(ctx, api, &row_paths(&backtests, dataset))
+}
+
+/// `DELETE` each of `paths` in turn, with a warning for each one that stays.
+pub(crate) fn delete_paths(ctx: &Ctx, api: &Api, paths: &[String]) -> Vec<Message> {
+    let mut lines = Vec::new();
+    for path in paths {
+        let why = match api.send("DELETE", path, None) {
+            Ok(answer) if answer.is_success() => {
+                ctx.out.verbose(&format!("deleted {path}"));
+                continue;
+            }
+            Ok(answer) => answer.status_line(),
+            Err(err) => first_line(&err.to_string()),
+        };
+        lines.push(Message::warning(format!(
+            "could not delete {path} ({why}); remove it with {}",
+            api.command("DELETE", path)
+        )));
     }
     lines
 }
 
 /// What to delete, in order: each backtest, then the dataset.
-fn row_paths(backtests: &[i64], dataset: Option<i64>) -> Vec<String> {
+pub(crate) fn row_paths(backtests: &[i64], dataset: Option<i64>) -> Vec<String> {
     backtests
         .iter()
         .map(|id| format!("/v1/crud/backtests/{id}"))
@@ -198,35 +241,38 @@ fn row_paths(backtests: &[i64], dataset: Option<i64>) -> Vec<String> {
 }
 
 /// The line for `--keep`: what was kept, and the commands that remove it.
-fn kept_line(backtests: &[i64], dataset: Option<i64>) -> Option<String> {
+fn kept_line(api: &Api, backtests: &[i64], dataset: Option<i64>) -> Option<String> {
     let ids: Vec<String> = backtests.iter().map(i64::to_string).collect();
-    let dataset_command = |d: i64| format!("`chap-devops api DELETE /v1/crud/datasets/{d}`");
+    let delete = |what: &str, id: &str| api.command("DELETE", &format!("/v1/crud/{what}/{id}"));
+    let dataset_command = |d: i64| delete("datasets", &d.to_string());
     Some(match (ids.as_slice(), dataset) {
         ([], None) => return None,
         ([], Some(d)) => format!("kept dataset {d}; remove it with {}", dataset_command(d)),
         ([one], None) => format!(
-            "kept backtest {one}; remove it with `chap-devops api DELETE /v1/crud/backtests/{one}`"
+            "kept backtest {one}; remove it with {}",
+            delete("backtests", one)
         ),
         ([one], Some(d)) => format!(
-            "kept backtest {one} and dataset {d}; remove them with \
-             `chap-devops api DELETE /v1/crud/backtests/{one}` then {}",
+            "kept backtest {one} and dataset {d}; remove them with {} then {}",
+            delete("backtests", one),
             dataset_command(d)
         ),
         (several, None) => format!(
-            "kept backtests {}; remove each with `chap-devops api DELETE /v1/crud/backtests/ID`",
-            and_list(several)
+            "kept backtests {}; remove each with {}",
+            and_list(several),
+            delete("backtests", "ID")
         ),
         (several, Some(d)) => format!(
-            "kept backtests {} and dataset {d}; remove each backtest with \
-             `chap-devops api DELETE /v1/crud/backtests/ID`, then the dataset with {}",
+            "kept backtests {} and dataset {d}; remove each backtest with {}, then the dataset with {}",
             and_list(several),
+            delete("backtests", "ID"),
             dataset_command(d)
         ),
     })
 }
 
 /// `a`, `a and b`, `a, b and c`.
-fn and_list(items: &[String]) -> String {
+pub(crate) fn and_list(items: &[String]) -> String {
     match items {
         [] => String::new(),
         [one] => one.clone(),

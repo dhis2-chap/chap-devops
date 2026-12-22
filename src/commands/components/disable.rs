@@ -59,6 +59,10 @@ pub fn disable(ctx: &Ctx, args: &ComponentsDisableArgs) -> Result<()> {
             purged.extend(removed);
             stopped.push(line);
         }
+        let database = project.prefixed_volume(crate::compose::render::DHIS2_DB_VOLUME);
+        if database.is_some_and(|name| purged.contains(&name)) {
+            after.dhis2.database = None;
+        }
     } else {
         let exists = crate::docker::volume_exists;
         stopped.extend(kept_volume_notes(&project, component, &exists));
@@ -96,7 +100,11 @@ pub fn disable(ctx: &Ctx, args: &ComponentsDisableArgs) -> Result<()> {
                 synced.removed,
             )
         };
-    notes.extend(notes_of(NoteLevel::Info, stopped));
+    let (failed, done): (Vec<String>, Vec<String>) = stopped
+        .into_iter()
+        .partition(|note| crate::commands::docker::did_not_go(note));
+    notes.extend(notes_of(NoteLevel::Info, done));
+    notes.extend(notes_of(NoteLevel::Warning, failed));
     // Its volumes are declared in `compose.yml`, which is gone from the file
     // list now, so `chap-devops down --volumes` does not reach them any more.
     if component == Component::ChapCore && before.chap_core.enabled {
@@ -181,7 +189,7 @@ pub fn disabled_between(before: &Components, after: &Components) -> Vec<Componen
 /// disk: a service whose definition has just been removed cannot be stopped by
 /// name any more, and one left running keeps its host port published long after
 /// the component was switched off. So every caller - `components disable`, the
-/// components page of `chap-devops ui`, `init --force` - calls this before it removes
+/// components page of the terminal UI, `init --force` - calls this before it removes
 /// or re-renders anything.
 ///
 /// Volumes are named, never removed: `--purge` is a `components disable` flag,

@@ -78,11 +78,12 @@ pub fn forget(names: &[String]) -> crate::error::Result<()> {
 pub enum Presence {
     /// The directory holds it.
     Present,
-    /// Provably gone: the directory was deleted from a parent that is still
-    /// there, or from a tree whose nearest remaining directory cannot be an
-    /// unmounted disk (see [`could_be_unmounted`]), or it now holds a
-    /// deployment of another name (`chap-devops init --force` wrote over it).
-    Gone,
+    /// Provably gone, and the evidence: the directory was deleted from a
+    /// parent that is still there, or from a tree whose nearest remaining
+    /// directory cannot be an unmounted disk (see [`could_be_unmounted`]), or
+    /// it now holds a deployment of another name (`chap-devops init --force`
+    /// wrote over it). No directory near the old one holds it either.
+    Gone(String),
     /// The directory and its parent are missing, and the nearest directory
     /// that remains could be where a disk mounts. Kept, like
     /// [`Presence::Unsure`]; told apart so that many of them make one line.
@@ -96,26 +97,102 @@ pub enum Presence {
 /// `project.yaml` is read, so a typo in another state file does not make a
 /// deployment look gone.
 pub fn presence(name: &str, dir: &Path) -> Presence {
-    if dir.exists() {
+    let evidence = match absence(name, dir) {
+        Ok(evidence) => evidence,
+        Err(other) => return other,
+    };
+    match moved_to(name, dir) {
+        Some(now) => Presence::Unsure(format!(
+            "it is in {} now; `chap-devops -C {} sync` records that",
+            now.display(),
+            now.display()
+        )),
+        None => Presence::Gone(evidence),
+    }
+}
+
+/// The evidence that `dir` does not hold the deployment `name` any more, or
+/// the [`Presence`] that says it does, or that this cannot be known. An error
+/// from the file system is never evidence: a parent directory without search
+/// permission hides a deployment that is there.
+fn absence(name: &str, dir: &Path) -> Result<String, Presence> {
+    let there = dir.try_exists().map_err(|e| {
+        Presence::Unsure(format!(
+            "{} cannot be read ({e}); make it readable, then run this again",
+            dir.display()
+        ))
+    })?;
+    if there {
         return match Project::recorded_name(dir) {
-            Ok(Some(recorded)) if recorded == name => Presence::Present,
-            Ok(Some(_)) => Presence::Gone,
-            Ok(None) => Presence::Unsure(format!(
+            Ok(Some(recorded)) if recorded == name => Err(Presence::Present),
+            Ok(Some(recorded)) => Ok(format!("the directory now holds the deployment {recorded}")),
+            Ok(None) => Err(Presence::Unsure(format!(
                 "{} records no compose project name; `chap-devops -C {} sync` writes it",
                 dir.display(),
                 dir.display()
-            )),
-            Err(err) => Presence::Unsure(format!("{err:#}; fix that file, then run this again")),
+            ))),
+            Err(err) => Err(Presence::Unsure(format!(
+                "{err:#}; fix that file, then run this again"
+            ))),
         };
     }
+    if let Some(link) = dir
+        .ancestors()
+        .find(|path| path.is_symlink() && !path.exists())
+    {
+        return Err(Presence::Unsure(format!(
+            "{} is a symbolic link to a path that is missing, as on a disk that is not mounted; \
+             mount it, or remove its volumes with `docker volume rm` once you are sure",
+            link.display()
+        )));
+    }
     match dir.parent() {
-        Some(parent) if parent.exists() => Presence::Gone,
-        _ if !could_be_unmounted(dir) => Presence::Gone,
-        _ => Presence::Unmounted(format!(
+        Some(parent) if parent.exists() && !is_empty(parent) => Ok(format!(
+            "the directory is missing, and {} is still there",
+            parent.display()
+        )),
+        Some(parent) if parent.exists() => Err(Presence::Unmounted(format!(
+            "{} is missing and {} is empty, as on a disk that is not mounted; mount it, or remove \
+             its volumes with `docker volume rm` once you are sure",
+            dir.display(),
+            parent.display()
+        ))),
+        _ if !could_be_unmounted(dir) => Ok(format!(
+            "the directory is missing, and {} still holds other files",
+            nearest_ancestor(dir).unwrap_or(dir).display()
+        )),
+        _ => Err(Presence::Unmounted(format!(
             "{} is missing along with its parent directory, as on a disk that is not mounted; \
              mount it, or remove its volumes with `docker volume rm` once you are sure",
             dir.display()
-        )),
+        ))),
+    }
+}
+
+/// Where disks mount, on macOS and on Linux.
+const MOUNT_ROOTS: [&str; 6] = [
+    "/Volumes",
+    "/mnt",
+    "/media",
+    "/run/media",
+    "/net",
+    "/Network",
+];
+
+fn under_a_mount_root(dir: &Path) -> bool {
+    MOUNT_ROOTS.iter().any(|root| dir.starts_with(root))
+}
+
+/// The nearest directory above `dir` that is there.
+fn nearest_ancestor(dir: &Path) -> Option<&Path> {
+    dir.ancestors().skip(1).find(|a| a.exists())
+}
+
+/// Whether `dir` holds nothing, or does not say what it holds.
+fn is_empty(dir: &Path) -> bool {
+    match std::fs::read_dir(dir) {
+        Ok(mut entries) => entries.next().is_none(),
+        Err(_) => true,
     }
 }
 
@@ -129,27 +206,46 @@ pub fn presence(name: &str, dir: &Path) -> Presence {
 /// tree was deleted, for example a whole temporary directory: a disk does not
 /// mount inside a directory that has other files beside the mount point.
 pub fn could_be_unmounted(dir: &Path) -> bool {
-    const MOUNT_ROOTS: [&str; 6] = [
-        "/Volumes",
-        "/mnt",
-        "/media",
-        "/run/media",
-        "/net",
-        "/Network",
-    ];
-    if MOUNT_ROOTS.iter().any(|root| dir.starts_with(root)) {
+    if under_a_mount_root(dir) {
         return true;
     }
-    let Some(nearest) = dir.ancestors().skip(1).find(|a| a.exists()) else {
-        return true;
+    match nearest_ancestor(dir) {
+        Some(nearest) => nearest.parent().is_none() || is_empty(nearest),
+        None => true,
+    }
+}
+
+/// The directory that holds the deployment `name` now, when it was moved from
+/// `dir` to a place chap-devops can find: beside the old one, or in the same
+/// place in a tree that was renamed. A deployment moved anywhere else is not
+/// found, so `chap-devops cleanup` prints its evidence before it asks.
+fn moved_to(name: &str, dir: &Path) -> Option<PathBuf> {
+    // Docker is not asked where the deployment runs: `cleanup` keeps every
+    // deployment that has a container.
+    let mut found = claimed_elsewhere(name, dir, &|| None);
+    if found.is_empty() {
+        found = same_name(name, dir, renamed_trees(dir));
+    }
+    found.into_iter().next()
+}
+
+/// Where `dir` would be if one of the missing directories above it was
+/// renamed: `/srv/new/demo` for a missing `/srv/old/demo`.
+fn renamed_trees(dir: &Path) -> Vec<PathBuf> {
+    let Some(nearest) = nearest_ancestor(dir) else {
+        return Vec::new();
     };
-    if nearest.parent().is_none() {
-        return true;
-    }
-    match std::fs::read_dir(nearest) {
-        Ok(mut entries) => entries.next().is_none(),
-        Err(_) => true,
-    }
+    let Ok(missing) = dir.strip_prefix(nearest) else {
+        return Vec::new();
+    };
+    let below: PathBuf = missing.components().skip(1).collect();
+    let Ok(entries) = std::fs::read_dir(nearest) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .map(|entry| entry.path().join(&below))
+        .collect()
 }
 
 /// The other directories that record the compose project name `name`: the

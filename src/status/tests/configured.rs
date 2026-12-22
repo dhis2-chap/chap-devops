@@ -211,6 +211,7 @@ fn a_revision_that_is_not_the_pin_is_named() {
         host_port: None,
         bind: None,
         data_dir: "/app/data".to_string(),
+        data_dir_given: false,
         user: "chapkit:chapkit".to_string(),
         user_from: Default::default(),
         platform: None,

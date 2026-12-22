@@ -1,8 +1,10 @@
 //! The labels chap-devops puts on every container it starts, and the one query that
 //! finds all of them on a machine.
 
-use super::docker_capture;
+use super::failure::first_stderr_line;
+use super::{DockerRun, deadline, trace_command, verbose_exit};
 use std::collections::BTreeMap;
+use std::process::Command;
 
 /// What the container is: `chap-core`, `model`, `ogs`, `s3` or `dhis2`.
 pub const ROLE_LABEL: &str = "io.github.dhis2-chap.chap-devops.role";
@@ -43,11 +45,21 @@ impl Labeled {
             .find(|h| self.status.contains(&format!("({h})")))
             .map(|h| h.trim_start_matches("health: "))
     }
+
+    /// The code the container ended with, from docker's `Exited (1) 2 minutes
+    /// ago` or `Restarting (1) 5 seconds ago`.
+    pub fn exit_code(&self) -> Option<i32> {
+        let rest = ["Exited (", "Restarting ("]
+            .into_iter()
+            .find_map(|start| self.status.strip_prefix(start))?;
+        rest.split_once(')')?.0.parse().ok()
+    }
 }
 
 /// Every container on this machine that carries [`ROLE_LABEL`], running or
-/// not. Empty when docker cannot be asked.
-pub fn chap_devops_containers() -> Vec<Labeled> {
+/// not, or why docker did not say: "no container" and "no answer" are two
+/// different things to tell a user.
+pub fn chap_devops_containers() -> Result<Vec<Labeled>, String> {
     let args = [
         "ps",
         "-a",
@@ -57,9 +69,29 @@ pub fn chap_devops_containers() -> Vec<Labeled> {
         "{{json .}}",
     ]
     .map(str::to_string);
-    docker_capture(&args)
-        .map(|text| parse_labeled(&text))
-        .unwrap_or_default()
+    trace_command(&args);
+    let limit = deadline::query_limit();
+    let out = match deadline::output_within(Command::new("docker").args(&args), limit) {
+        Ok(Some(answer)) => DockerRun::from(answer),
+        Ok(None) => {
+            return Err(format!(
+                "`docker ps` did not answer within {} seconds",
+                limit.as_secs()
+            ));
+        }
+        Err(_) => {
+            return Err(
+                "`docker` could not be run; install Docker Desktop or the docker CLI, and put it on PATH"
+                    .to_string(),
+            );
+        }
+    };
+    if !out.ok {
+        verbose_exit(&args, out.code);
+        return Err(first_stderr_line(&out.stderr)
+            .unwrap_or_else(|| "`docker ps` failed and gave no reason".to_string()));
+    }
+    Ok(parse_labeled(&out.stdout))
 }
 
 /// One JSON object per line, as `--format '{{json .}}'` writes them.

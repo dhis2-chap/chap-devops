@@ -179,6 +179,29 @@ pub(super) fn report_summary(report: &Dhis2Report, lines: &mut Report) {
     };
 }
 
+/// Print the report of a run, then end on the step that failed.
+///
+/// Under `--json` stdout has one document, so the error is a warning in it.
+pub(super) fn report_then_fail(
+    ctx: &Ctx,
+    report: &Dhis2Report,
+    failed: Option<anyhow::Error>,
+) -> Result<()> {
+    ctx.out.report(report, |lines| {
+        report_summary(report, lines);
+        if ctx.out.json
+            && let Some(err) = &failed
+        {
+            lines.warning(format!("{err:#}"));
+        }
+    })?;
+    match failed {
+        Some(err) if ctx.out.json => std::process::exit(crate::exit_code(&err)),
+        Some(err) => Err(err),
+        None => Ok(()),
+    }
+}
+
 /// What `connect` says about the note it left behind.
 ///
 /// The caveat is said where the record is, because this is the one moment a
@@ -261,24 +284,30 @@ pub(super) fn app_lines(apps: &AppsReport, lines: &mut Report) {
 }
 
 pub(super) fn analytics_lines(analytics: &AnalyticsReport, lines: &mut Report) {
-    let job = format!("(job {})", analytics.job);
-    if !analytics.finished {
+    let job = match analytics.job.is_empty() {
+        true => String::new(),
+        false => format!(" (job {})", analytics.job),
+    };
+    if !analytics.finished && !analytics.unrecorded {
         match analytics.started {
-            true => lines.info(format!("started the analytics run {job}")),
-            false => lines.info(format!("an analytics run was already going {job}")),
+            true => lines.info(format!("started the analytics run{job}")),
+            false => lines.info(format!("an analytics run was already going{job}")),
         };
         return;
     }
-    lines.info(format!(
-        "{} in {} {job}",
-        match analytics.started {
-            true => "analytics finished",
-            // The distinction matters: this run watched somebody else's job,
-            // so the duration is how long it watched, not how long it took.
-            false => "the analytics run that was already going finished",
-        },
-        crate::output::human_age(Duration::from_secs(analytics.seconds)),
-    ));
+    let after = crate::output::human_age(Duration::from_secs(analytics.seconds));
+    lines.info(match (analytics.unrecorded, analytics.started) {
+        (true, _) => format!("the analytics run ended after {after}{job}"),
+        (false, true) => format!("analytics finished in {after}{job}"),
+        // The distinction matters: this run watched somebody else's job,
+        // so the duration is how long it watched, not how long it took.
+        (false, false) => {
+            format!("the analytics run that was already going finished in {after}{job}")
+        }
+    });
+    if let Some(warning) = &analytics.warning {
+        lines.warning(warning.as_str());
+    }
     if !analytics.message.is_empty() {
         lines.hint(format!("DHIS2 said: {}", analytics.message));
     }
@@ -386,7 +415,7 @@ pub(super) fn analytics_cell(evidence: dhis2::AnalyticsEvidence, last: &str, out
             format!("{when} {}", out.ok("(a run finished on this deployment)"))
         }
         dhis2::AnalyticsEvidence::Unconfirmed => {
-            format!("{when} {}", out.warn("(unconfirmed on a seeded database)"))
+            format!("{when} {}", out.warn("(unconfirmed)"))
         }
     }
 }

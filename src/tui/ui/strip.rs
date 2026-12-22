@@ -2,7 +2,7 @@
 //! saving would do.
 
 use super::table::MODEL_W;
-use super::text::{fit, list_or_dash, plural, truncate, version_and_tag, with_kept_tail};
+use super::text::{fit, fit_soft, plural, truncate, version_and_tag, with_kept_tail, wrap};
 use crate::components::Component;
 use crate::tui::app::{App, Change, ChangeKind, Page};
 use crate::tui::theme::Theme;
@@ -14,21 +14,29 @@ use ratatui::widgets::Paragraph;
 /// How many pending changes the summary strip lists before it counts the rest.
 const STRIP_CHANGES: usize = 5;
 
-/// How tall the summary strip wants to be.
+/// The most lines the strip gives to what the model under the cursor is.
+const STRIP_SUMMARY: u16 = 2;
+
+/// How tall the summary strip wants to be, with `spare` rows that the list
+/// has no use for.
 ///
-/// One row for the model under the cursor, so the list keeps the rest; only
-/// something unsaved makes the strip grow, a line per change.
-pub(super) fn strip_height(changes: &[Change]) -> u16 {
+/// One row for the model under the cursor, so the list keeps the rest, and
+/// what the model is in rows that would be empty. Something unsaved makes the
+/// strip grow, a line per change.
+pub(super) fn strip_height(changes: &[Change], page: Page, spare: u16) -> u16 {
     if changes.is_empty() {
-        return 1;
+        return match page {
+            Page::Models => 1 + STRIP_SUMMARY.min(spare),
+            Page::Components => 1,
+        };
     }
     let listed = changes.len().min(STRIP_CHANGES);
     let more = usize::from(changes.len() > STRIP_CHANGES);
     (1 + listed + more) as u16
 }
 
-/// The strip under the table: one line for the row under the cursor, or, when
-/// there is something unsaved, a line for each thing saving would do.
+/// The strip under the table: the row under the cursor, or, when there is
+/// something unsaved, a line for each thing saving would do.
 pub(super) fn draw_strip(
     frame: &mut Frame,
     area: Rect,
@@ -43,7 +51,11 @@ pub(super) fn draw_strip(
     let width = area.width.saturating_sub(1) as usize;
     let lines = match (changes.is_empty(), app.page) {
         (false, _) => change_lines(changes, width, theme),
-        (true, Page::Models) => summary_lines(app, width, theme),
+        (true, Page::Models) => {
+            let mut lines = summary_lines(app, width, theme);
+            lines.extend(what_it_is(app, width, usize::from(area.height) - 1, theme));
+            lines
+        }
         (true, Page::Components) => component_summary_lines(app, width, theme),
     };
     let lines = lines
@@ -90,7 +102,7 @@ pub(super) fn summary_lines<'a>(app: &App, width: usize, theme: &Theme) -> Vec<L
         Some(recorded) => head.push(Span::styled(
             match recorded.host_port {
                 Some(port) => format!("enabled on port {port}"),
-                None => "enabled, via chap-core".to_string(),
+                None => format!("enabled, {}", app.no_port_text()),
             },
             theme.ok_style(),
         )),
@@ -100,13 +112,33 @@ pub(super) fn summary_lines<'a>(app: &App, width: usize, theme: &Theme) -> Vec<L
     // terminal cuts the covariates and keeps everything in front of them.
     head.push(Span::raw("  "));
     head.push(Span::styled("requires ", theme.dim_style()));
-    head.push(Span::raw(list_or_dash(&model.covariates.required)));
+    head.push(Span::raw(match model.covariates.required.is_empty() {
+        true => "no covariates".to_string(),
+        false => model.covariates.required.join(", "),
+    }));
 
     vec![Line::from(with_kept_tail(
         head,
         Span::styled("i for details", theme.dim_style()),
         width,
     ))]
+}
+
+/// What the model under the cursor is, in at most `room` lines.
+fn what_it_is<'a>(app: &App, width: usize, room: usize, theme: &Theme) -> Vec<Line<'a>> {
+    let Some(row) = app.selected().filter(|_| room > 0) else {
+        return Vec::new();
+    };
+    let mut lines = wrap(&app.model(row).summary, width);
+    if lines.len() > room {
+        let rest = lines[room - 1..].join(" ");
+        lines.truncate(room - 1);
+        lines.push(fit_soft(&rest, width));
+    }
+    lines
+        .into_iter()
+        .map(|line| Line::from(Span::styled(line, theme.dim_style())))
+        .collect()
 }
 
 /// The component under the cursor, in one line: what it is called, whether
@@ -173,7 +205,7 @@ fn change_lines<'a>(changes: &[Change], width: usize, theme: &Theme) -> Vec<Line
     for change in changes.iter().take(STRIP_CHANGES) {
         let (mark, style) = match change.kind {
             ChangeKind::Add => ("+", theme.ok_style()),
-            ChangeKind::Update => ("+", theme.warn_style()),
+            ChangeKind::Update => ("~", theme.warn_style()),
             ChangeKind::Remove => ("-", theme.bad_style()),
         };
         let mut spans = vec![

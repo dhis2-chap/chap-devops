@@ -63,3 +63,37 @@ fn a_waiting_command_names_a_backup_that_holds_the_lock() {
         "the old name is gone"
     );
 }
+
+/// A lost state file reads as an empty one, so a command that changes the
+/// deployment would write the loss down. It stops, and names the way back.
+#[test]
+fn a_lost_state_file_stops_every_command_that_writes() {
+    for (file, empty) in [
+        (MODELS_FILE, "it has no models"),
+        (COMPONENTS_FILE, "it has only chap-core"),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let project = Project {
+            dir: temp.path().to_path_buf(),
+            state: ProjectState::default(),
+        };
+        project.save().unwrap();
+        let path = temp.path().join(CHAP_DEVOPS_DIR).join(file);
+        std::fs::remove_file(&path).unwrap();
+
+        let said = Project::find_locked(temp.path()).unwrap_err().to_string();
+        assert!(
+            said.contains(&format!("`.chap-devops/{file}` is missing")),
+            "{said}"
+        );
+        assert!(
+            said.contains("backup restore ARCHIVE --files-only"),
+            "{said}"
+        );
+        assert!(said.contains(empty), "{said}");
+        // A restore puts the file back, and an empty file is an answer.
+        assert!(Project::find_locked_to_restore(temp.path()).is_ok());
+        std::fs::write(&path, "").unwrap();
+        assert!(Project::find_locked(temp.path()).is_ok());
+    }
+}

@@ -368,9 +368,8 @@ jobs:
           name: ${{ github.ref_name }}
           tag_name: ${{ github.ref_name }}
           body_path: notes.md
-          # The notes above list the commits themselves. GitHub's generated
-          # notes list merged pull requests, and this repository pushes to
-          # `main`, so they only ever added a "Full changelog" link.
+          # The notes above list the commits, grouped by type. A pull request is
+          # one squashed commit, so GitHub's generated notes would repeat them.
           generate_release_notes: false
           # A tag with a suffix (v1.0.0-rc.1) is a pre-release, and never
           # `releases/latest`, which stable `self update` and install.sh follow.

@@ -40,6 +40,7 @@ pub fn run_tui(ctx: &Ctx, project: &Project, registry: &Registry) -> Result<Opti
         // The port compose publishes, which `.env` can move away from the
         // recorded one; the page shows it and the port prompt keeps off it.
         app.api_port = project.effective_api_port();
+        app.api_url = project.api_base();
         if let Some(carry) = carry.take() {
             carry.restore(&mut app);
         }

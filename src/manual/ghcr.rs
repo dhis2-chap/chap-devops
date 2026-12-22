@@ -64,16 +64,8 @@ impl Client {
     pub fn anonymous(base: &str, repository: &str, timeout: Duration) -> Result<Client> {
         let base = base.trim_end_matches('/').to_string();
         let url = format!("{base}/token?scope=repository:{repository}:pull&service=ghcr.io");
-        let (status, body) = super::get(&url, timeout, &[("Accept", "application/json")])?;
-        if !(200..300).contains(&status) {
-            return Err(crate::error::ChapError::Http { url, status }.into());
-        }
-        Ok(Client {
-            base,
-            repository: repository.to_string(),
-            token: Some(parse_token(&body).map_err(|e| anyhow::anyhow!("reading {url}: {e}"))?),
-            timeout,
-        })
+        let token = fetch_token(&url, timeout)?;
+        Ok(Client::with_token(&base, repository, &token, timeout))
     }
 
     /// A reader with a token from somewhere else: the realm of another
@@ -184,6 +176,20 @@ impl Client {
             ..parse_config(&blob)
         }))
     }
+}
+
+/// The pull token that `url` hands out to anyone. The trace never shows the
+/// body of this answer, because the body is the token.
+pub fn fetch_token(url: &str, timeout: Duration) -> Result<String> {
+    let (status, body) = super::get_untraced(url, timeout, &[("Accept", "application/json")])?;
+    if !(200..300).contains(&status) {
+        return Err(crate::error::ChapError::Http {
+            url: url.to_string(),
+            status,
+        }
+        .into());
+    }
+    parse_token(&body).map_err(|e| anyhow::anyhow!("reading {url}: {e}"))
 }
 
 /// The `token` of a ghcr token response.

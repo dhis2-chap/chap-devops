@@ -11,6 +11,7 @@ use crate::registry::{Channel, VersionSelector, load_embedded};
 use yaml_serde::Value;
 
 mod components;
+mod dhis2_tags;
 
 /// Nothing may leave an `@KEY@` behind; `@` on its own is legal YAML (the
 /// base file has one in a postgres URL), so only the token shape counts.
@@ -189,9 +190,9 @@ fn an_external_chap_core_overlay_matches_its_own_golden_fixture() {
     assert!(svc["depends_on"].get("chap").is_none());
 }
 
-/// An image that reads `PORT` (servicekit 2 checks only `SERVICEKIT_PORT`
-/// before it registers) listens on its host port, so that port is mapped on
-/// both sides and handed to the app.
+/// An image whose command names no port reads `PORT` (the Simple Multistep
+/// model), so it gets its host port there, and that port is mapped on both
+/// sides.
 #[test]
 fn an_external_chap_core_overlay_moves_an_image_that_reads_port_to_its_host_port() {
     let mut spec = overlay_spec("chapkit_simple_multistep_model");
@@ -234,6 +235,20 @@ fn a_local_image_is_never_pulled() {
         svc["image"].as_str().unwrap().starts_with("my-model:"),
         "{text}"
     );
+}
+
+/// Unquoted, compose reads `/src/co #1` as `/src/co`, and `$x` as a variable.
+#[test]
+fn a_checkout_path_is_read_back_unchanged() {
+    let text = chap_devops_overlay(8000, None, Some(r#"/src/co #1: "$x"\y"#));
+    let doc: Value = yaml_serde::from_str(&text).unwrap();
+    for name in ["chap", "worker"] {
+        assert_eq!(
+            service(&doc, name)["build"]["context"].as_str(),
+            Some(r#"/src/co #1: "$$x"\y"#),
+            "{text}"
+        );
+    }
 }
 
 /// A deployment built from a chap-core checkout builds chap and worker
@@ -371,7 +386,9 @@ fn the_chap_devops_overlay_replaces_the_api_port_rather_than_adding_to_it() {
     assert!(text.starts_with(&format!("{GENERATED_HEADER}\n")));
     // `!override` is what makes this a replacement: a plain `ports:` list
     // would merge with the one compose.yml already has.
-    assert!(text.contains("    ports: !override\n      - \"${CHAP_API_PORT:-8000}:8000\"\n"));
+    assert!(text.contains(
+        "    ports: !override\n      - \"${CHAP_BIND_ADDRESS:+${CHAP_BIND_ADDRESS}:}${CHAP_API_PORT:-8000}:8000\"\n"
+    ));
     assert!(text.ends_with('\n'));
 
     // The recorded port is the variable's default, so the file works

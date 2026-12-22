@@ -323,6 +323,8 @@ migration 54 of DHIS2 2.42. The last number is not the patch release.
 - A `--dhis2-tag` or `--tag` older than 2.41 is refused, also without a dump:
   `` --tag 2.40 is older than DHIS2 2.41, the oldest version chap-devops supports;
   use `--tag 2.41` or newer ``.
+- DHIS2 also publishes its tags without the `2.`: `42` is `2.42`, and `42.7` is
+  `2.42.7`. chap-devops reads both forms as the same version.
 - For a URL, the dump step reads the version after the download, before the
   rewrite, and stops with the same messages. `chap-devops up` then prints the error
   line of the dump step under `why dhis2-dump failed:`, with the command that
@@ -431,6 +433,25 @@ The rules of the seed apply:
 `chap-devops dhis2` uses the password for every user, so `chap-devops dhis2 analytics --user
 em` logs in as `em` with no other setting. A password in `.env` or in the
 environment still comes first.
+
+### The record of the seed
+
+`seed:`, `seed_password:` and `image_tag:` say what the next new database is
+made from, and each of them can change while `dhis2_db` stays. So the
+`chap-devops up` that creates `dhis2_db` records what it made:
+
+```yaml
+dhis2:
+  database:
+    seeded: true
+    seed_password: true
+```
+
+`chap-devops dhis2` reads this record to know whether the users have the seed
+password, and whether the analytics time can come from a dump. The record goes
+away with the volume. If chap-devops did not see how the database was made,
+there is no record, and `chap-devops dhis2 show` does not say where the
+analytics time comes from.
 
 ### The default dump comes from a table, not from the tag
 
@@ -593,9 +614,8 @@ dhis2:
 
 at creation with `chap-devops init --with dhis2 --dhis2-tag 2.41`, later with
 `chap-devops components enable dhis2 --tag 2.41` (and `--image` for another
-repository), or in the browser:
-`chap-devops ui`, `Tab` to the components page, `v` on the `dhis2`
-row. It offers the minor lines chap-devops has a demo database for (and the version in
+repository), or in the terminal UI: run `chap-devops models`, press `Tab` for the
+components page, then `v` on the `dhis2` row. It offers the minor lines chap-devops has a demo database for (and the version in
 force, if that is another), says the forward-only rule as soon as you pick one
 that differs, and warns again on save when `dhis2_db` is already there. Or with
 an active `DHIS2_IMAGE_TAG` line in `.env`, which Compose reads last and
@@ -685,7 +705,7 @@ So `chap-devops components enable dhis2` prints the line that names the command
 instead, and `chap-devops init --with dhis2` prints it with `-v`:
 
 ```text
-the Modeling App reaches chap-core through a DHIS2 route, and this deployment has none yet; once DHIS2 answers, `chap-devops dhis2 connect` adds it, generates analytics and installs the apps
+the Modeling App reaches chap-core through a DHIS2 route; once DHIS2 answers, `chap-devops dhis2 connect` sets it, generates analytics and installs the apps
 ```
 
 ### `up` and `status` keep asking until a connect is recorded
@@ -710,7 +730,7 @@ chap-devops has not connected this DHIS2 to Chap; run `chap-devops dhis2 connect
 and `chap-devops status` puts it under its verdict, with the model hints:
 
 ```text
-chap-core   up   http://localhost:8700   2.4.0   auth: off
+chap-core   up   http://localhost:8700   2.9.0   auth: off
 dhis2       up   http://localhost:8780
 
 MODEL                           STATE                       REACH          LAST PING
@@ -784,7 +804,8 @@ works without the `analytics_*` tables; empty tables are a deployment with no
 data rather than one that cannot talk to itself, `chap-devops dhis2 analytics
 --no-wait` is a supported shape in which no run has finished, and `chap-devops dhis2
 show` reports the analytics question separately and with the evidence it is
-worth.
+worth. So when the analytics run fails, `connect` still prints what it did and
+records it, and then exits with the analytics error.
 
 The route is judged by the **proxied request**, not by the row: `connect` asks
 chap-core for its health through `/api/routes/chap/run/`, the way the app does.
@@ -860,7 +881,7 @@ chap-devops reads are pairs, and the first that has a value wins:
 | 2 | `DHIS2_ADMIN_PASSWORD` in `.env`, for `DHIS2_ADMIN_USERNAME` | The deployment's own answer, and where its other secrets already live. The user is `admin` when the file names none. |
 | 3 | `CHAP_DEVOPS_DHIS2_TOKEN` in the environment | A token kept off disk: `export` it for one shell. |
 | 4 | `CHAP_DEVOPS_DHIS2_PASSWORD` in the environment, for `CHAP_DEVOPS_DHIS2_USERNAME` | A password kept off disk. Without `CHAP_DEVOPS_DHIS2_USERNAME` it is the password of the user `.env` names. |
-| 5 | `DHIS2_SEED_PASSWORD` in `.env` | For any user, on a DHIS2 chap-devops restored from a seed with `seed_password: true` in `.chap-devops/components.yaml`. The restore gave every user that password. |
+| 5 | `DHIS2_SEED_PASSWORD` in `.env` | For any user, on a DHIS2 chap-devops restored from a seed with `seed_password: true` in `.chap-devops/components.yaml`. The restore gave every user that password. See [The record of the seed](#the-record-of-the-seed). |
 | 6 | `admin` / `district` | The DHIS2 default, and only on a DHIS2 chap-devops deployed. |
 
 The default is not a guess. A seeded demo dump ships that user, and a
@@ -1132,6 +1153,23 @@ A job left `RUNNING` by a hard stop blocks every future run for good;
 [`dhis2-prep`](#four-services-and-three-volumes) resets those on every start,
 which is why that is not a state you have to get out of by hand.
 
+DHIS2 can skip a step that fails, for example one index, and go on. Such a run
+finished, and a warning gives the reason:
+
+```text
+warning: DHIS2 skipped 1 step that failed: could not create index in_x; `chap-devops logs dhis2` has the rest
+```
+
+A run that DHIS2 stops, for example because somebody cancelled the job, also
+ends. So chap-devops compares the last analytics success of DHIS2 before the run
+and after it. When it did not move, the run is not called finished:
+
+```text
+warning: DHIS2 recorded no new analytics success, so the run may have been cancelled; `chap-devops logs dhis2` has the rest, and `chap-devops dhis2 analytics` starts a new one
+```
+
+If a step failed in such a run, the command fails with the reason of that step.
+
 The run is not silent: a step is printed to stderr every half minute, and `-vv`
 prints every one DHIS2 announces. `--timeout SECONDS` is how long to wait, an
 hour by default, and running out of it is not a cancellation - DHIS2 carries on,
@@ -1154,8 +1192,8 @@ what it checked and labels the timestamp with what it is worth:
 | --- | --- |
 | `analytics  never run` | DHIS2 records no successful run at all. DHIS2 2.42 with an empty database reports `1970-01-01T00:00:00.000` instead, and chap-devops reads that time as no run too. |
 | `analytics  2026-09-27 12:10 (a run finished on this deployment)` | An analytics run has finished on this DHIS2 since it started, which `GET /api/system/tasks/ANALYTICS_TABLE` says. That notifier lives in the running process, so nothing a dump carries can put an entry in it. |
-| `analytics  2026-06-16 09:51 (unconfirmed on a seeded database)` | DHIS2 records a success, this deployment was seeded, and no run has finished here since DHIS2 started. The timestamp proves nothing either way. |
-| `analytics  2026-09-27 12:10` | DHIS2 records a success and this deployment has no seed, so its database was migrated from empty and the record was made against it. |
+| `analytics  2026-06-16 09:51 (unconfirmed)` | DHIS2 records a success, the database came from a dump or chap-devops has [no record](#the-record-of-the-seed) of it, and no run has finished here since DHIS2 started. The timestamp proves nothing either way. |
+| `analytics  2026-09-27 12:10` | DHIS2 records a success and chap-devops recorded that the database was made without a seed, so the success is its own. An external DHIS2 gets this row too. |
 
 DHIS2 records the time with no zone, on the clock of the server, and a
 DHIS2 container runs in UTC. chap-devops reads the offset of the server from
@@ -1167,7 +1205,7 @@ with `(DHIS2 server time)` after it.
 The third of those is a question and not a verdict, and it is put as one:
 
 ```text
-missing: analytics may never have run on this deployment: a seeded database can carry the dump's timestamp, and no run has finished since DHIS2 started; run `chap-devops dhis2 analytics` to settle it
+missing: analytics may never have run on this deployment: the time can come from a seed dump, and no run has finished since DHIS2 started; run `chap-devops dhis2 analytics` to settle it
 ```
 
 Restarting DHIS2 empties the notifier, so a seeded deployment whose run was made
@@ -1220,7 +1258,7 @@ bundled apps of its own, identical on every DHIS2, and they are not what this
 command answers for:
 
 ```text
-apps       Modeling App 7.3.0, DHIS2 Climate App not installed
+apps       Modeling App 7.9.0, DHIS2 Climate App not installed
 missing: the Climate App is not installed
 ```
 

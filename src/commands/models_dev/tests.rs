@@ -89,3 +89,19 @@ fn a_held_port_is_not_given_to_a_second_model() {
     drop(first);
     assert!(Port::hold(18794).is_some());
 }
+
+/// The warning about a model that is enabled too names a command that exists.
+#[test]
+fn the_command_that_stops_the_enabled_model_parses() {
+    use clap::Parser;
+    let command = stop_command("chapkit-ewars-model");
+    let cli = crate::cli::Cli::try_parse_from(command.split_whitespace())
+        .unwrap_or_else(|e| panic!("`{command}`: {e}"));
+    let crate::cli::Command::Docker(args) = cli.command else {
+        panic!("`{command}` is not a docker command");
+    };
+    let crate::cli::DockerSub::Run(run) = args.command else {
+        panic!("`{command}` is not the passthrough");
+    };
+    assert_eq!(run.args, ["stop", "chapkit-ewars-model"]);
+}

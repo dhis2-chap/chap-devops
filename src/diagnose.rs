@@ -69,8 +69,8 @@ pub struct Unhealthy {
     pub why: Vec<String>,
     /// What to do about it, when the lines name a cause this CLI knows.
     pub hint: Option<String>,
-    /// Whether this is a one-shot service that exited with an error, such as
-    /// `dhis2-dump`, rather than a service that stays up.
+    /// Whether the container exited with an error, as a one-shot such as
+    /// `dhis2-dump` does, rather than stayed up without an answer.
     #[serde(skip)]
     pub exited: bool,
 }
@@ -87,7 +87,7 @@ impl Unhealthy {
         Unhealthy {
             service: service.to_string(),
             unhealthy: true,
-            hint: hint_for(&why),
+            hint: hint_for(service, &why),
             why,
             exited: false,
         }
@@ -307,8 +307,9 @@ fn cut(line: &str) -> String {
 ///
 /// Two causes account for almost every unhealthy chap-core: a database volume
 /// left over from another deployment of the same name, whose role password is
-/// not the one in `.env`, and a database that never came up at all.
-pub fn hint_for(lines: &[String]) -> Option<String> {
+/// not the one in `.env`, and a database that never came up at all. `service`
+/// is the one whose log it is: chap-core and DHIS2 have a database each.
+pub fn hint_for(service: &str, lines: &[String]) -> Option<String> {
     let text = lines.join("\n").to_lowercase();
     if text.contains("password authentication failed for user") {
         return Some(
@@ -351,10 +352,12 @@ pub fn hint_for(lines: &[String]) -> Option<String> {
     if text.contains("connection refused") || text.contains("could not connect") {
         let names = ["postgres", "5432", "redis", "valkey", "6379", "database"];
         if names.iter().any(|name| text.contains(name)) {
-            return Some(
-                "the database or valkey did not come up; run `chap-devops logs postgres`"
-                    .to_string(),
-            );
+            let dhis2 = crate::components::Component::Dhis2.owns_service(service);
+            let hint = match dhis2 {
+                true => "the DHIS2 database did not come up; run `chap-devops logs dhis2-db`",
+                false => "the database or valkey did not come up; run `chap-devops logs postgres`",
+            };
+            return Some(hint.to_string());
         }
     }
     None
@@ -399,8 +402,8 @@ pub fn lines(unhealthy: &[Unhealthy]) -> Vec<String> {
 
 /// The one-line version, for a `doctor` check: the line that names the cause,
 /// or the newest one when none of them does.
-pub fn headline(unhealthy: &[Unhealthy]) -> Option<String> {
-    let why = &unhealthy.iter().find(|entry| !entry.why.is_empty())?.why;
+pub fn headline(entry: &Unhealthy) -> Option<String> {
+    let why = &entry.why;
     why.iter()
         .rev()
         .find(|line| names_a_cause(line))
@@ -427,7 +430,11 @@ fn headline_of(line: &str) -> String {
 
 /// Whether one line holds one of the causes [`hint_for`] knows.
 fn names_a_cause(line: &str) -> bool {
-    hint_for(std::slice::from_ref(&line.to_string())).is_some()
+    hint_for(
+        crate::compose::API_SERVICE,
+        std::slice::from_ref(&line.to_string()),
+    )
+    .is_some()
 }
 
 // ---------------------------------------------------------------------------
@@ -435,8 +442,8 @@ fn names_a_cause(line: &str) -> bool {
 // ---------------------------------------------------------------------------
 
 /// Diagnose every container of this project whose healthcheck is failing, plus
-/// `also` - the service behind an API that is not answering, whatever docker
-/// says about its health.
+/// `also` - the services that do not answer, whatever docker says about their
+/// health.
 ///
 /// That second half is what catches a container in a crash loop: it exits, it
 /// is restarted, and its health reads `starting` again every time, so the
@@ -448,17 +455,24 @@ fn names_a_cause(line: &str) -> bool {
 pub fn failing_containers(
     project: &Project,
     containers: &[Container],
-    also: Option<&str>,
+    also: &[&str],
 ) -> Vec<Unhealthy> {
     let mut out: Vec<Unhealthy> = Vec::new();
     for container in containers.iter().filter(|c| c.is_unhealthy()) {
         push(&mut out, diagnose_one(project, &container.service, true));
     }
-    if let Some(service) = also
-        && !out.iter().any(|entry| entry.service == service)
-        && containers.iter().any(|c| c.service == service)
-    {
-        push(&mut out, diagnose_one(project, service, false));
+    for service in also {
+        let Some(container) = containers.iter().find(|c| c.service == *service) else {
+            continue;
+        };
+        if out.iter().any(|entry| entry.service == *service) {
+            continue;
+        }
+        let entry = diagnose_one(project, service, false).map(|entry| Unhealthy {
+            exited: container.exited_with_error(),
+            ..entry
+        });
+        push(&mut out, entry);
     }
     out
 }

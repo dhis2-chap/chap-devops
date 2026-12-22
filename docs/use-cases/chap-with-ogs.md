@@ -19,12 +19,13 @@ first `chap-devops up` took about a minute in one test run. It ends with these l
 started chap, chapkit-simple-multistep-model, ogs, postgres, redis, s3, worker
   chap-core  http://localhost:8700/docs
   ogs        http://localhost:8790
+when the models are registered, run `chap-devops models configs sync` to give chap-core configured models; `chap-devops up --wait` does this itself
 ```
 
 `chap-devops status` then shows this:
 
 ```text
-chap-core   up   http://localhost:8700   2.4.0   auth: off
+chap-core   up   http://localhost:8700   2.9.0   auth: off
 ogs         up   http://localhost:8790   0 datasets   32.0 KB data
 s3          up   internal
 

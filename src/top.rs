@@ -3,29 +3,43 @@
 //! each with chap-core, its components and its models under it, and what each
 //! container uses.
 //!
-//! Docker is asked from a thread of its own, so a slow `docker stats` never
-//! holds up a key press; the screen draws whatever snapshot arrived last.
+//! Docker is only asked from threads: one that looks at the containers, one
+//! that reads logs, and one for a stop. A slow docker never holds up a key
+//! press; the screen draws whatever answer arrived last.
 
+pub mod app;
 pub mod data;
+pub mod keys;
 pub mod record;
 pub mod view;
 
 use crate::commands::Ctx;
 use crate::error::Result;
+use crate::output::Message;
 use crate::tui::theme::Theme;
-use crossterm::event::{self, Event, KeyCode, KeyEventKind};
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
+use app::{App, Effect, LogOf, Stop};
+use crossterm::event::{self, Event, KeyEventKind};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
-use view::{App, Confirm, Entry, Logs};
 
-/// How many log lines `l` shows.
+/// How many log lines the pane asks for.
 const LOG_LINES: usize = 200;
 
-/// Run the screen until `q`.
-pub fn run(ctx: &Ctx, known: Vec<PathBuf>, interval: u64) -> Result<()> {
+/// What a thread has found out.
+enum Answer {
+    /// The tree and when it was taken, or why docker did not answer.
+    Look(std::result::Result<Vec<data::Node>, String>, String),
+    /// The log of a service, or `None` when docker gave none.
+    Log(LogOf, Option<Vec<String>>),
+    /// What a stop did.
+    Stopped(Message),
+}
+
+/// Run the screen until `q`. Gives the line about a stop that was still
+/// running then, for the caller to report.
+pub fn run(ctx: &Ctx, known: Vec<PathBuf>, interval: u64) -> Result<Option<Message>> {
     let theme = Theme::detect();
     let mut terminal = ratatui::try_init().map_err(|e| {
         anyhow::anyhow!(
@@ -33,65 +47,66 @@ pub fn run(ctx: &Ctx, known: Vec<PathBuf>, interval: u64) -> Result<()> {
              terminal, and `chap-devops ps` lists the same models in a script"
         )
     })?;
-    let result = event_loop(ctx, &mut terminal, &theme, known, interval);
+    // The trace of `-vv` goes to stderr, which would draw over the screen.
+    crate::output::set_verbosity(0, false);
+    let (answers_tx, answers) = mpsc::channel();
+    let threads = Threads {
+        look: spawn_looks(known, interval, answers_tx.clone()),
+        logs: spawn_logs(answers_tx.clone()),
+        answers: answers_tx,
+    };
+    let mut app = App {
+        interval,
+        loading: true,
+        ..App::default()
+    };
+    let result = event_loop(ctx, &mut terminal, &theme, &mut app, &threads, &answers);
     ratatui::restore();
-    result
+    result?;
+    // A stop half done leaves a container with no deployment, so it ends first.
+    let Some(stop) = app.stopping else {
+        return Ok(None);
+    };
+    crate::output::notice(&format!("stopping {} ...", stop.id));
+    Ok(answers.into_iter().find_map(|answer| match answer {
+        Answer::Stopped(line) => Some(line),
+        _ => None,
+    }))
+}
+
+/// The ways to ask the threads.
+struct Threads {
+    look: Sender<()>,
+    logs: Sender<LogOf>,
+    answers: Sender<Answer>,
 }
 
 fn event_loop(
     ctx: &Ctx,
     terminal: &mut ratatui::DefaultTerminal,
     theme: &Theme,
-    known: Vec<PathBuf>,
-    interval: u64,
+    app: &mut App,
+    threads: &Threads,
+    answers: &Receiver<Answer>,
 ) -> Result<()> {
-    let (tx, rx) = mpsc::channel();
-    let now = Arc::new(AtomicBool::new(true));
-    let quit = Arc::new(AtomicBool::new(false));
-    {
-        let (now, quit) = (now.clone(), quit.clone());
-        std::thread::spawn(move || {
-            while !quit.load(Ordering::Relaxed) {
-                // Cleared before the look, not after: an `r` pressed while a
-                // slow `docker stats` is in flight asks for one more.
-                now.store(false, Ordering::Relaxed);
-                let nodes = data::collect(&known);
-                if tx.send((nodes, clock())).is_err() {
-                    return;
+    loop {
+        while let Ok(answer) = answers.try_recv() {
+            let effect = match answer {
+                Answer::Look(nodes, at) => app.looked(nodes, at),
+                Answer::Log(of, lines) => {
+                    app.logged(&of, lines);
+                    None
                 }
-                for _ in 0..interval * 10 {
-                    if quit.load(Ordering::Relaxed) || now.load(Ordering::Relaxed) {
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_millis(100));
+                Answer::Stopped(line) => {
+                    // The stop may have warned on stderr, straight through the
+                    // frame; a clear makes the next draw a whole one.
+                    terminal.clear()?;
+                    app.stopped(line)
                 }
-            }
-        });
-    }
-
-    let mut app = App {
-        interval,
-        loading: true,
-        ..App::default()
-    };
-    // Logs are asked for on a thread of their own: `docker compose logs` has
-    // no deadline, and a daemon that hangs must not take the keys with it.
-    let (logs_tx, logs_rx) = mpsc::channel::<Logs>();
-    let result = loop {
-        while let Ok((nodes, at)) = rx.try_recv() {
-            app.replace(nodes, at);
+            };
+            carry_out(ctx, effect, threads);
         }
-        while let Ok(logs) = logs_rx.try_recv() {
-            // Only into a pane still waiting for these logs.
-            if app
-                .logs
-                .as_ref()
-                .is_some_and(|open| open.title == logs.title)
-            {
-                app.logs = Some(logs);
-            }
-        }
-        terminal.draw(|frame| view::draw(frame, &app, theme))?;
+        terminal.draw(|frame| view::draw(frame, app, theme))?;
         if !event::poll(Duration::from_millis(200))? {
             continue;
         }
@@ -101,101 +116,103 @@ fn event_loop(
         if key.kind != KeyEventKind::Press {
             continue;
         }
-        if let Some(confirm) = app.confirm.take() {
-            if matches!(key.code, KeyCode::Char('y') | KeyCode::Char('Y')) {
-                app.message = Some(format!("stopping {} ...", confirm.id));
-                terminal.draw(|frame| view::draw(frame, &app, theme))?;
-                app.message = Some(
-                    match crate::commands::run::stop_in(ctx, &confirm.dir, &confirm.id, false) {
-                        Ok(_) => format!("stopped {}", confirm.id),
-                        Err(err) => format!("could not stop {}: {err}", confirm.id),
-                    },
-                );
-                // A clear after docker may have written to the terminal.
-                terminal.clear()?;
-                now.store(true, Ordering::Relaxed);
-            } else {
-                app.message = Some("left running".to_string());
-            }
-            continue;
+        let effect = app.reduce(keys::action_for(app.mode(), &key));
+        if effect == Some(Effect::Quit) {
+            return Ok(());
         }
-        app.message = None;
-        match key.code {
-            KeyCode::Char('q') => break Ok(()),
-            KeyCode::Esc if app.logs.is_some() => app.logs = None,
-            KeyCode::Esc => break Ok(()),
-            KeyCode::Up | KeyCode::Char('k') => app.up(),
-            KeyCode::Down | KeyCode::Char('j') => app.down(),
-            KeyCode::Enter | KeyCode::Char(' ') => app.toggle(),
-            KeyCode::Char('r') => now.store(true, Ordering::Relaxed),
-            KeyCode::Char('l') if app.logs.is_some() => app.logs = None,
-            KeyCode::Char('l') => app.logs = Some(ask_logs(&app, &logs_tx)),
-            KeyCode::Char('s') => match app.selected_service() {
-                Some((node, service)) => match (&node.dir, &service.model) {
-                    (Some(dir), Some(id)) if service.role == "model" => {
-                        app.confirm = Some(Confirm {
-                            dir: dir.clone(),
-                            id: id.clone(),
-                            deployment: node.name.clone(),
-                        });
-                    }
-                    _ => {
-                        app.message = Some(format!(
-                            "only a model stops here; `chap-devops -C {} down` stops {}",
-                            node.dir
-                                .as_ref()
-                                .map(|d| d.display().to_string())
-                                .unwrap_or_else(|| node.name.clone()),
-                            node.name
-                        ));
-                    }
-                },
-                None => app.message = Some("select a model first".to_string()),
-            },
-            _ => {}
-        }
-    };
-    quit.store(true, Ordering::Relaxed);
-    result
+        carry_out(ctx, effect, threads);
+    }
 }
 
-/// Open the log pane for the selected service, and ask docker for its last
-/// lines on a thread that sends them to `tx` when it has them.
-fn ask_logs(app: &App, tx: &mpsc::Sender<Logs>) -> Logs {
-    let Some(Entry::Service(n, s)) = app.selected_entry() else {
-        return Logs {
-            title: "select a service to see its log".to_string(),
-            lines: Vec::new(),
-        };
-    };
-    let node = &app.nodes[n];
-    let service = node.services[s].service.clone();
-    let title = format!("{} / {}", node.name, service);
-    let (dir, tx, sent_title) = (node.dir.clone(), tx.clone(), title.clone());
+/// Hand an effect to the thread that does it. A thread that is gone took the
+/// screen with it, so there is nobody left to tell.
+fn carry_out(ctx: &Ctx, effect: Option<Effect>, threads: &Threads) {
+    match effect {
+        Some(Effect::Look) => {
+            let _ = threads.look.send(());
+        }
+        Some(Effect::Logs(of)) => {
+            let _ = threads.logs.send(of);
+        }
+        Some(Effect::Stop(stop)) => spawn_stop(ctx.clone(), stop, threads.answers.clone()),
+        Some(Effect::Quit) | None => {}
+    }
+}
+
+/// Look at docker every `interval` seconds, and at once for each message.
+fn spawn_looks(known: Vec<PathBuf>, interval: u64, answers: Sender<Answer>) -> Sender<()> {
+    let (ask, asked) = mpsc::channel();
     std::thread::spawn(move || {
-        let _ = tx.send(Logs {
-            title: sent_title,
-            lines: log_lines(dir.as_deref(), &service),
-        });
+        let mut first = true;
+        loop {
+            // One look answers every request before it. A request during the
+            // look stays, and asks for one more.
+            while asked.try_recv().is_ok() {}
+            let containers = crate::docker::chap_devops_containers();
+            // `docker stats` takes about two seconds, so the first tree comes
+            // without the numbers.
+            if first && let Ok(containers) = &containers {
+                let tree = data::build(containers, &BTreeMap::new(), &known, &data::read);
+                let _ = answers.send(Answer::Look(Ok(tree), clock()));
+            }
+            first = false;
+            let nodes = containers.map(|c| data::build(&c, &data::usage(&c), &known, &data::read));
+            if answers.send(Answer::Look(nodes, clock())).is_err() {
+                return;
+            }
+            let pause = asked.recv_timeout(Duration::from_secs(interval));
+            if pause == Err(RecvTimeoutError::Disconnected) {
+                return;
+            }
+        }
     });
-    Logs {
-        title,
-        lines: vec!["asking docker ...".to_string()],
-    }
+    ask
 }
 
-/// The last lines of one service's log, colour codes taken out.
-fn log_lines(dir: Option<&std::path::Path>, service: &str) -> Vec<String> {
-    let text = dir
-        .and_then(|dir| crate::project::Project::load(dir).ok())
-        .and_then(|project| crate::docker::service_logs(&project, service, LOG_LINES));
-    match text {
-        Some(text) => String::from_utf8_lossy(&crate::docker::strip_ansi(text.as_bytes()))
+/// Read logs, always the one asked for last: `docker compose logs` has no
+/// deadline, and a cursor that moves fast asks for many.
+fn spawn_logs(answers: Sender<Answer>) -> Sender<LogOf> {
+    let (ask, asked) = mpsc::channel::<LogOf>();
+    std::thread::spawn(move || {
+        while let Ok(first) = asked.recv() {
+            let of = asked.try_iter().last().unwrap_or(first);
+            let lines = log_lines(of.dir.as_deref(), &of.service);
+            if answers.send(Answer::Log(of, lines)).is_err() {
+                return;
+            }
+        }
+    });
+    ask
+}
+
+fn spawn_stop(ctx: Ctx, stop: Stop, answers: Sender<Answer>) {
+    std::thread::spawn(move || {
+        let outcome = crate::commands::run::stop_in(&ctx, &stop.dir, &stop.id, false);
+        let line = crate::commands::run::stop_line(&stop.id, &stop.dir, &outcome);
+        let _ = answers.send(Answer::Stopped(line));
+    });
+}
+
+/// The last lines of one service's log, or `None` when docker gave none.
+fn log_lines(dir: Option<&Path>, service: &str) -> Option<Vec<String>> {
+    let project = crate::project::Project::load(dir?).ok()?;
+    let text = crate::docker::service_logs(&project, service, LOG_LINES)?;
+    let text = crate::docker::strip_ansi(text.as_bytes());
+    Some(
+        String::from_utf8_lossy(&text)
             .lines()
-            .map(str::to_string)
+            .map(printable)
             .collect(),
-        None => vec!["docker has no log for it".to_string()],
-    }
+    )
+}
+
+/// A log line as a terminal cell can hold it: a tab as spaces, so a stack
+/// trace keeps its shape, and no other control character.
+fn printable(line: &str) -> String {
+    line.replace('\t', "    ")
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect()
 }
 
 /// The wall clock as `HH:MM:SS`, local time.

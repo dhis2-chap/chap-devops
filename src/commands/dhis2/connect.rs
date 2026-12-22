@@ -83,9 +83,17 @@ pub fn connect(ctx: &Ctx, args: &Dhis2ConnectArgs) -> Result<()> {
     };
     let failed = apps.as_ref().and_then(failed_apps);
 
-    let analytics = run_analytics(ctx, &session, args.timeout, args.no_wait)?;
+    // An error here comes after the route and the apps are in place, so it is
+    // kept until they are recorded and reported.
+    let (analytics, broken) = match run_analytics(ctx, &session, args.timeout, args.no_wait) {
+        Ok(analytics) => (Some(analytics), None),
+        Err(err) => (None, Some(err)),
+    };
 
-    let done = route.verified && failed.is_none() && analytics.finished && skipped.is_empty();
+    let done = route.verified
+        && failed.is_none()
+        && analytics.as_ref().is_some_and(|run| run.finished)
+        && skipped.is_empty();
     // Written before the report is printed, so what the screen says and what
     // `.chap-devops/components.yaml` holds cannot disagree.
     let record = record_connect(ctx, &mut session.project, judge(&route, apps.as_ref()))?;
@@ -98,17 +106,17 @@ pub fn connect(ctx: &Ctx, args: &Dhis2ConnectArgs) -> Result<()> {
         },
         route: Some(route),
         apps,
-        analytics: Some(analytics),
+        analytics,
         skipped,
         record: Some(record),
         configured,
     };
-    ctx.out
-        .report(&report, |lines| report_summary(&report, lines))?;
-    match failed {
-        Some(why) => Err(anyhow::anyhow!(why)),
-        None => Ok(()),
-    }
+    let failed = match (failed, broken) {
+        (Some(apps), Some(err)) => Some(anyhow::anyhow!("{apps}; {err:#}")),
+        (Some(apps), None) => Some(anyhow::anyhow!(apps)),
+        (None, broken) => broken,
+    };
+    report_then_fail(ctx, &report, failed)
 }
 
 /// The last line of `connect` on an external DHIS2. `missing` is the apps

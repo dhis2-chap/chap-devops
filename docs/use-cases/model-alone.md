@@ -16,6 +16,9 @@ chap-devops stop chapkit_simple_multistep_model
 chap-devops stop --all
 ```
 
+chap-devops asks `Add it? [y/N]` for a model that the marketplace does not list,
+because nobody reviewed it. Answer `y`, or add `--yes`.
+
 The image line is an example: `my-org` does not publish it, so that `chap-devops run`
 stops with `` chapkit-dengue-model did not start: the registry answered `denied` ``.
 Put an image of your own there. See
@@ -37,7 +40,7 @@ URL is the marketplace model `chapkit_ghr_model`, and it answers on
 `chap-devops run` keeps the model in a group under chap-devops's data directory, publishes
 it on `127.0.0.1` only, and returns once it answers. A first run pulls the
 model image, and the pull can take some minutes. On disk, the image of Simple
-Multistep is about 1 GB, and the image of GHRmodel about 7 GB. `-a` keeps it in the foreground with its log, until Ctrl-C stops it.
+Multistep is about 2 GB, and the image of GHRmodel about 5 GB. `-a` keeps it in the foreground with its log, until Ctrl-C stops it.
 `chap-devops stop ID` stops one model, and `chap-devops stop --all` stops every model that
 `chap-devops run` started. Both keep the data volume of each model. To remove the
 volumes and the groups too, add `--purge`. See [Running one model](../run.md).
@@ -99,6 +102,9 @@ cd mymodel
 chap-devops models add https://github.com/my-org/chapkit_dengue_model   # adds and enables it
 chap-devops up --wait
 ```
+
+chap-devops asks `Add it? [y/N]` for a model that the marketplace does not list,
+because nobody reviewed it. Answer `y`, or add `--yes`.
 
 Replace the URL with your model's repository. The repository must publish a
 `sha-<commit>` image on ghcr, as the model repositories' publish workflow does.

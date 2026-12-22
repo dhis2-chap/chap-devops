@@ -1,7 +1,6 @@
 //! `chap-devops init` and `chap-devops components`: what a deployment is made of.
 
 use super::ComponentPortArg;
-use crate::project::DEFAULT_API_PORT;
 use clap::{Args, Subcommand};
 use std::path::PathBuf;
 
@@ -20,17 +19,19 @@ pub struct InitArgs {
     #[arg(long)]
     pub interactive: bool,
 
-    /// chap-core image tag: latest, master, dev or vX.Y.Z
-    #[arg(long, value_name = "TAG", default_value = "latest")]
-    pub chap_tag: String,
+    // No clap default for this one and `--api-port`: a takeover and a re-init
+    // keep a value they find, and only an option that was given wins over it.
+    /// chap-core image tag: latest, master or vX.Y.Z (default: latest)
+    #[arg(long, value_name = "TAG")]
+    pub chap_tag: Option<String>,
 
     /// Overwrite an existing deployment in the target directory
     #[arg(long)]
     pub force: bool,
 
-    /// Host port to publish chap-core's API on
-    #[arg(long, value_name = "PORT", default_value_t = DEFAULT_API_PORT)]
-    pub api_port: u16,
+    /// Host port to publish chap-core's API on (default: 8700)
+    #[arg(long, value_name = "PORT")]
+    pub api_port: Option<u16>,
 
     /// Lowest host port a model may be published on
     #[arg(long, value_name = "PORT", default_value_t = 5001)]
@@ -97,7 +98,8 @@ pub struct InitArgs {
         long = "dhis2-seed-password",
         value_name = "PW",
         num_args = 0..=1,
-        default_missing_value = crate::dhis2::DEFAULT_PASSWORD
+        default_missing_value = crate::dhis2::DEFAULT_PASSWORD,
+        conflicts_with = "no_env"
     )]
     pub dhis2_seed_password: Option<String>,
 

@@ -159,8 +159,8 @@ fn init_defaults() {
     };
     assert_eq!(args.dir, PathBuf::from("."));
     assert_eq!(args.models, "none");
-    assert_eq!(args.chap_tag, "latest");
-    assert_eq!(args.api_port, 8700);
+    assert_eq!(args.chap_tag, None, "init picks the default");
+    assert_eq!(args.api_port, None, "init picks the default");
     assert_eq!(args.port_base, 5001);
     assert!(!args.force && !args.no_env && !args.fresh_env && !args.interactive);
     assert!(args.source.is_none());
@@ -170,7 +170,7 @@ fn init_defaults() {
     let Command::Init(args) = cli.command else {
         panic!("expected init");
     };
-    assert_eq!(args.api_port, 8123);
+    assert_eq!(args.api_port, Some(8123));
 }
 
 /// The `InitArgs` behind `chap init <argv..>`.
@@ -205,6 +205,7 @@ fn the_api_token_flag_takes_an_optional_value() {
 
     // A file that is not written cannot hold a secret.
     assert!(Cli::try_parse_from(["chap", "init", "--api-token", "--no-env"]).is_err());
+    assert!(Cli::try_parse_from(["chap", "init", "--dhis2-seed-password", "--no-env"]).is_err());
     assert!(Cli::try_parse_from(["chap", "init", "--no-env"]).is_ok());
 }
 
@@ -305,7 +306,7 @@ fn enable_parses_every_override() {
     let Command::Models(m) = cli.command else {
         panic!("expected models");
     };
-    let ModelsCmd::Enable(args) = m.command else {
+    let Some(ModelsCmd::Enable(args)) = m.command else {
         panic!("expected enable");
     };
     assert_eq!(args.port, Some(PortArg(PortRequest::Fixed(5010))));
@@ -323,7 +324,7 @@ fn models_cmd(argv: &[&str]) -> ModelsCmd {
     let Command::Models(m) = cli.command else {
         panic!("expected models");
     };
-    m.command
+    m.command.expect("a subcommand of models")
 }
 
 #[test]
@@ -890,11 +891,11 @@ fn open_takes_one_optional_component_name() {
 }
 
 #[test]
-fn the_browser_is_the_top_level_ui_command() {
-    assert!(matches!(
-        Cli::try_parse_from(["chap", "ui"]).unwrap().command,
-        Command::Ui(_)
-    ));
+fn the_browser_is_the_bare_models_command() {
+    let Command::Models(models) = Cli::try_parse_from(["chap", "models"]).unwrap().command else {
+        panic!("expected models");
+    };
+    assert!(models.command.is_none(), "no subcommand is the terminal UI");
 }
 
 #[test]
@@ -939,9 +940,17 @@ fn only_the_commands_that_read_the_registry_show_its_options() {
         assert!(!help.contains("--offline"), "{path:?}:\n{help}");
         assert!(help.contains("--json"), "{path:?}:\n{help}");
     }
-    let apps = help_of(&["dhis2", "apps"]);
-    assert!(apps.contains("--offline"), "{apps}");
-    assert!(!apps.contains("--registry-url"), "{apps}");
+    // A group whose bare form lists the models reads it, and `models new`,
+    // which writes a new model, does not.
+    let configs = help_of(&["models", "configs"]);
+    assert!(configs.contains("--registry-url"), "{configs}");
+    let new = help_of(&["models", "new"]);
+    assert!(!new.contains("--registry-url"), "{new}");
+    for path in [&["dhis2", "apps"][..], &["chapkit"]] {
+        let help = help_of(path);
+        assert!(help.contains("--offline"), "{path:?}:\n{help}");
+        assert!(!help.contains("--registry-url"), "{path:?}:\n{help}");
+    }
     let root = help_of(&[]);
     assert!(root.contains("Registry options:"), "{root}");
 }

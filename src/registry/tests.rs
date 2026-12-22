@@ -176,9 +176,10 @@ fn the_marketplace_wins_a_collision_and_says_so() {
     let warnings = r.with_manual(&manual);
     assert_eq!(warnings.len(), 2, "{warnings:?}");
     assert!(
-        warnings
-            .iter()
-            .any(|w| w.contains("chapkit_ewars_model") && w.contains("models remove")),
+        warnings.iter().any(|w| w.contains(
+            "run `chap-devops models remove chapkit_ewars_model`, then \
+             `chap-devops models enable chapkit_ewars_model`"
+        )),
         "{warnings:?}"
     );
     assert!(

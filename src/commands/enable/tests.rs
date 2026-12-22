@@ -24,6 +24,7 @@ fn project_with_ewars(host_port: Option<u16>) -> Project {
         host_port,
         bind: None,
         data_dir: "/app/data".into(),
+        data_dir_given: false,
         user: "chapkit:chapkit".into(),
         user_from: Default::default(),
         platform: Some("linux/amd64".into()),
@@ -148,6 +149,22 @@ fn a_model_with_no_host_port_is_summarised_with_the_proxy_url() {
         ),
         "{text}"
     );
+}
+
+/// Without a chap-core there is no proxy, so the line names no address and
+/// `--json` has none.
+#[test]
+fn a_model_with_no_host_port_and_no_chap_core_has_no_url() {
+    let mut project = project_with_ewars(None);
+    project.state.components.chap_core.enabled = false;
+    let text = render(|lines| summary(&enabled_report(&project), &[], &project, lines));
+    assert!(
+        text.contains("enabled chapkit_ewars_model v1.0.0 with no host port"),
+        "{text}"
+    );
+    assert!(!text.contains("http://"), "{text}");
+    let (id, model) = project.state.models.first_key_value().unwrap();
+    assert_eq!(ModelRef::of(id, model, &project).url, None);
 }
 
 /// A manually added model's version is its image tag; printing `v` in

@@ -263,6 +263,9 @@ fn restore_removes_optional_state_the_archive_does_not_have() {
     init.assert().success();
     let manual = target.join(".chap-devops/models-manual.yaml");
     std::fs::write(&manual, "{}\n").unwrap();
+    // Every command that writes names this restore for a lost state file.
+    let models = target.join(".chap-devops/models.yaml");
+    std::fs::remove_file(&models).unwrap();
 
     let report = json_of(&mut chap_in(
         &sandbox,
@@ -277,10 +280,13 @@ fn restore_removes_optional_state_the_archive_does_not_have() {
         ],
     ));
     assert!(!manual.exists(), "the destination's definitions went");
+    assert!(models.is_file(), "the lost state file is back");
     assert_eq!(
         report["removed_state"],
         serde_json::json!([".chap-devops/models-manual.yaml"])
     );
+    // The plan, which is printed before the question, names it too.
+    assert_eq!(report["plan"]["removes"], report["removed_state"]);
 }
 
 #[test]

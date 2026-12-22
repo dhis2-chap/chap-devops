@@ -116,7 +116,7 @@ Run these inside the deployment directory:
 | `chap-devops up` | Start what is on disk. Does not pull newer images. |
 | `chap-devops status` | Health of each service and the registered models. |
 | `chap-devops logs -f <service>` | Follow logs for one service (e.g. `dhis2`, or `chap` for chap-core). |
-| `chap-devops ui` | Browse the marketplace, toggle models on/off. |
+| `chap-devops models` | Open the terminal UI: browse the marketplace, toggle models and components on/off. |
 | `chap-devops models dev <folder>` | Run a model you are writing from its folder, with no image to build. |
 | `chap-devops models add <repo-or-image>` | Add a model that isn't in the marketplace. |
 | `chap-devops update` | Fetch newer versions of Chap and the models (moves pins). |

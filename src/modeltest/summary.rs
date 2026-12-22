@@ -100,6 +100,22 @@ pub fn parse_summary(text: &str) -> Option<TestSummary> {
     Some(summary)
 }
 
+/// Why a run with no summary block failed: chapkit stops at once when it
+/// cannot reach the service or make a config, with a `[FAILED]` line only.
+pub fn failure_in(text: &str) -> Option<String> {
+    let line = text
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("[FAILED]"))?;
+    let failures = vec![line.trim().to_string()];
+    Some(
+        TestSummary {
+            failures,
+            ..TestSummary::default()
+        }
+        .why(),
+    )
+}
+
 /// Whether the failure is that the image has no `chapkit test` to run.
 ///
 /// Only ever asked once [`parse_summary`] has come back empty, because
@@ -121,7 +137,10 @@ pub fn chapkit_missing(code: i32, text: &str) -> bool {
 /// The word the row uses for the phase a `[FAILED]` line is about.
 fn phase_of(line: &str) -> &'static str {
     let lower = line.to_ascii_lowercase();
-    if lower.starts_with("training") || lower.contains("train script") {
+    // First, because the body it quotes names a validation error.
+    if lower.starts_with("failed to create config") {
+        "config"
+    } else if lower.starts_with("training") || lower.contains("train script") {
         "train"
     } else if lower.starts_with("prediction") || lower.contains("predict script") {
         "predict"
@@ -145,7 +164,13 @@ fn failure_reason(line: &str) -> Option<String> {
         Some((_, tail)) => tail,
         // No tail at all: whatever chapkit said after the job id is the
         // message, and there is nothing better to show.
-        None => line.split_once(": ").map(|(_, rest)| rest)?,
+        None => {
+            let (_, rest) = line.split_once(": ")?;
+            if let Some(reason) = problem_reason(rest) {
+                return Some(crate::jobs::cut(&reason, MAX_SUMMARY));
+            }
+            rest
+        }
     };
     let segments: Vec<&str> = tail
         .split('|')
@@ -157,6 +182,24 @@ fn failure_reason(line: &str) -> Option<String> {
     }
     let at = crate::jobs::error_line(&segments).unwrap_or(segments.len() - 1);
     Some(crate::jobs::cut(&first_sentence(segments[at]), MAX_SUMMARY))
+}
+
+/// The reason in an error body of a chapkit service: the first field it
+/// refused, else its `detail`.
+fn problem_reason(body: &str) -> Option<String> {
+    let body: serde_json::Value = serde_json::from_str(body).ok()?;
+    let refused = body.get("errors").and_then(|errors| errors.get(0));
+    if let Some(message) = refused.and_then(|e| e.get("msg")?.as_str()) {
+        let field = refused
+            .and_then(|e| e.get("loc")?.as_array()?.last())
+            .map(|field| match field.as_str() {
+                Some(name) => format!("`{name}`: "),
+                None => format!("`{field}`: "),
+            })
+            .unwrap_or_default();
+        return Some(format!("{field}{message}"));
+    }
+    Some(body.get("detail")?.as_str()?.to_string())
 }
 
 /// The one line of a job log most likely to say why it failed, for a log with

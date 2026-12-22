@@ -93,7 +93,7 @@ chap-devops up --wait
 chap-devops status
 ```
 
-The first `chap-devops up` pulls the model image (about 1 GB on disk) and the OGS
+The first `chap-devops up` pulls the model image (about 2 GB on disk) and the OGS
 image (about 3 GB) if they are not on the machine. `chap-devops up --wait` returns
 once the model answers on its own host port and OGS answers its health check.
 Then
@@ -147,7 +147,7 @@ The 13 seconds count from the end of the compose step. Then `chap-devops status`
 shows:
 
 ```text
-chap-core   up   http://localhost:8700   2.4.0   auth: off
+chap-core   up   http://localhost:8700   2.9.0   auth: off
 ogs         up   http://localhost:8790   0 datasets   32.0 KB data
 s3          up   internal
 dhis2       up   http://localhost:8780

@@ -17,12 +17,16 @@ mod marketplace;
 
 mod chap_core;
 mod configured;
+#[cfg(unix)]
+mod ctrl_c;
 mod hub;
 #[cfg(unix)]
 mod run;
 
 pub(crate) use chap_core::*;
 pub(crate) use configured::*;
+#[cfg(unix)]
+pub(crate) use ctrl_c::*;
 pub(crate) use hub::*;
 #[cfg(unix)]
 pub(crate) use run::*;
@@ -234,9 +238,9 @@ pub(crate) fn chap_in(sandbox: &Sandbox, cwd: &Path, args: &[&str]) -> Command {
 /// own. `--port N` probes too, so a test naming a fixed port picks it inside
 /// its own slot.
 pub(crate) fn port_base() -> u16 {
-    /// The first base handed out. Inside the default range, so the top of it
-    /// stays 5999, and clear of the ports a developer machine tends to run
-    /// (5432 for postgres, 5900 for screen sharing).
+    /// The first base handed out. Inside the default range, and clear of the
+    /// ports a developer machine tends to run (5432 for postgres, 5900 for
+    /// screen sharing).
     const FIRST: u16 = 5200;
     /// Room for a test to name a fixed port or two above its base.
     const STRIDE: u16 = 10;

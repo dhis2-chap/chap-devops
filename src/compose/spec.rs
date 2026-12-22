@@ -391,6 +391,14 @@ pub fn host_platform() -> &'static str {
     }
 }
 
+/// The platform the overlay of an enabled model names, if it names one.
+pub fn overlay_platform(e: &EnabledModel) -> Option<&str> {
+    match e.multi_arch {
+        true => Some(host_platform()),
+        false => e.platform.as_deref(),
+    }
+}
+
 impl OverlaySpec {
     /// Build a spec for a freshly enabled model.
     ///
@@ -467,10 +475,7 @@ impl OverlaySpec {
             tag_env_var: tag_env_var(id),
             host_port: e.host_port,
             bind: e.bind,
-            platform: match e.multi_arch {
-                true => Some(host_platform().to_string()),
-                false => e.platform.clone(),
-            },
+            platform: overlay_platform(e).map(str::to_string),
             data_dir: e.data_dir.clone(),
             user: e.user.clone(),
             volume_name: volume_name(id),

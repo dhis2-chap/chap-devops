@@ -28,17 +28,20 @@ Resolution order for every command that needs the catalogue:
 ```text
   url     https://raw.githubusercontent.com/dhis2-chap/chap-marketplace/main/registry.yaml
   source  cache (54 minutes old)
-  models  6
+  models  9
   cache   /home/me/.cache/chap-devops/registries/https_raw_githubusercontent_com_dhis2_chap_chap_marketplace_main-be9d244ed3ca18ea
 
   chapkit_rwanda_malaria_bym_model
   chapkit_simple_multistep_model
   auto_arima_chapkit
   chapkit_ghr_model
+  chapkit_timestral_tsfm
+  deep_auto_regressive
+  chap_mstl_arima
   chapkit_minimalist_example_py
   chapkit_minimalist_example_r
 
-6 models in the catalogue (cache (54 minutes old))
+9 models in the catalogue (cache (54 minutes old))
 ```
 
 With `-v`, a hint names the next command:
@@ -79,7 +82,7 @@ each point at one of them.
 ```sh
 chap-devops models enable chapkit_simple_multistep_model                    # stable, the default
 chap-devops models enable chapkit_simple_multistep_model --channel latest
-chap-devops models enable chapkit_simple_multistep_model --version 0.1.1    # an exact pin
+chap-devops models enable chapkit_simple_multistep_model --version 0.1.4    # an exact pin
 ```
 
 A model that follows a channel records both the channel and the version it
@@ -127,13 +130,16 @@ chap-devops models info chapkit_simple_multistep_model
 ```
 
 ```text
-ID                                SERVICE                           NAME                STATUS        REVIEW    STABLE  LATEST  PORT
-chapkit_simple_multistep_model    chapkit-simple-multistep-model    Simple Multistep    limited data  verified  0.1.2   0.1.2   via chap-core
-auto_arima_chapkit                auto-arima-chapkit                Auto-ARIMA          experimental  verified  1.0.2   1.0.2   -
-chapkit_ghr_model                 chapkit-ghr-model                 GHRmodel            experimental  verified  0.1.3   0.1.3   -
-chapkit_rwanda_malaria_bym_model  chapkit-rwanda-malaria-bym-model  Rwanda Malaria BYM  not for use   verified  0.1.3   0.1.3   -
+ID                                SERVICE                           NAME                  STATUS        REVIEW    STABLE  LATEST  PORT
+chap_mstl_arima                   chap-mstl-arima                   MSTL + AutoARIMA      testing       verified  0.2.0   0.2.0   -
+chapkit_simple_multistep_model    chapkit-simple-multistep-model    Simple Multistep      limited data  verified  0.1.5   0.1.5   via chap-core
+chapkit_timestral_tsfm            chapkit-timestral-tsfm            Timestral             limited data  verified  0.1.0   0.1.0   -
+auto_arima_chapkit                auto-arima-chapkit                Auto-ARIMA            experimental  verified  1.0.4   1.0.4   -
+deep_auto_regressive              deep-auto-regressive              Deep Auto Regressive  experimental  verified  0.1.0   0.1.0   -
+chapkit_ghr_model                 chapkit-ghr-model                 GHRmodel              experimental  verified  0.1.9   0.1.9   -
+chapkit_rwanda_malaria_bym_model  chapkit-rwanda-malaria-bym-model  Rwanda Malaria BYM    not for use   verified  0.1.6   0.1.6   -
 
-4 listed, 1 enabled in this deployment
+7 listed, 1 enabled in this deployment
 ```
 
 Every listing is in the same order: by `STATUS`, from the models that have
@@ -146,7 +152,8 @@ takes; see [What the REVIEW column means](#what-the-review-column-means).
 
 The `PORT` column is the host port a model publishes, `via chap-core` for one
 this project enables without a host port of its own - chap-core's proxy is
-then the only way in - or `-` for one this project does not enable.
+then the only way in - or `-` for one this project does not enable. Without
+chap-core there is no proxy, and the cell says `no host port`.
 
 ## What the STATUS column means
 
@@ -206,6 +213,7 @@ is `-`. Enabling it without a channel stops with `` `ID` has no verified
 version yet, so it has no stable channel; pass `--channel latest` to enable
 the unverified VERSION ``. Do what the message says if you accept code that
 nobody reviewed. `--json` carries the column as `review`.
+
 ## Enabling and disabling
 
 ```sh
@@ -304,6 +312,9 @@ found` for a deployment that was never started, and `volume <name> could not
 be removed: <docker's own words>` for anything else. `--json` carries the same
 answer as two lists, `purged` and `kept_volumes`.
 
+If docker does not remove the volume, or does not answer, the line is a
+warning.
+
 `--purge` also works on a model that is not enabled any more, which is the
 state the kept-volume line leaves you in:
 
@@ -351,11 +362,18 @@ its running container does not publish this port yet; run `chap-devops up` to ap
 chapkit-simple-multistep-model was already unexposed; nothing changed, and it is reachable at http://localhost:8700/v2/services/chapkit-simple-multistep-model/run/
 ```
 
+In a deployment without chap-core, `unexpose` refuses, because the host port is
+the only way to the model:
+
+```text
+error: this deployment has no chap-core, so nothing outside it reaches chapkit_simple_multistep_model without a host port; to change the port, run `chap-devops models expose chapkit_simple_multistep_model --port auto`
+```
+
 An `enable` of a model that is already enabled at the same version and port
 also changes nothing:
 
 ```text
-chapkit_simple_multistep_model v0.1.2 is already enabled at http://localhost:8700/v2/services/chapkit-simple-multistep-model/run/; nothing changed
+chapkit_simple_multistep_model v0.1.5 is already enabled at http://localhost:8700/v2/services/chapkit-simple-multistep-model/run/; nothing changed
 ```
 
 With `--json`, such a model is in the `unchanged` list, not in `enabled`.
@@ -460,7 +478,7 @@ chap-devops refuses a variant name that a configured model has and that is not
 archived. chap-core would show the new configured model and hide the old one,
 and give no message.
 
-With no options at a terminal, `add` opens the form of `chap-devops ui`: one field
+With no options at a terminal, `add` opens the form of the terminal UI: one field
 for the variant name, one field for each option with its kind, default and
 description, and one field for the covariates. An empty field uses the
 default. Esc closes the form and writes nothing:
@@ -807,7 +825,7 @@ warning: no model was tested, because every one was skipped; the line under each
 | `chap-core has no configured model for <service> <version>` | `--backtest` only. Run `chap-devops models configs sync ID`, then the test again. |
 | `chap-core has no configured model NAME for <service> <version>; it has ...` | `--config` only. Use one of the names, or add the configured model with `chap-devops models configs add ID`. |
 | `chap-core did not list its configured models, so chap-devops cannot find --config NAME` | `--config` only. Run `chap-devops status`. |
-| `no answer in 5m` | The model is wedged or genuinely slow. The line under the row names `--timeout` with twice the limit. The same number is handed to chapkit as its per-job deadline. |
+| `no answer in 5m` | The model is wedged or genuinely slow. The line under the row names `--timeout` with twice the limit. The same number is handed to chapkit as its per-job deadline. After that, `chapkit test` can continue in the container and leave a config and artifacts in the model's own database. |
 
 ### The backtest level
 
@@ -853,10 +871,9 @@ SERVICE    skip    0s   chap-core has no configured model for SERVICE VERSION
 That configured model's `additionalContinuousCovariates` are the columns the
 backtest hands the model, and the sample data does not always carry them:
 `$generate-sample-data` makes the service's required covariates and a pair of
-climate ones, but not the ones a configuration adds - the simple multistep
-model's defaults include `mean_relative_humidity`, and without it the backtest
-fails inside the model with `KeyError: "['mean_relative_humidity'] not in
-index"`. So at least as many `feature_N` columns are asked for as the
+climate ones, but not the ones a configuration adds. The `monthly_climate`
+configuration of the simple multistep model names `mean_relative_humidity`, and
+without that column the backtest fails inside the model. So at least as many `feature_N` columns are asked for as the
 configuration names, and each covariate the frame lacks takes over a spare one:
 the same kind of synthetic seasonal series under the name the model reads.
 `-vv` says which column stood in for which.
@@ -892,7 +909,9 @@ chap-core could not list them)`. `id` is then `null`.
 reach the model, that the covariates and period type the model declares are the
 ones chap-core builds a dataset from, that the org units survive the round trip,
 and that a real forecast comes back with scores on it. The three printed are
-chap-core's `crps`, `mae` and `rmse`; `--json` hands back all fourteen.
+chap-core's `crps`, `mae` and `rmse`; `--json` hands back all fourteen. A backtest
+that finished with none of the three is a `fail`: `the backtest finished, and
+chap-core gave it no scores`.
 
 A job that fails prints chap-core's own reason - the same line
 [`chap-devops jobs logs`](./jobs.md) digs out of the `--- stderr ---` section - and
@@ -958,7 +977,7 @@ chap-core's, not the test's, so it is left alone.
 
 | Level | Requirement |
 | --- | --- |
-| model | The model's container running, and an image with the `chapkit` CLI in it. Every chapkit-built image has one; the marketplace images ship chapkit 2.0 or 2.1. chap-core need not be up at all - it is only asked for the model's declared period type, and for which chapkit the service reports when there is none to run. |
+| model | The model's container running, and an image with the `chapkit` CLI in it. Every chapkit-built image has one; the marketplace images ship chapkit 2.2 or later. chap-core need not be up at all - it is only asked for the model's declared period type, and for which chapkit the service reports when there is none to run. |
 | `--backtest` | chap-core up, the model registered with it, and chapkit **1.1.0 or newer** in the image, which is where `$generate-sample-data` arrived. An older one is skipped with the version it reports. |
 
 ### Flags
@@ -1122,7 +1141,7 @@ chap-core calls it back at the `--models-host` of the deployment.
 
 If the deployment also enables the model as an image, both have one service id,
 and chap-core uses the one that registered last. The command warns, and names
-the `chap-devops compose stop` command for the other one.
+the `chap-devops docker run -- stop SERVICE` command for the other one.
 
 The steps, for a first time: [Your model from its checkout, with
 Chap](./use-cases/model-on-host.md).
@@ -1210,12 +1229,12 @@ reviewed catalogue entry:
 
 | Value | Where it comes from |
 | --- | --- |
-| id | `--id`, else the repository or image name in snake_case. Not `persistence`, `global_median` or `seasonal_median`: chap-core v2.5.0 and later has models of these names, and refuses a service that uses one. |
-| service | `--service-id`, else the id with hyphens. Not one of the names chap-devops uses itself - `chap`, `worker`, `redis`, `postgres`, `ogs`, `s3`, `s3-init`, `dhis2`, `dhis2-db`, `dhis2-prep`, `chap-devops`, `marketplace` - which a model would be merged into or written over; `models add` and `sync` refuse them. |
+| id | `--id`, else the repository or image name in snake_case. Not `persistence`, `global_median`, `seasonal_median`, `seasonal_shift_persistence`, `recent_mean` or `seasonal_shift_recent_mean`: chap-core has models of these names (the first three from v2.5.0, the fourth from v2.7.0, the last two on `master`), and refuses a service that uses one. |
+| service | `--service-id`, else the id with hyphens. Not one of the names chap-devops uses itself - `chap`, `worker`, `redis`, `postgres`, `ogs`, `s3`, `s3-init`, `dhis2`, `dhis2-db`, `dhis2-prep`, `chap-devops`, `marketplace` - which a model would be merged into or written over; `models add` and `sync` refuse them. Not a name of a model built into chap-core either; see the row above. |
 | name | `--name`, else the repository or image name. |
 | pin | The newest published `sha-` build of the branch, or the tag or digest that was named. |
 | data dir | `--data-dir`, else `<WorkingDir>/data` from the image config, else `/work/data`. A `--data-dir` is an absolute path of letters, digits, `/`, `.`, `_` and `-`: it goes into the rendered YAML and the init container's `chown` as it is. |
-| user | `--user` (a name or an id, with a group after a `:`, such as `1000:1000`), else the image's own `User` when it is numeric or an account `chap-devops` knows, else the numbers a `docker run ... id -u` probe reads out of the image, else the name with a warning. |
+| user | `--user` (a name or an id, with a group after a `:`, such as `1000:1000`), else the image's own `User` when it is numeric or an account `chap-devops` knows, else the numbers a `docker run ... id -u` probe reads out of the image, else the name with a warning. An image that declares no `User` runs as `root`. |
 | amd64 | Whether ghcr publishes the image for amd64 alone; `--runtime-amd64` records it either way. |
 
 The data directory and the user are resolved the same way for a marketplace
@@ -1241,14 +1260,15 @@ chap-devops models add ghcr.io/chap-models/chapkit_simple_multistep_model:sha-6c
 
 ```text
 https://github.com/chap-models/chapkit_simple_multistep_model is the marketplace model chapkit_simple_multistep_model; enabling that (pass `--id <other>` to add it beside it instead)
-enabled chapkit_simple_multistep_model v0.1.2 at http://localhost:8700/v2/services/chapkit-simple-multistep-model/run/
+enabled chapkit_simple_multistep_model v0.1.5 at http://localhost:8700/v2/services/chapkit-simple-multistep-model/run/
 run `chap-devops up` to apply
 ```
 
 A repository URL matches the entry with that `repository` (case, a trailing
 slash and `.git` aside) and follows its stable channel; an image matches only
-when its tag is one the entry's versions publish, and pins that version. Any
-other tag of the same image is a build the catalogue has not reviewed, so it is
+when its tag or its digest is one the entry's versions publish, and pins that
+version. A reference with both, such as `models info` prints, is pinned by its
+digest. Any other tag of the same image is a build the catalogue has not reviewed, so it is
 refused:
 
 ```text
@@ -1266,7 +1286,7 @@ with the lowest free `_2`, `_3`, ... suffix when the marketplace or an earlier
 ```text
 $ chap-devops models add https://github.com/chap-models/chapkit_simple_multistep_model --id auto
 added chapkit_simple_multistep_model_2 (chapkit-simple-multistep-model-2)
-enabled chapkit_simple_multistep_model_2 sha-10b2bc7 at http://localhost:8700/v2/services/chapkit-simple-multistep-model-2/run/
+enabled chapkit_simple_multistep_model_2 sha-e61947a at http://localhost:8700/v2/services/chapkit-simple-multistep-model-2/run/
 run `chap-devops up` to apply
 warning: this is the image of the marketplace model chapkit_simple_multistep_model, which registers with chap-core as `chapkit-simple-multistep-model`, so `chapkit-simple-multistep-model-2` may never register; to run chapkit_simple_multistep_model, run `chap-devops models remove chapkit_simple_multistep_model_2`, then `chap-devops models enable chapkit_simple_multistep_model`
 ```
@@ -1324,8 +1344,8 @@ catalogue entry:
 
 ```text
 ID                                SERVICE                           NAME                            STATUS        REVIEW    STABLE       LATEST       PORT           KIND
-chapkit_simple_multistep_model    chapkit-simple-multistep-model    Simple Multistep                limited data  verified  0.1.2        0.1.2        via chap-core  model
-chapkit_simple_multistep_model_2  chapkit-simple-multistep-model-2  chapkit_simple_multistep_model  not for use   -         sha-10b2bc7  sha-10b2bc7  via chap-core  manual
+chapkit_simple_multistep_model    chapkit-simple-multistep-model    Simple Multistep                limited data  verified  0.1.5        0.1.5        via chap-core  model
+chapkit_simple_multistep_model_2  chapkit-simple-multistep-model-2  chapkit_simple_multistep_model  not for use   -         sha-e61947a  sha-e61947a  via chap-core  manual
 ```
 
 `chap-devops models info chapkit_simple_multistep_model_2` says the same in its own words - a
@@ -1346,6 +1366,10 @@ chap-devops models remove ID [--purge] [--keep-in-chap]
 container and removing its overlay, exactly as `models disable` does - and then
 drops the definition. `--purge` takes the data volume as well, and means the
 same thing here as it does there.
+
+If the marketplace lists the same id and the model runs from there, `remove`
+removes only the local definition. The model and its data volume stay, with
+`--purge` too.
 
 `remove` also retires the model in chap-core, as `models disable --retire`
 does (see [Retiring a model in chap-core](#retiring-a-model-in-chap-core)).
@@ -1388,48 +1412,68 @@ it is removed or renamed.
 
 ## The terminal UI
 
-`chap-devops ui` opens two pages: **models**, the marketplace catalogue, and
-**components**, what this deployment is made of. `Tab` goes to the next page
-and `shift-Tab` back; one `s` saves both and closes the terminal UI, so the two
-are a single sitting rather than two commands.
+`chap-devops models` with no subcommand opens the terminal UI. It has two pages:
+**models**, the marketplace catalogue, and **components**, what this deployment
+is made of. `Tab` goes to the next page and `shift-Tab` back; one `s` saves both
+and closes the terminal UI, so the two are a single sitting rather than two
+commands.
+
+The terminal UI needs a terminal and a deployment. In a pipe, with `--json`, or
+outside a deployment, `chap-devops models` prints the same list as
+[`chap-devops models list`](#looking-at-the-catalogue).
 
 The models page is the catalogue as one table across the width of the terminal,
-with a one-line summary of the row under the cursor under it:
+with a strip under it for the row under the cursor:
 
 ```text
-chap-devops · models                                               registry: cache · 59 min   6 models · 1 enabled · 0 pending
-╭ Marketplace ─────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│     MODEL                  ID                                 STATUS         VERSION  PORT                           │
+chap-devops · models                                          registry: cache · 1 min   9 models · 1 enabled · 0 pending
+╭ Marketplace · 2 starters hidden, t shows ────────────────────────────────────────────────────────────────────────────╮
+│     MODEL                  ID                                 STATUS         REVIEW     VERSION  PORT                │
 │──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────│
-│ ▸ ✓ Simple Multistep       chapkit_simple_multistep_model     ● limited data 0.1.2    via chap-core                  │
-│     Auto-ARIMA             auto_arima_chapkit                 ● experimental 1.0.2                                   │
-│     GHRmodel               chapkit_ghr_model                  ● experimental 0.1.3                                   │
-│     Rwanda Malaria BYM     chapkit_rwanda_malaria_bym_model   ● not for use  0.1.3                                   │
+│     MSTL + AutoARIMA       chap_mstl_arima                    ● testing      verified   0.2.0                        │
+│ ▸ ✓ Simple Multistep       chapkit_simple_multistep_model     ● limited data verified   0.1.5    via chap-core       │
+│     Timestral              chapkit_timestral_tsfm             ● limited data verified   0.1.0                        │
+│     Auto-ARIMA             auto_arima_chapkit                 ● experimental verified   1.0.4                        │
+│     Deep Auto Regressive   deep_auto_regressive               ● experimental verified   0.1.0                        │
+│     GHRmodel               chapkit_ghr_model                  ● experimental verified   0.1.9                        │
+│     Rwanda Malaria BYM     chapkit_rwanda_malaria_bym_model   ● not for use  verified   0.1.6                        │
 │──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────│
-│ Simple Multistep  ● limited data  0.1.2 (sha-10b2bc7)  enabled, via chap-core  requires -               i for details│
+│ Simple Multistep  ● limited data  0.1.5 (sha-409ec80)  enabled, via chap-core  requires no covariates   i for details│
+│ Recursive multi-step forecaster: a RandomForest wrapped in skpro's ResidualDouble, fed per-location lag features and │
+│ rolled forward one period at a time. Takes climate covariates but declares none required, so it also runs on lagged ~│
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- [j/k] move  [tab] page  [space] toggle  [i] info  [p] port  [s] save  [ctrl+k] commands  [?] help  [q] quit
+ [j/k] move  [tab] page  [space] toggle  [i] info  [p] port  [v] channel  [ctrl+k] commands  [?] help  [q] quit
 ```
 
-The summary line names the model, what the author's assessment means, what the
-row is pinned to, whether this deployment runs it and what data it needs, with
-`i for details` held at the right-hand edge. A terminal too narrow for all of
-it cuts the covariates first, marked with `~`; the hint never goes. Everything
-the line leaves out - the summary text, the defaults, the period types, the
-forecast horizon and the service user - is behind `i`.
+The first line of the strip names the model, what the author's assessment means,
+what the row is pinned to, whether this deployment runs it and what data it
+needs, with `i for details` held at the right-hand edge. A terminal too narrow
+for all of it cuts the covariates first, marked with `~`; the hint never goes.
 
-The first column is the cursor, the second what the row will be: `✓` for a
-model this deployment runs, `+` for one you have switched on, `-` for one you
-have switched off. `STATUS` is the author's own chapkit assessment, the same
+When the list leaves rows empty, the strip also shows in two lines what the
+model is. The full summary and everything else - the defaults, the period types,
+the forecast horizon and the service user - is behind `i`.
+
+The first column is the cursor, the second what the row will be:
+
+- `✓`: a model that this deployment runs.
+- `+`: a model that you have switched on.
+- `-`: a model that you have switched off.
+- `~`: a model that stays on, with a new host port or a new channel to save.
+
+`STATUS` is the author's own chapkit assessment, the same
 five words [the table above](#what-the-status-column-means) explains; `REVIEW`
 is the marketplace review of the version on the row, as
 [its table](#what-the-review-column-means) explains, and appears when the
 terminal is wide enough to keep the `ID` column readable; `VERSION` is what
 the row's channel resolves to; and `PORT` is how the model is reached.
+On a terminal of more than 140 columns, `WHAT IT IS` shows the start of the
+model's summary.
 A `KIND` column appears when the list holds something that is not a plain
 marketplace model: a starter, or an entry `chap-devops models add` created. The
+title of the box says how many starters the list hides; `t` shows them. The
 rows are in the same maturity order `chap-devops models list` uses, with starters
-last when `t` shows them; nothing done in the terminal UI reorders them, so the
+last; nothing done in the terminal UI reorders them, so the
 cursor stays on the row it was on.
 
 The keys, none of which need Alt on a Norwegian keyboard:
@@ -1439,28 +1483,33 @@ j / k / arrows     move            space            enable or disable
 g / G              first / last    i / Enter        the full details
 PageUp / PageDown  jump a page     p                publish a host port: a number, auto, or none
 ctrl-u / ctrl-d    jump a page     P                take the host port away
-Tab / shift-Tab    change page     v                pick the channel (stable, latest)
-s                  save            t                show or hide starters
+Tab / shift-Tab    change page     v                pick the channel, or the version of dhis2
+s                  save and close  t                show or hide starters
 u                  discard         /                filter (Enter keeps, Esc clears)
 q                  quit            Esc              clear the filter, or quit
 ?                  help            ctrl-k / ctrl-p  the command palette
 o                  open in a browser: the model's repository, or the component's web interface
 c                  the model's image reference, on the status line
 m                  the configured models of the model in chap-core
-y / n              answer the quit confirmation
+s / y / n          answer the quit question
 ```
 
-`ctrl-n` also moves down and `ctrl-c` always leaves. While filtering, the
+`ctrl-n` also moves down, and `ctrl-c` does the same as `q`, also while filtering.
+At the quit question, `ctrl-c` quits without saving. While filtering, the
 arrow keys still move the cursor and `ctrl-u` empties the filter without
 leaving it. An active filter shows in the title as `· filter <text>` and in
 the box title as how many entries it left. The key bar gives up its entries
 from the least useful end when the terminal is too narrow for all of them.
+`[s] save` and `[u] discard` are on it only when something is pending.
+
+A message, such as the reason for a refused key, takes the place of the key bar
+until the next key. A long message wraps over up to four lines.
 
 The `PORT` column reads `via chap-core` for an enabled model with no host port
 of its own, the port number for one that publishes one, and `auto` for a row
 that has asked for a port that is not picked until you save. A row you have
 switched on or off reads `will be enabled` or `will be disabled` until you
-save.
+save. `space` twice gives the row back as it was, with its host port.
 
 ### The configured models page
 
@@ -1508,7 +1557,7 @@ with `auto`:
 ```text
 ╭ Host port for Simple Multistep ────────────────────────────────────────╮
 │ port  › 80_                                                            │
-│ now: via chap-core · range 5001-5999 · api port 8140 is taken          │
+│ now: via chap-core · range 5001-5999 · api port 8700 is taken          │
 │ port 80 is outside this deployment's range 5001-5999                   │
 │                                                                        │
 │ [enter] apply  [esc] cancel  [auto] any free port  [none] no host port │
@@ -1523,7 +1572,8 @@ in it, as above, so the number is corrected rather than typed again. The two
 checks only a save can make - a port another compose file claims, and a port
 something on this machine is listening on - happen when the selection is
 applied, exactly as they do for `chap-devops models expose`. `P` takes the port away
-without the dialog.
+without the dialog. Without chap-core, `P` and `none` refuse, because only its host
+port reaches the model.
 
 ### Picking a channel
 
@@ -1532,8 +1582,8 @@ one resolves to and a `✓` on the one the row follows today:
 
 ```text
 ╭ Channel for Simple Multistep ───────────────────────────╮
-│ ▸ ✓ stable  0.1.2                                       │
-│     latest  0.1.2                                       │
+│ ▸ ✓ stable  0.1.5                                       │
+│     latest  0.1.5                                       │
 │                                                         │
 │ [enter] apply  [esc] cancel  [j/k] move  [s/l] pick one │
 ╰─────────────────────────────────────────────────────────╯
@@ -1548,7 +1598,7 @@ the pin, and the dialog puts no `✓` on `stable` or `latest`. A third line,
 which the cursor cannot reach, shows the pin:
 
 ```text
-│   ✓ pinned  0.1.1                                       │
+│   ✓ pinned  0.1.4                                       │
 ```
 
 The summary strip shows the pin too. A save keeps the pin unless you pick a
@@ -1560,28 +1610,30 @@ channel.
 columns [`chap-devops components list`](./components.md) prints:
 
 ```text
-chap-devops · components                                             registry: embedded   4 components · 2 enabled · 0 pending
+chap-devops · components                                  registry: cache · 1 min   4 components · 2 enabled · 0 pending
 ╭ Components ──────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │     COMPONENT    STATE    REACH                    WHAT IT IS                                                        │
 │──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────│
 │ ▸ ✓ chap-core    enabled  http://localhost:8700    Chap itself: chap-core, its worker, Valkey and PostgreSQL         │
-│   ✓ ogs          enabled  http://localhost:8790    Open Geo Service: climate data, reachable at http://ogs:9000  │
+│   ✓ ogs          enabled  http://localhost:8790    Open Geo Service: climate data, reachable at http://ogs:9000      │
 │     s3           off      -                        RustFS, an S3-compatible object store OGS will keep objects in    │
 │     dhis2        off      -                        DHIS2 and its own database, for a deployment that wants one       │
 │                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │
+│                                                                                                                      │
 │──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────│
-│ chap-core  enabled here  http://localhost:8700  compose.yml + compose.chap-devops.yml  Chap itself: chap-co~  i for details│
+│ chap-core  enabled here  http://localhost:8700  compose.yml + compose.chap-devops.yml  Chap itself: c~  i for details│
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- [j/k] move  [tab] page  [space] toggle  [i] info  [o] open  [p] port  [s] save  [ctrl+k] commands  [?] help  [q] quit
+ [j/k] move  [tab] page  [space] toggle  [i] info  [o] open  [p] port  [ctrl+k] commands  [?] help  [q] quit
 ```
 
 The marker column reads the same way it does on the models page: `✓` for a
 component this deployment has, `+` for one you have switched on this session,
-`-` for one you have switched off. `STATE` follows it - `enabled`, `off`, and
-`adding` or `removing` while a change is pending - so the row says both what is
-recorded and what saving would do to it. `REACH` is where the component answers
+`-` for one you have switched off, and `~` for one that gets another host port
+or another version. `STATE` follows it - `enabled`, `off`, and
+`adding`, `removing` or `changing` while a change is pending - so the row says
+both what is recorded and what saving would do to it. `REACH` is where the component answers
 from this machine, or `internal` for one that publishes no host port, and `-`
 for one that is off. The strip under the table is the row the cursor is on:
 whether this deployment has it, where it answers, which compose file it is
@@ -1589,14 +1641,15 @@ rendered into, and what it is, with the same `i for details` held at the
 right-hand edge.
 
 ```text
-chap-devops · components                                             registry: embedded   4 components · 3 enabled · 1 pending
+chap-devops · components                                  registry: cache · 1 min   4 components · 3 enabled · 1 pending
 ╭ Components ──────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │     COMPONENT    STATE    REACH                    WHAT IT IS                                                        │
 │──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────│
 │   ✓ chap-core    enabled  http://localhost:8700    Chap itself: chap-core, its worker, Valkey and PostgreSQL         │
-│   ✓ ogs          enabled  http://localhost:8790    Open Geo Service: climate data, reachable at http://ogs:9000  │
+│   ✓ ogs          enabled  http://localhost:8790    Open Geo Service: climate data, reachable at http://ogs:9000      │
 │ ▸ + s3           adding   internal                 RustFS, an S3-compatible object store OGS will keep objects in    │
 │     dhis2        off      -                        DHIS2 and its own database, for a deployment that wants one       │
+│                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │
 │──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────│
@@ -1608,8 +1661,8 @@ chap-devops · components                                             registry: 
 
 `space` toggles the component under the cursor, `p` sets its host port and `P`
 takes it away, `o` opens its web interface in a browser, and `i` or `Enter`
-opens the details. The pending counter in the
-header, the summary strip and the quit confirmation all count both pages, so a
+opens the details. `v` on the `dhis2` row picks its version. The pending counter in the
+header, the summary strip and the quit question all count both pages, so a
 component change cannot be lost by saving from the models page - and `u`
 discards both pages, because it means "nothing I did this session" rather than
 "nothing on this page".
@@ -1630,31 +1683,51 @@ port (naming the address it is reached at inside the deployment), one this
 session has only just enabled and not saved, and the object store, which speaks
 the S3 API and serves no interface a browser is useful for. It opens what this
 deployment publishes **now**, so a port changed in this session and not yet
-saved is not the port it opens. `Open web interface` in the palette does the
+saved is not the port it opens. `Open the web interface` in the palette does the
 same thing. It is the same command as
 [`chap-devops open`](./components.md#reaching-a-component-from-a-browser), which is
 the one that can also say whether the container is running.
+
+`v` on the `dhis2` row opens a dialog with the DHIS2 versions. Each line says if
+chap-devops has a demo database for a new deployment of that version:
+
+```text
+╭ DHIS2 version ──────────────────────────╮
+│     2.43      empty database            │
+│ ▸ ✓ 2.42      demo database             │
+│     2.41      empty database            │
+│                                         │
+│ [enter] apply  [esc] cancel  [j/k] move │
+╰─────────────────────────────────────────╯
+```
+
+A version that you pick is a pending change, as a host port is: `s` saves it.
+The message under the list says that DHIS2 cannot go back to the old version,
+and names `chap-devops backup create`. See
+[Changing the DHIS2 version](./dhis2.md#changing-the-dhis2-version).
 
 `i` opens the details, which say where the component's compose file and data
 volume are, and - for OGS - which of its settings this page deliberately does
 not edit:
 
 ```text
-╭ ogs ────────────────────────────────────────────────────────────────────────────────────────── enabled here ╮
-│ Open Geo Service: climate data, reachable at http://ogs:9000                                            │
-│                                                                                                             │
-│ state       enabled                                                                                         │
-│ reach       http://localhost:8790                                                                           │
-│ compose     compose.ogs.yml · rendered from .chap-devops/components.yaml by `chap-devops sync`                          │
-│ volume      ogs_data · kept when the component is disabled                                                  │
-│ config      ogs/geoservice.yaml · yours to edit; chap-devops changes only its authentication, storage and plugins_dir keys │
-│                                                                                                             │
-│ not on this page:                                                                                           │
-│   `chap-devops components enable ogs --base-url URL`                                                              │
-│     the public origin OGS builds its STAC and openEO links from                                             │
-│   `chap-devops components enable ogs --read-only`                                                                 │
-│     refuse ingestion over HTTP (--read-write allows it again)                                               │
-╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭ ogs                                                                   enabled here ╮
+│ Open Geo Service: climate data, reachable at http://ogs:9000                       │
+│                                                                                    │
+│ state       enabled                                                                │
+│ reach       http://localhost:8790                                                  │
+│ compose     compose.ogs.yml · rendered from .chap-devops/components.yaml by        │
+│             `chap-devops sync`                                                     │
+│ volume      ogs_data · kept when the component is disabled                         │
+│ config      ogs/geoservice.yaml · yours to edit; chap-devops changes only its      │
+│             authentication, storage and plugins_dir keys                           │
+│                                                                                    │
+│ not on this page:                                                                  │
+│   `chap-devops components enable ogs --base-url URL`                               │
+│     the public origin OGS builds its STAC and openEO links from                    │
+│   `chap-devops components enable ogs --read-only`                                  │
+│     refuse ingestion over HTTP (--read-write allows it again)                      │
+╰────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
 Those two are one-way settings on a file rather than a field on a row:
@@ -1669,30 +1742,31 @@ DHIS2's overlay is the longest one, because a DHIS2 is the component with the
 most that cannot be seen from its row:
 
 ```text
-╭ dhis2                                                                 enabled here ╮
-│ DHIS2 and its own database, for a deployment that wants one                        │
-│                                                                                    │
-│ state       enabled                                                                │
-│ reach       http://localhost:8780                                                  │
-│ compose     compose.dhis2.yml · rendered from .chap-devops/components.yaml by `chap-devops     │
-│             sync`                                                                  │
-│ volume      dhis2_home, dhis2_db, dhis2_dump · kept when the component is disabled │
-│ config      dhis2/dhis.conf · yours to edit, and DHIS2 will not start without it   │
-│ seed        https://databases.dhis2.org/climate/laos/2.42/laos.sql.gz · restored   │
-│             once, into the database the first `chap-devops up` creates                   │
-│ cache       dhis2_dump holds the downloaded dump rather than data; the dhis2-dump  │
-│             one-shot fetches it again when the volume is empty                     │
-│ first start minutes, not seconds: DHIS2 migrates its schema on the way up, and     │
-│             `chap-devops logs dhis2` is where that shows                                 │
-│                                                                                    │
-│ not on this page:                                                                  │
-│   `chap-devops components enable dhis2 --seed SPEC`                                      │
-│     the dump a database being created is restored from: default, none, a URL, or a │
-│     path in the deployment directory                                               │
-│   `v` on this row, or `chap-devops components enable dhis2 --tag TAG`                    │
-│     the DHIS2 version, 2.42 here; it migrates a schema forward only, so run `chap-devops │
-│     backup create` first                                                           │
-╰────────────────────────────────────────────────────────────────────────────────────╯
+╭ dhis2                                                               enabled here ╮
+│ DHIS2 and its own database, for a deployment that wants one                      │
+│                                                                                  │
+│ state       enabled                                                              │
+│ reach       http://localhost:8780                                                │
+│ compose     compose.dhis2.yml · rendered from .chap-devops/components.yaml by    │
+│             `chap-devops sync`                                                   │
+│ volume      dhis2_home, dhis2_db, dhis2_dump · kept when the component is        │
+│             disabled                                                             │
+│ config      dhis2/dhis.conf · yours to edit, and DHIS2 will not start without it │
+│ seed        https://databases.dhis2.org/climate/laos/2.42/laos.sql.gz · restored │
+│             once, into the database the first `chap-devops up` creates           │
+│ cache       dhis2_dump holds the downloaded dump rather than data; the dhis2-dump│
+│             one-shot fetches it again when the volume is empty                   │
+│ first start minutes, not seconds: DHIS2 migrates its schema on the way up, and   │
+│             `chap-devops logs dhis2` is where that shows                         │
+│                                                                                  │
+│ not on this page:                                                                │
+│   `chap-devops components enable dhis2 --seed SPEC`                              │
+│     the dump a database being created is restored from: default, none, a URL, or │
+│     a path in the deployment directory                                           │
+│   `v` on this row, or `chap-devops components enable dhis2 --tag TAG`            │
+│     the DHIS2 version, 2.42 here; it migrates a schema forward only, so run      │
+│     `chap-devops backup create` first                                            │
+╰──────────────────────────────────────────────────────────────────────────────────╯
 ```
 
 Four things only the overlay says. That `dhis2/dhis.conf` is yours **and** that
@@ -1703,12 +1777,9 @@ a deployment that has already started means removing the volume. And that the
 first start takes minutes, which is the difference between reading the first
 `chap-devops status` as slow or as broken.
 
-The two settings at the bottom are a key in `.chap-devops/components.yaml` and a
-`chap-devops sync`. No flag changes the seed after `init`: it is a one-chance setting.
-The image tag also has `--tag` on `chap-devops components enable dhis2`, and `v` on
-the `dhis2` row picks it, since DHIS2 is the one component with versions to
-choose between. See
-[Changing the DHIS2 version](./dhis2.md#changing-the-dhis2-version).
+Both settings at the bottom have a flag on `chap-devops components enable dhis2`:
+`--seed SPEC` and `--tag TAG`. The seed applies only to a new `dhis2_db` volume.
+To change it on a deployment that has started, also remove the volume.
 
 ### The details, and the command palette
 
@@ -1717,32 +1788,34 @@ Modeling App presents a model: what it does, what it is, who wrote it, and
 only then how this deployment runs it.
 
 ```text
-╭ Rwanda Malaria BYM  chapkit_rwanda_malaria_bym_model              not enabled here ╮
-│ Spatio-temporal Bayesian model for malaria incidence in Rwanda at sector (ADM3)    │
-│ level: BYM spatial effects, RW1 temporal effects and an IID space-time interaction │
-│ with lagged climate covariates, fitted with R-INLA. Built for one country's data — │
-│ it needs geometry and the full climate covariate set.                              │
-│                                                                                    │
-│ version     0.1.3 (sha-1ee5ea1) · verified · channels stable, latest               │
-│             0.1.2 (sha-a7b2892) · verified                                         │
-│ author      Similien NDAGIJIMANA · HISP Centre, University of Oslo ·               │
-│             knut.rand@dhis2.org                                                    │
-│ status      ● gray, not intended for use, deprecated or kept for backwards         │
-│               compatibility                                                        │
-│ period      monthly · horizon 1 to 24 periods                                      │
-│ target      disease cases                                                          │
-│ covariates  population, rainfall, mean_temperature, relative_humidity · defaults - │
-│             · free extras allowed · geometry required                              │
-│                                                                                    │
-│ reach       via chap-core (through chap-core's /run/ proxy)                        │
-│ image       ghcr.io/chap-models/chapkit_rwanda_malaria_bym_model:sha-1ee5ea1       │
-│ runtime     ghcr.io/dhis2-chap/chapkit-r-inla (amd64 only)                         │
-│                                                                                    │
-│ maintainers mortenoh, edvinstava                                                   │
-│ repository  https://github.com/chap-models/chapkit_rwanda_malaria_bym_model        │
-│ citation    Climate Health Analytics Platform. 2025. "Kigali Malaria BYM Model".   │
-│             HISP Centre, University of Oslo.                                       │
-╰────────────────────────────────────────────────────────────────────────────────────╯
+╭ Rwanda Malaria BYM  chapkit_rwanda_malaria_bym_model            not enabled here ╮
+│ Spatio-temporal Bayesian model for malaria incidence in Rwanda at sector (ADM3)  │
+│ level: BYM spatial effects, RW1 temporal effects and an IID space-time           │
+│ interaction with lagged climate covariates, fitted with R-INLA. Built for one    │
+│ country's data — it needs geometry and the full climate covariate set.           │
+│                                                                                  │
+│ version     0.1.6 (sha-597636d) · verified · channels stable, latest             │
+│             0.1.5 (sha-8a412b1) · verified                                       │
+│             0.1.4 (sha-84a27e8) · verified                                       │
+│             0.1.3 (sha-1ee5ea1) · verified                                       │
+│             0.1.2 (sha-a7b2892) · verified                                       │
+│ author      Similien NDAGIJIMANA (adapted by Chap team) · HISP Rwanda            │
+│ status      ● gray, not intended for use, deprecated or kept for backwards       │
+│               compatibility                                                      │
+│ period      monthly · horizon 1 to 24 periods                                    │
+│ target      disease cases                                                        │
+│ covariates  population, rainfall, mean_temperature, mean_relative_humidity ·     │
+│             defaults - · free extras allowed · geometry required                 │
+│                                                                                  │
+│ reach       via chap-core (through chap-core's /run/ proxy)                      │
+│ image       ghcr.io/chap-models/chapkit_rwanda_malaria_bym_model:sha-597636d@sha2│
+│             56:e80d5ccbe876c391c51b4b6d0f02f893b81ccc64844f821279a7b7d50f523442  │
+│ runtime     ghcr.io/dhis2-chap/chapkit-r-inla (amd64 only)                       │
+│                                                                                  │
+│ repository  https://github.com/chap-models/chapkit_rwanda_malaria_bym_model      │
+│ citation    Chap Modeling Platform. 2025. "Kigali Malaria BYM Model". HISP       │
+│             Rwanda.                                                              │
+╰──────────────────────────────────────────────────────────────────────────────────╯
 ```
 
 The title carries the name, the marketplace id and whether this deployment
@@ -1764,7 +1837,8 @@ opens that component's web interface, and binds no `c`: a component has no image
 reference of its own.
 
 `ctrl-k` or `ctrl-p` opens a command palette: type to narrow it, `up` and
-`down` to move, `Enter` to run, `esc` to leave. Its first entry is always the
+`down` to move, `Enter` to run, `esc` to leave. On a short terminal the list
+scrolls with the cursor. Its first entry is always the
 other page - `Go to the components page`, or `Go to the models page` - and the
 rest follow whichever page you are on, so on the components page it offers
 `Enable or disable the ogs component`, `Set a host port for the ogs component`
@@ -1775,8 +1849,8 @@ It offers everything the keys do, plus three the keys do not: refreshing the
 catalogue from the marketplace without closing the terminal UI, the way
 `chap-devops registry update` does, opening this documentation - the chapter for the
 page you are on - and `Save a screenshot (SVG)`, which writes the frame the
-palette just closed over to `chap-devops-ui-<date>-<time>.svg` in the directory
-`chap-devops ui` was started in and names the file on the status line. The two port
+palette just closed over to `chap-devops-models-<date>-<time>.svg` in the directory
+the terminal UI was started in and names the file on the status line. The two port
 commands are separate, so "set a host port" never takes one away.
 
 Every component is also in the palette by name, from either page - `Turn the
@@ -1795,20 +1869,29 @@ the component changes through the same path as `chap-devops components enable`. 
 the terminal UI closes and prints what changed:
 
 ```text
-updated chapkit_simple_multistep_model v0.1.2 on http://localhost:5001
+updated chapkit_simple_multistep_model v0.1.5 on http://localhost:5001
 enabled the s3 component
 run `chap-devops up` to apply
 ```
 
 A save writes the files and starts nothing: run `chap-devops up` to apply it. The
-help line of `s` says `` save the changes; `chap-devops up` applies them ``, and the
-palette entry says `` Save the changes; `chap-devops up` applies them ``. With nothing pending, `s` prints `no
-changes to save` and closes the terminal UI.
+help line of `s` says `` save and close; `chap-devops up` applies the changes ``,
+and the palette entry says the same. With nothing pending, `s` says `there is
+nothing to save`, and the terminal UI stays open.
 
-Nothing is written until you save, and quitting with unsaved changes asks
-first, on either page and for either kind of change: `Quit anyway? y / n`. Quitting without changes prints
-``closed `chap-devops ui`; nothing was saved``.
-`chap-devops ui` owns the terminal, so it rejects `--json`.
+Nothing is written until you save. If you quit with unsaved changes, on either
+page and for either kind of change, the terminal UI asks first:
+
+```text
+╭ Quit ─────────────────────────────────────────────────────────╮
+│ 1 unsaved change                                              │
+│                                                               │
+│ [s] save and close  [y] quit without saving  [n] keep editing │
+╰───────────────────────────────────────────────────────────────╯
+```
+
+`Esc` keeps editing too. After a quit without a save, the command prints `closed
+the terminal UI; nothing was saved`.
 
 `chap-devops init --interactive` opens the same terminal UI to pick the initial model
 set instead of reading `--models`.
@@ -1822,7 +1905,7 @@ and nothing else by way of explanation: what it does is below.
 
 ```yaml
 # Generated by chap-devops from .chap-devops/; edit there and run `chap-devops sync`.
-# chapkit_simple_multistep_model 0.1.2 (https://github.com/chap-models/chapkit_simple_multistep_model)
+# chapkit_simple_multistep_model 0.1.5 (https://github.com/chap-models/chapkit_simple_multistep_model)
 services:
   chapkit-simple-multistep-model:
     labels:
@@ -1830,7 +1913,7 @@ services:
       io.github.dhis2-chap.chap-devops.model: "chapkit_simple_multistep_model"
       io.github.dhis2-chap.chap-devops.kind: init
     restart: unless-stopped
-    image: ghcr.io/chap-models/chapkit_simple_multistep_model:${CHAPKIT_SIMPLE_MULTISTEP_MODEL_IMAGE_TAG:-sha-10b2bc7}
+    image: ghcr.io/chap-models/chapkit_simple_multistep_model:${CHAPKIT_SIMPLE_MULTISTEP_MODEL_IMAGE_TAG:-sha-409ec80@sha256:09bb40e8cfeafb344d8af8a0113ecad419b0426b51fabca606ce3ac9c4867b09}
     platform: linux/amd64
     init: true
     expose:
@@ -1877,9 +1960,13 @@ volumes:
   ck_chapkit_simple_multistep_model_data: {}
 ```
 
+This overlay is from an amd64 host. On an arm64 host its `platform:` line says
+`linux/arm64`, because this image has an arm64 build; see
+[The amd64 pin, and why](#the-amd64-pin-and-why).
+
 ### What an overlay contains
 
-The overlay does seven things.
+The overlay does these things:
 
 - **Labels both containers** with their role, the marketplace id and the
   deployment's kind, so `docker ps --filter label=io.github.dhis2-chap.chap-devops.model`
@@ -1913,9 +2000,9 @@ The overlay does seven things.
   image's own binaries need. See
   [Data directories and users](#data-directories-and-users).
 - **Hands the data volume to the model user**, through the init container
-  below - again, only where the model is not root.
+  below. A root model gets one too, with `0:0`.
 - **Ordering.** `depends_on`: the init container with
-  `condition: service_completed_successfully` (where there is one) and `chap`
+  `condition: service_completed_successfully` and `chap`
   with `condition: service_healthy`, so a model only starts once its volume is
   writable and chap-core can accept its registration. Without chap-core only
   the init container is waited for.
@@ -1934,8 +2021,8 @@ point, ownership included, so an image that never creates its data directory
 yields a root-owned volume the unprivileged model cannot write to, and chapkit
 dies on `sqlite3.OperationalError: unable to open database file`.
 
-Compose cannot `chown` a volume, so the overlay of a model that runs as an
-unprivileged account ships a one-shot `<service_id>-init` container (busybox,
+Compose cannot `chown` a volume, so every model overlay ships a one-shot
+`<service_id>-init` container (busybox,
 as root, `restart: "no"`) that chowns the mount point, recursively, to the
 model's **numeric** uid:gid before the model starts. Busybox resolves no `chapkit`
 account, which is why the numbers matter, and why the `user:` line above
@@ -1981,26 +2068,28 @@ What the marketplace images declare today:
 | Image | Data directory | User |
 | --- | --- | --- |
 | The simple multistep model | `/app/data` | `chap`, rendered as `1001:1001` |
-| The Rwanda BYM model | `/work/data` | `chapkit`, rendered as `1000:1000` |
-| GHRmodel | `/work/data` | `app`, probed as `10001:10001` |
-| Everything else | `/work/data` | `root` |
+| Rwanda BYM, MSTL + AutoARIMA, Timestral | `/work/data` | `chapkit`, rendered as `1000:1000` |
+| GHRmodel, Deep Auto Regressive | `/work/data` | `app`, rendered as `10001:10001` |
+| Auto-ARIMA and the two starters | `/work/data` | `root` |
 
 **An image that runs as root gets no `user:` line**; its init container is
 rendered like any other model's and chowns the volume to `0:0`. Three of the
-seven marketplace images end their Dockerfile on `USER root`, and forcing an
-unprivileged uid on one of them takes away a permission its own binaries need:
-the Rwanda BYM model up to 0.1.1 kept its INLA binaries root-owned and mode
-744, so every prediction failed with `inla.run: Permission denied`. That is
-why the image is asked rather than assumed: 0.1.2 rebuilt it to run as
-`chapkit`, and re-enabling the model is what picks that up. See
+nine marketplace images end their Dockerfile on `USER root`, and forcing an
+unprivileged uid on one of them can take away a permission its own binaries
+need. That is why the image is asked rather than assumed. See
 [`Permission denied` from a model's own binaries](./troubleshooting.md#permission-denied-from-a-models-own-binaries).
 
 The init container needs an account name as numbers: `chapkit` is uid/gid 1000
-and `chap` is 1001. GHRmodel's `app` is not one of them, so enabling it pulls
-the image once and asks it, exactly as `chap-devops models add` does. A `--user` that
+and `chap` is 1001. The `app` of GHRmodel and of Deep Auto Regressive is not one
+of them, so enabling such a model pulls the image once and asks it, exactly as `chap-devops models add` does. A `--user` that
 is already numeric is passed through, and a name nothing could resolve falls
-back to `1000:1000` with a warning from `chap-devops sync`. `--data-dir` and `--user` override everything above, for an image
-whose config says something the deployment has to contradict.
+back to `1000:1000` with a warning from `chap-devops sync`.
+
+`--data-dir` and `--user` override everything above, for an image whose config
+says something the deployment has to contradict. chap-devops keeps both values:
+a later `chap-devops models enable` without them does not change them, and
+`chap-devops update` does not either. To go back to the values of the image,
+run `chap-devops models disable <id>`, then `chap-devops models enable <id>`.
 
 `chap-devops doctor` re-checks each enabled model against the image on this machine
 and warns when the two have drifted apart, which is what a marketplace model
@@ -2012,9 +2101,10 @@ is added, and carries its answers in `.chap-devops/models-manual.yaml`. See
 
 ## The amd64 pin, and why
 
-Most model images are published for amd64 alone, as is chap-core itself. An
-arm64 host such as Apple silicon that asks for its own architecture fails with
-`no matching manifest for linux/arm64`. So the overlay pins
+Most model images are published for amd64 alone, as is the chap-core worker
+image. The `chap-core` image has an arm64 build from v2.7.0, but its compose
+file pins amd64. An arm64 host such as Apple silicon that asks for its own
+architecture fails with `no matching manifest for linux/arm64`. So the overlay pins
 `platform: linux/amd64`, and Docker runs the image under emulation.
 
 The pin is left out when the image has an arm64 build too:

@@ -152,6 +152,11 @@ fn report(ctx: &Ctx, api: &Api, answer: &Answer) -> Result<()> {
 
 /// The next step for a status code that has one.
 fn next_step(api: &Api, answer: &Answer) -> Option<String> {
+    if let Some(location) = &answer.transport.location {
+        return Some(format!(
+            "the answer points to {location}; send the request to that address"
+        ));
+    }
     match answer.status {
         401 if api.has_token() => Some(
             "chap-core did not accept the API token; `chap-devops auth show --reveal` prints the one \
