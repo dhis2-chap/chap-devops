@@ -637,3 +637,34 @@ fn a_restore_that_fails_at_a_file_keeps_the_database_password() {
     chap_in(&sandbox, &dir, &args).assert().success();
     assert_eq!(line(&read(&dir.join(".env"))), mine);
 }
+
+/// A paused OGS holds the writer lease of its store, and an OGS restored from
+/// that copy refuses to start. So it stops, before the first volume is read,
+/// and starts after the store was read.
+#[test]
+fn a_backup_stops_the_ogs_that_writes_to_the_store() {
+    let sandbox = Sandbox::new();
+    let dir = sandbox.project();
+    sandbox.init(&["--only", "ogs,s3"]).assert().success();
+    let fake = Fake::new(
+        "*' ps --format json'*) echo '{\"Service\":\"ogs\",\"State\":\"running\"}'; \
+         echo '{\"Service\":\"s3\",\"State\":\"running\"}';;\n'run --rm '*) echo data;;",
+    );
+    let out = sandbox.home.path().join("archives");
+    std::fs::create_dir_all(&out).unwrap();
+    let args = ["backup", "create", "--out", out.to_str().unwrap()];
+    fake.run(&sandbox, &dir, &args).assert().success();
+    let calls = fake.calls();
+    let at = |what: &str| {
+        calls
+            .find(what)
+            .unwrap_or_else(|| panic!("no {what}: {calls}"))
+    };
+    // The last call for a volume reads it; one before that asks its size.
+    let read = |volume: &str| calls.rfind(volume).expect("a read of the volume");
+    assert!(at(" stop ogs") < read("_ogs_data:"), "{calls}");
+    assert!(read("_s3_data:") < at(" start ogs"), "{calls}");
+    // Docker marks a paused store unhealthy, and compose then does not start OGS.
+    assert!(at(" start s3") < at(" start ogs"), "{calls}");
+    assert!(!calls.contains(" pause "), "{calls}");
+}

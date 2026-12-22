@@ -1445,7 +1445,8 @@ open_geo_service.storage.writer_lease.WriterLeaseHeld: server (pid 7 on a948ad68
 
 An earlier OGS held the lease and did not release it. This occurs when OGS
 did not stop normally, for example after a power loss, or when the store went
-away before OGS stopped. Make sure that no other OGS uses the same bucket or
+away before OGS stopped. It also occurs after a restore of a backup from
+chap-devops 0.128.0 or older. Make sure that no other OGS uses the same bucket or
 data folder. Then:
 
 1. Add `GEOSERVICE_TAKE_OVER_WRITER_LEASE=1` to `.env`.

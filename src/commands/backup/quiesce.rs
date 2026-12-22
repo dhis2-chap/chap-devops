@@ -184,7 +184,8 @@ fn joined(services: &BTreeSet<String>) -> String {
 enum Held {
     /// `docker compose pause`: the processes are frozen, the container stays.
     Paused,
-    /// `docker compose stop`, for a Docker with no pause.
+    /// `docker compose stop`, for a Docker with no pause, and for an OGS that
+    /// has to release its store first.
     Stopped,
 }
 
@@ -246,6 +247,28 @@ impl<'a> Quiesce<'a> {
                 },
             };
         }
+        Quiesce {
+            project,
+            service: service.to_string(),
+            held,
+            since: Instant::now(),
+        }
+    }
+
+    /// Stop the running `service`, for data that a pause would copy in a state
+    /// that the service refuses later.
+    pub(super) fn stop(running: &mut Running<'a>, service: &str) -> Quiesce<'a> {
+        let project = running.project;
+        let held = match compose_step(project, &["stop", service]) {
+            Ok(()) => Some(Held::Stopped),
+            Err(why) => {
+                running.warn(format!(
+                    "{service} could not be stopped, so its data is read while the service may be \
+                     writing to it: {why}"
+                ));
+                None
+            }
+        };
         Quiesce {
             project,
             service: service.to_string(),

@@ -55,6 +55,28 @@ pub fn requested() -> bool {
     REQUESTED.load(Ordering::SeqCst)
 }
 
+/// Wait until this process has noted the Ctrl-C that ended a child.
+///
+/// A terminal sends Ctrl-C to both, and the child can be gone before the
+/// handler here, which has a thread of its own, has run. Without the wait, the
+/// child looks like one that failed. `status` of another end waits for nothing.
+pub fn settle(status: std::process::ExitStatus) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        const SIGINT: i32 = 2;
+        let start = std::time::Instant::now();
+        while status.signal() == Some(SIGINT)
+            && !requested()
+            && start.elapsed() < std::time::Duration::from_secs(2)
+        {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = status;
+}
+
 /// Fail when Ctrl-C was pressed since [`install`]; `what` is what the command
 /// did not do.
 pub fn check(what: &str) -> Result<()> {

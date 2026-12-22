@@ -221,6 +221,13 @@ pub(super) fn capture_components(
         project.compose_project_name()
     };
 
+    // OGS keeps a writer lease in the store, with a digest of its own records. A
+    // paused OGS still holds it, and the copy of such a store has a lease that
+    // nobody releases: the restored OGS refuses to start. So OGS stops, and
+    // stays down until both volumes are read.
+    let store = project.state.components.s3.enabled;
+    let mut ogs: Option<Quiesce> = None;
+
     for part in parts {
         if crate::interrupt::requested() {
             break;
@@ -283,9 +290,20 @@ pub(super) fn capture_components(
         {
             running.warn(warning);
         }
-        let mut quiesce = Quiesce::hold(running, part.service, is_running);
+        let with_store = store && is_running && part.service == crate::compose::OGS_SERVICE;
+        // The store stops too, because docker marks a paused one unhealthy, and
+        // compose then refuses to start OGS.
+        let for_ogs = ogs.is_some() && is_running && part.service == crate::compose::S3_SERVICE;
+        let mut quiesce = match with_store || for_ogs {
+            true => Quiesce::stop(running, part.service),
+            false => Quiesce::hold(running, part.service, is_running),
+        };
         let read = backup::read_volume(&volume, &dest);
-        entry.quiesce = quiesce.let_go(running);
+        if with_store {
+            ogs = Some(quiesce);
+        } else {
+            entry.quiesce = quiesce.let_go(running);
+        }
         let piped = read?;
         if piped.code != 0 {
             let _ = std::fs::remove_file(&dest);
@@ -301,8 +319,25 @@ pub(super) fn capture_components(
         entry.size_bytes = backup::file_size(&dest);
         entry.path = Some(member);
         out.push(entry);
+        if part.service == crate::compose::S3_SERVICE {
+            start_ogs(&mut ogs, running, &mut out);
+        }
     }
+    start_ogs(&mut ogs, running, &mut out);
     Ok(out)
+}
+
+/// Start the OGS that was stopped for the copy of its store, and record for how
+/// long it was down.
+fn start_ogs(ogs: &mut Option<Quiesce>, running: &mut Running, out: &mut [ManifestComponent]) {
+    let Some(mut held) = ogs.take() else { return };
+    let note = held.let_go(running);
+    if let Some(entry) = out
+        .iter_mut()
+        .find(|entry| entry.service == crate::compose::OGS_SERVICE)
+    {
+        entry.quiesce = note;
+    }
 }
 
 /// Why there is no volume to read, and whether that fails the backup, from

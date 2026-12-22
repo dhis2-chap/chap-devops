@@ -102,6 +102,7 @@ pub fn child(extra: &[String]) -> std::result::Result<Child, String> {
         .stderr(std::process::Stdio::inherit())
         .output()
         .map_err(|e| format!("could not run `chap-devops bench` again: {e}"))?;
+    crate::interrupt::settle(out.status);
     match serde_json::from_slice::<Value>(&out.stdout) {
         Ok(value) => Ok(Child {
             value,

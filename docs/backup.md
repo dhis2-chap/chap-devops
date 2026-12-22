@@ -187,6 +187,11 @@ stopped and started instead (`stopped for 6.0 s`), and where neither works the
 read goes ahead with a warning. The database needs none of this: `pg_dump`
 reads one transactional snapshot, however busy chap-core is while it runs.
 
+**OGS with the object store stops instead.** OGS holds a writer lease in the
+store while it runs, and a copy with a held lease makes an OGS that refuses to
+start. So `backup create` stops `ogs` and `s3`, reads the data folder and the store,
+and starts them again. OGS does not answer until then.
+
 **A large volume means a long pause.** A paused service does not answer.
 Before chap-devops pauses a running model or component service for a volume of 1 GiB
 or more, it warns. The warning for a model ends with `` or use `--no-models` to
