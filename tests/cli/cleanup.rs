@@ -111,10 +111,15 @@ fn a_dry_run_lists_the_gone_deployments_free_volumes_and_deletes_nothing() {
 
     let calls = read(&log);
     assert!(!calls.contains("volume rm"), "{calls}");
+    // The deployment that still exists is listed, and nothing more.
     assert!(
-        !calls.contains(&kept),
-        "the kept deployment is never asked about: {calls}"
+        calls
+            .lines()
+            .filter(|call| call.contains(&kept))
+            .all(|call| call.starts_with("volume ls ")),
+        "{calls}"
     );
+    assert_eq!(doc["in_place"][0]["project"], kept.as_str(), "{doc}");
 }
 
 #[test]
@@ -169,6 +174,13 @@ fn cleanup_yes_deletes_the_leftovers_and_forgets_the_deployment() {
         "a volume a container mounts stays: {calls}"
     );
 
+    assert!(
+        !calls
+            .lines()
+            .any(|l| l.contains(" rm ") && l.contains(&kept)),
+        "nothing of a deployment that still exists goes: {calls}"
+    );
+
     let record = record(&sandbox);
     assert!(!record.contains(&gone), "{record}");
     assert!(record.contains(&kept), "{record}");
@@ -186,10 +198,22 @@ fn cleanup_yes_deletes_the_leftovers_and_forgets_the_deployment() {
         )
         .unwrap()
     };
-    assert_eq!(stdout(&["cleanup"]), "nothing to clean up\n");
+    // The volumes of a deployment that still exists stay, and the line names
+    // the command that deletes them.
+    let kept_line = "kept 2 volumes of 1 deployment that still exists; to delete the data of a \
+                     deployment, run `chap-devops down --volumes` in its directory\n";
+    assert_eq!(
+        stdout(&["cleanup"]),
+        format!("nothing to clean up\n{kept_line}")
+    );
     assert_eq!(
         stdout(&["-v", "cleanup"]),
-        "nothing to clean up\nhint: 1 recorded deployment is still in place\n"
+        format!(
+            "nothing to clean up\n{kept_line}\
+             hint: {kept} ({}): {kept}_ck_model_data, {kept}_busy_data\n\
+             hint: 1 recorded deployment is still in place\n",
+            sandbox.home.path().join("kept").display()
+        )
     );
 }
 
@@ -264,7 +288,9 @@ fn a_deleted_tree_is_cleaned_up_and_possible_unmounted_disks_make_one_warning() 
         .collect();
     assert!(gone.contains(&names[0].1.as_str()), "{doc}");
     assert_eq!(doc["kept"].as_array().unwrap().len(), 2, "{doc}");
-    assert!(!doc.to_string().contains(&format!("\"{kept}\"")), "{doc}");
+    for list in ["leftovers", "kept", "forgotten"] {
+        assert!(!doc[list].to_string().contains(&kept), "{list}: {doc}");
+    }
 
     let out = chap_with_docker(
         &sandbox,
