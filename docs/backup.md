@@ -163,13 +163,13 @@ backup paused until then. For the deployment above, a Ctrl-C while `dhis2` was
 paused gave:
 
 ```text
-error: stopped by Ctrl-C; no archive was written; chapkit-simple-multistep-model, dhis2 were paused for the backup and run again
+error: stopped by Ctrl-C; no archive was written; chapkit-simple-multistep-model, dhis2 were held for the backup and run again
 ```
 
 The command exits with code 130 and removes its staging directory.
 
 Only a second Ctrl-C, or a kill, leaves the service paused. A second Ctrl-C
-stops chap-devops at once, with no message. `chap-devops status` then shows the service as
+stops chap-devops at once, and says to run `chap-devops up`. `chap-devops status` then shows the service as
 `paused`, with a warning:
 
 ```text

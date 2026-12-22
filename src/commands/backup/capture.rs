@@ -174,6 +174,10 @@ pub(super) fn capture_models(
             running.warn(warning);
         }
         let mut quiesce = Quiesce::hold(running, &model.service_id, is_running);
+        if crate::interrupt::requested() {
+            quiesce.let_go(running);
+            break;
+        }
         let piped = docker::run_compose_piped(project, &args, None, Some(&dest));
         entry.quiesce = quiesce.let_go(running);
         let piped = piped?;
@@ -298,6 +302,10 @@ pub(super) fn capture_components(
             true => Quiesce::stop(running, part.service),
             false => Quiesce::hold(running, part.service, is_running),
         };
+        if crate::interrupt::requested() {
+            entry.quiesce = quiesce.let_go(running);
+            break;
+        }
         let read = backup::read_volume(&volume, &dest);
         if with_store {
             ogs = Some(quiesce);

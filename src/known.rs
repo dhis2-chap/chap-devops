@@ -26,7 +26,12 @@ pub fn load() -> BTreeMap<String, PathBuf> {
     load_from(&file())
 }
 
-fn load_from(path: &Path) -> BTreeMap<String, PathBuf> {
+/// The file with the other directories that used a recorded name.
+fn others_file() -> PathBuf {
+    crate::paths::data_dir().join("deployments-shared.yaml")
+}
+
+fn load_from<T: serde::de::DeserializeOwned + Default>(path: &Path) -> T {
     std::fs::read_to_string(path)
         .ok()
         .and_then(|text| yaml_serde::from_str(&text).ok())
@@ -46,11 +51,13 @@ pub fn record(project: &Project) {
     };
     let dir = std::path::absolute(&project.dir).unwrap_or_else(|_| project.dir.clone());
     let path = file();
-    let mut known = load_from(&path);
+    let mut known: BTreeMap<String, PathBuf> = load_from(&path);
     if known.get(&name) == Some(&dir) {
         return;
     }
-    known.insert(name, dir);
+    if let Some(before) = known.insert(name.clone(), dir) {
+        record_other(&name, &before);
+    }
     // Best effort: the record only helps `top` and `cleanup` find the
     // deployment later, so a failure is a trace line, not an error.
     if let Err(err) = write(&path, &known) {
@@ -61,10 +68,50 @@ pub fn record(project: &Project) {
     }
 }
 
+/// Record that the deployment in `dir` uses the volumes of `name` too: a
+/// directory that another one with the same name replaced in the record, or the
+/// chap-admin directory of `init --adopt`. `cleanup` keeps the volumes while
+/// any of them is there.
+pub fn record_other(name: &str, dir: &Path) {
+    if cfg!(test) {
+        return;
+    }
+    let path = others_file();
+    let dir = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let mut others: BTreeMap<String, Vec<PathBuf>> = load_from(&path);
+    let dirs = others.entry(name.to_string()).or_default();
+    if dirs.contains(&dir) {
+        return;
+    }
+    dirs.push(dir);
+    if let Err(err) = write(&path, &others) {
+        crate::output::verbose(&format!(
+            "could not record this deployment in {}: {err:#}",
+            path.display()
+        ));
+    }
+}
+
+/// The first of `others` that may still use the volumes of `name`: every one
+/// that is not proven to be gone.
+fn still_used_by<'a>(name: &str, others: &'a [PathBuf]) -> Option<&'a Path> {
+    others
+        .iter()
+        .find(|dir| absence(name, dir).is_err())
+        .map(PathBuf::as_path)
+}
+
 /// Drop these projects from the record: what `chap-devops cleanup` took away.
 pub fn forget(names: &[String]) -> crate::error::Result<()> {
+    let path = others_file();
+    let mut others: BTreeMap<String, Vec<PathBuf>> = load_from(&path);
+    let before = others.len();
+    others.retain(|name, _| !names.contains(name));
+    if others.len() != before {
+        write(&path, &others)?;
+    }
     let path = file();
-    let mut known = load_from(&path);
+    let mut known: BTreeMap<String, PathBuf> = load_from(&path);
     let before = known.len();
     known.retain(|name, _| !names.contains(name));
     if known.len() == before {
@@ -101,6 +148,14 @@ pub fn presence(name: &str, dir: &Path) -> Presence {
         Ok(evidence) => evidence,
         Err(other) => return other,
     };
+    let others: BTreeMap<String, Vec<PathBuf>> = load_from(&others_file());
+    if let Some(other) = still_used_by(name, others.get(name).map_or(&[], Vec::as_slice)) {
+        return Presence::Unsure(format!(
+            "{} used the same volumes and may still need them; remove them with `docker volume \
+             rm` once you are sure",
+            other.display()
+        ));
+    }
     match moved_to(name, dir) {
         Some(now) => Presence::Unsure(format!(
             "it is in {} now; `chap-devops -C {} sync` records that",
@@ -146,6 +201,13 @@ fn absence(name: &str, dir: &Path) -> Result<String, Presence> {
             link.display()
         )));
     }
+    if can_be_a_mount_point(dir) {
+        return Err(Presence::Unmounted(format!(
+            "{} is missing, and a disk can mount there; mount it, or remove its volumes with \
+             `docker volume rm` once you are sure",
+            dir.display()
+        )));
+    }
     match dir.parent() {
         Some(parent) if parent.exists() && !is_empty(parent) => Ok(format!(
             "the directory is missing, and {} is still there",
@@ -181,6 +243,19 @@ const MOUNT_ROOTS: [&str; 6] = [
 
 fn under_a_mount_root(dir: &Path) -> bool {
     MOUNT_ROOTS.iter().any(|root| dir.starts_with(root))
+}
+
+/// Whether a disk can mount at `dir` itself: a deployment at the top of a disk.
+/// Its parent holds the other disks, so the parent proves nothing. Linux
+/// desktops mount at `/media/USER/DISK`, and any disk can mount at `/data`.
+fn can_be_a_mount_point(dir: &Path) -> bool {
+    let Some(parent) = dir.parent() else {
+        return true;
+    };
+    let per_user = |path: &Path| path == Path::new("/media") || path == Path::new("/run/media");
+    parent.parent().is_none()
+        || MOUNT_ROOTS.iter().any(|root| parent == Path::new(root))
+        || parent.parent().is_some_and(per_user)
 }
 
 /// The nearest directory above `dir` that is there.
@@ -296,7 +371,7 @@ pub fn shared_name_line(name: &str, other: &Path) -> String {
 
 /// Write the record through a temporary file of this process's own, so two
 /// chap-devops saving at once cannot rename each other's half-written file.
-fn write(path: &Path, known: &BTreeMap<String, PathBuf>) -> crate::error::Result<()> {
+fn write<T: serde::Serialize>(path: &Path, known: &T) -> crate::error::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| anyhow::anyhow!("creating {}: {e}", parent.display()))?;

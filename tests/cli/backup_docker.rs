@@ -662,9 +662,52 @@ fn a_backup_stops_the_ogs_that_writes_to_the_store() {
     };
     // The last call for a volume reads it; one before that asks its size.
     let read = |volume: &str| calls.rfind(volume).expect("a read of the volume");
-    assert!(at(" stop ogs") < read("_ogs_data:"), "{calls}");
+    assert!(
+        at(" stop --timeout 120 ogs") < read("_ogs_data:"),
+        "{calls}"
+    );
     assert!(read("_s3_data:") < at(" start ogs"), "{calls}");
     // Docker marks a paused store unhealthy, and compose then does not start OGS.
     assert!(at(" start s3") < at(" start ogs"), "{calls}");
     assert!(!calls.contains(" pause "), "{calls}");
+}
+
+/// The credentials of a volume stay with the volume: a restore keeps this
+/// deployment's S3 keys while its store is here, and takes the archive's when
+/// there is no volume that needs others.
+#[test]
+fn a_restore_keeps_the_s3_keys_only_for_a_store_that_is_here() {
+    let keys = |dir: &Path| -> Vec<String> {
+        read(&dir.join(".env"))
+            .lines()
+            .filter(|line| line.starts_with("S3_") || line.starts_with("DHIS2_DB_PASSWORD"))
+            .map(str::to_string)
+            .collect()
+    };
+    for (volume, kept) in [
+        ("*) ;;", true),
+        ("*) echo 'no such volume' >&2; exit 1;;", false),
+    ] {
+        let from = Sandbox::new();
+        from.init(&["--only", "ogs,s3,dhis2"]).assert().success();
+        let theirs = keys(&from.project());
+        let out = from.home.path().join("backup.tar.gz");
+        let out = out.to_str().unwrap();
+        chap_in(
+            &from,
+            &from.project(),
+            &["backup", "create", "--no-components", "--out", out],
+        )
+        .assert()
+        .success();
+
+        let to = Sandbox::new();
+        to.init(&["--only", "ogs,s3,dhis2"]).assert().success();
+        let ours = keys(&to.project());
+        assert_eq!(ours.len(), 3, "{ours:?}");
+        let fake = Fake::new(&format!("'volume inspect '{volume}"));
+        let args = ["backup", "restore", out, "--files-only", "--yes"];
+        fake.run(&to, &to.project(), &args).assert().success();
+        assert_eq!(keys(&to.project()), if kept { ours } else { theirs });
+    }
 }

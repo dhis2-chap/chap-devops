@@ -351,11 +351,11 @@ fn a_stopped_backup_names_what_it_paused() {
     );
     assert_eq!(
         interrupted(&owned(&["dhis2"]), &[]).to_string(),
-        "stopped by Ctrl-C; no archive was written; dhis2 was paused for the backup and runs again"
+        "stopped by Ctrl-C; no archive was written; dhis2 was held for the backup and runs again"
     );
     assert_eq!(
         interrupted(&owned(&["ogs"]), &owned(&["dhis2"])).to_string(),
-        "stopped by Ctrl-C; no archive was written; ogs was paused for the backup and runs \
+        "stopped by Ctrl-C; no archive was written; ogs was held for the backup and runs \
          again; dhis2 could not be started again; run `chap-devops up` to resume it"
     );
 }

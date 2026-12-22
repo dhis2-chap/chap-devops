@@ -92,6 +92,9 @@ fn settle_dump_version(
     }))
 }
 
+/// Where `--fresh-env` keeps the `.env` it replaces.
+const FRESH_ENV_COPY: &str = ".env.before-fresh-env";
+
 /// Create compose.yml, compose.marketplace.yml, the model overlays, .env and
 /// the `.chap-devops/` directory in the target directory.
 ///
@@ -392,11 +395,14 @@ pub(crate) fn create(ctx: &Ctx, args: &InitArgs, report_it: bool) -> Result<()> 
 
     if env == EnvAction::Written {
         if env_exists {
-            crate::output::warn(
-                "--fresh-env rewrote .env with a new POSTGRES_PASSWORD; a database volume \
-                 from an earlier `chap-devops up` still holds the old one - drop it with \
-                 `chap-devops down --volumes` or change the role with ALTER USER",
-            );
+            let old = std::fs::read(&env_path)
+                .map_err(|e| anyhow::anyhow!("reading {}: {e}", env_path.display()))?;
+            let copy = crate::dotenv::keep_copy(&dir, FRESH_ENV_COPY, &old)?;
+            crate::output::warn(&format!(
+                "--fresh-env wrote a new `.env`, with new credentials for each database and the \
+                 S3 store; volumes that exist open only with the old ones, which are in `{copy}`: \
+                 copy those lines back, or remove the data with `chap-devops down --volumes`"
+            ));
         }
         crate::dotenv::write(
             &env_path,

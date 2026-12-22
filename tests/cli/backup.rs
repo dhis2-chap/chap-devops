@@ -645,7 +645,7 @@ fn ctrl_c_during_a_backup_unpauses_the_model_and_removes_the_stage() {
     .assert()
     .code(130)
     .stderr(predicates::str::contains(
-        "stopped by Ctrl-C; no archive was written; chapkit-ewars-model was paused for the \
+        "stopped by Ctrl-C; no archive was written; chapkit-ewars-model was held for the \
          backup and runs again",
     ));
     let calls = read(&log);

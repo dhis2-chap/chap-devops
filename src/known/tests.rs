@@ -8,7 +8,7 @@ fn a_record_round_trips_and_forgets_by_name() {
     known.insert("demo-1a2b3c".to_string(), PathBuf::from("/srv/demo"));
     known.insert("hello-4d5e6f".to_string(), PathBuf::from("/srv/hello"));
     write(&path, &known).unwrap();
-    assert_eq!(load_from(&path), known);
+    assert_eq!(load_from::<BTreeMap<String, PathBuf>>(&path), known);
 
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(!text.contains('#'), "keys only: {text}");
@@ -18,9 +18,9 @@ fn a_record_round_trips_and_forgets_by_name() {
 fn an_unreadable_record_is_an_empty_one() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("deployments.yaml");
-    assert!(load_from(&path).is_empty());
+    assert!(load_from::<BTreeMap<String, PathBuf>>(&path).is_empty());
     std::fs::write(&path, "[not, a, map").unwrap();
-    assert!(load_from(&path).is_empty());
+    assert!(load_from::<BTreeMap<String, PathBuf>>(&path).is_empty());
 }
 
 #[test]
@@ -243,4 +243,44 @@ fn another_directory_with_the_same_name_is_found_once() {
         )),
         "{line}"
     );
+}
+
+/// Two directories used one name, and the record keeps the last one. The
+/// volumes stay while the other one can still need them.
+#[test]
+fn another_directory_with_the_name_keeps_the_volumes() {
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::write(temp.path().join("notes.txt"), "").unwrap();
+    let prod = temp.path().join("prod");
+    let gone = temp.path().join("gone");
+    let old = temp.path().join("chap-admin");
+    let name = "demo-1a2b3c";
+    assert_eq!(still_used_by(name, std::slice::from_ref(&gone)), None);
+    deployment_in(&prod, name);
+    assert_eq!(
+        still_used_by(name, &[gone.clone(), prod.clone()]),
+        Some(prod.as_path())
+    );
+    // A deployment that chap-devops did not write has no name to compare.
+    std::fs::create_dir(&old).unwrap();
+    assert_eq!(
+        still_used_by(name, &[gone, old.clone()]),
+        Some(old.as_path())
+    );
+}
+
+/// `/Volumes` always holds the system disk, so it says nothing about a
+/// deployment at the top of another disk.
+#[test]
+fn the_top_of_a_disk_is_no_proof() {
+    for dir in [
+        "/Volumes/Chap",
+        "/mnt/chap",
+        "/media/user/chap",
+        "/run/media/user/chap",
+        "/data",
+    ] {
+        assert!(can_be_a_mount_point(Path::new(dir)), "{dir}");
+    }
+    assert!(!can_be_a_mount_point(Path::new("/home/user/chap")));
 }

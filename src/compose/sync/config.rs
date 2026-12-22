@@ -236,7 +236,7 @@ pub fn set_read_only(dir: &Path, read_only: bool) -> Result<Option<KeyEdit>> {
     if matches!(edit, KeyEdit::Unchanged | KeyEdit::Kept) {
         return Ok(Some(edit));
     }
-    std::fs::write(&path, out).map_err(|e| anyhow::anyhow!("writing {}: {e}", path.display()))?;
+    replace_file(&path, &out)?;
     Ok(Some(edit))
 }
 
@@ -304,7 +304,7 @@ pub(super) fn ensure_storage_key(project: &Project, check: bool) -> Result<Optio
     if check {
         return Ok(Some(path));
     }
-    std::fs::write(&path, out).map_err(|e| anyhow::anyhow!("writing {}: {e}", path.display()))?;
+    replace_file(&path, &out)?;
     Ok(Some(path))
 }
 
@@ -358,6 +358,22 @@ pub(super) fn ensure_plugins_key(project: &Project, check: bool) -> Result<Optio
         return Ok(Some(path));
     }
     let (out, _) = set_config_key(&body, OGS_PLUGINS_KEY, OGS_PLUGINS_TARGET, &[]);
-    std::fs::write(&path, out).map_err(|e| anyhow::anyhow!("writing {}: {e}", path.display()))?;
+    replace_file(&path, &out)?;
     Ok(Some(path))
+}
+/// Replace a file of the operator through a temporary file beside it, so a full
+/// disk or a stop part-way leaves the old one. The file mode stays, and a
+/// symbolic link stays a link.
+fn replace_file(path: &Path, body: &str) -> Result<()> {
+    let real = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let name = real.file_name().unwrap_or_default().to_string_lossy();
+    let tmp = real.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
+    let written = std::fs::write(&tmp, body)
+        .and_then(|()| std::fs::metadata(&real))
+        .and_then(|meta| std::fs::set_permissions(&tmp, meta.permissions()))
+        .and_then(|()| std::fs::rename(&tmp, &real));
+    written.map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        anyhow::anyhow!("writing {}: {e}", path.display())
+    })
 }

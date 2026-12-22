@@ -1013,11 +1013,9 @@ fn status_reports_every_enabled_component() {
     sandbox.components(&["enable", "s3"]).assert().success();
 
     // Nothing is running, so this exits non-zero; the document is the point.
-    let out = sandbox
-        .chap()
-        .arg("-C")
-        .arg(sandbox.project())
-        .args(["status", "--json", "--timeout", "1"])
+    let (_fake, bin) = docker_running_services(&[]);
+    let args = ["status", "--json", "--timeout", "1"];
+    let out = chap_with_docker(&sandbox, &sandbox.project(), &bin, &args)
         .assert()
         .get_output()
         .stdout
@@ -1062,11 +1060,9 @@ fn status_does_not_call_a_component_up_because_something_else_answers_its_port()
         .assert()
         .success();
 
-    let out = sandbox
-        .chap()
-        .arg("-C")
-        .arg(sandbox.project())
-        .args(["status", "--json", "--timeout", "5"])
+    let (_fake, bin) = docker_running_services(&[]);
+    let args = ["status", "--json", "--timeout", "5"];
+    let out = chap_with_docker(&sandbox, &sandbox.project(), &bin, &args)
         .assert()
         .get_output()
         .stdout
@@ -1259,9 +1255,8 @@ fn enable_chap_core_names_the_api_port() {
     assert!(!text.contains("publishes no host port"), "{text}");
 }
 
-/// The volumes of chap-core are declared in `compose.yml`, so after a disable
-/// `chap-devops down --volumes` does not reach them: the hint names the way that
-/// does.
+/// `down --volumes` removes every volume of the deployment, also the kept ones
+/// of a disabled chap-core, so the hint does not say that they are safe.
 #[test]
 fn disable_chap_core_names_a_way_to_remove_its_volumes() {
     let sandbox = Sandbox::new();
@@ -1279,8 +1274,8 @@ fn disable_chap_core_names_a_way_to_remove_its_volumes() {
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(
         text.contains(
-            "hint: kept the volumes of chap-core; to remove them, run `chap-devops components enable \
-             chap-core`, then `chap-devops down --volumes`"
+            "hint: kept the volumes of chap-core; `chap-devops down --volumes` removes them, with \
+             every other volume of this deployment"
         ),
         "{text}"
     );

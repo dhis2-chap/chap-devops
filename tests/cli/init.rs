@@ -537,13 +537,15 @@ fn fresh_env_rewrites_the_env_file_and_warns() {
         .init(&["--models", "chapkit_ewars_model", "--force", "--fresh-env"])
         .assert()
         .success()
-        .stderr(predicates::str::contains("POSTGRES_PASSWORD"))
+        .stderr(predicates::str::contains("`.env.before-fresh-env`"))
         .stderr(predicates::str::contains("chap-devops down --volumes"))
         .get_output()
         .stdout
         .clone();
     let stdout = String::from_utf8(out).expect("utf-8 stdout");
     assert!(!stdout.contains("kept .env"), "{stdout}");
+    // The only place that still has the credentials of the volumes.
+    assert_eq!(read(&dir.join(".env.before-fresh-env")), before);
 
     let after = read(&dir.join(".env"));
     assert_ne!(

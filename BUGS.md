@@ -18,6 +18,22 @@ bug that is fixed leaves the file.
 - Fix: give the unstable build a pre-release version, such as
   `7.9.1-dev.20261217.d4c86b3`, in the build of the `latest` job.
 
+### The jobs list shows a 12-hour time without AM or PM
+
+- Seen: Modeling App 7.9.0, DHIS2 2.42.7.1, chap-core v2.9.0, 2026-12-22.
+- An evaluation that started at 19:11 local time shows `22-12-2026 07:11` in
+  **Jobs**. The API gives `2026-12-22T18:11:11+00:00`, which is correct.
+- Fix: format the time with 24 hours (`HH:mm`), not with 12 (`hh:mm`).
+
+### A new evaluation starts with the monthly configuration on weekly data
+
+- Seen: Modeling App 7.9.0, MSTL + AutoARIMA 0.2.0, a weekly dataset,
+  2026-12-22.
+- The model has the configurations `monthly`, `weekly` and
+  `weekly_missing_as_zero`. The app selects `monthly` for a weekly dataset, and
+  **Start evaluation** accepts it with no message.
+- Fix: select a configuration of the period type of the dataset first, or warn.
+
 ### A prediction setup stops when its model gets a new version
 
 - Seen: Modeling App 7.9.0, DHIS2 2.42.7.1, chap-core v2.9.0, 2026-12-22, with
@@ -66,37 +82,6 @@ bug that is fixed leaves the file.
   event loop. The times above are from before that change.
 - Fix: compute the plot data once per backtest and store it; send the
   Modeling App the data for one panel, not the whole set.
-
-### Deleting a large backtest or dataset runs past the worker timeout and deletes nothing
-
-- Seen: chap-core v2.7.0 (`ghcr.io/dhis2-chap/chap-core:latest` on
-  2026-11-10), a deployment of its own, with `chap-devops bench --write
-  --model seasonal_median --locations 300 --periods 156 --backtests 8`.
-- The 8 backtests and the 4 backtests of the baselines had 25,200 forecasts
-  each, 302,400 rows in all. `DELETE /v1/crud/backtests?ids=22,...,33`
-  stopped with `WORKER TIMEOUT (pid:26)` and `Worker (pid:26) was sent
-  SIGABRT!` in the log, the client got `Peer disconnected`, and every
-  backtest was still there. The dataset could then not be deleted (409).
-  While the delete ran, the one API worker answered nothing else.
-- The dataset of that run (300 locations, 156 weeks, 4 features: 187,200
-  observations) does the same: `DELETE /v1/crud/datasets/4` ended with
-  `WORKER TIMEOUT (pid:574)`, and the dataset is still there.
-  `DataSet.observations` also has `cascade_delete=True`.
-- `delete_backtest` and `delete_backtest_batch` (`rest_api/v1/routers/crud.py`)
-  call `session.delete(backtest)`, and the dataset delete does the same with
-  its dataset. `Backtest.forecasts` has
-  `cascade_delete=True`, so SQLAlchemy loads every forecast row into memory
-  and deletes them one at a time.
-- From v2.8.0 the handlers do not block the event loop, so the worker timeout
-  likely does not occur now (not run). `master` deletes the observations of a
-  dataset with one statement (#992). A backtest still loads and deletes each
-  forecast row.
-- Fix: delete the children with one statement each (`delete(BacktestForecast)
-  .where(BacktestForecast.backtest_id.in_(ids))`, the same for the metrics);
-  or set `passive_deletes=True` with `ON DELETE CASCADE` on the foreign keys.
-  chap-devops now deletes one backtest per
-  request, which keeps each request smaller, but one backtest of this size
-  still takes a long time.
 
 ### `facet-coords` of the sample bias plots takes 0.2 to 22 s to answer `{}`
 
@@ -340,17 +325,6 @@ bug that is fixed leaves the file.
 - Fix: one convention for all models. The deployment sets the thread count in
   an environment variable, a config option can change it, and the default is
   1. Put it in the model templates and the docs for model developers.
-
-### `auto_regressive_weekly` needs `population`, but does not say so
-
-- Seen: configured model `auto_regressive_weekly` (weekly_ar_model
-  `ede034ac`), chap-core `master` as above, 2026-11-06.
-- `GET /v1/crud/configured-models` lists no required covariates for it, so
-  chap-core takes a dataset without `population`. The job then sets up its
-  environment, trains, and fails after 5 min 38 s with `KeyError:
-  'population'` (100 locations, 520 weeks).
-- Fix: declare `population` as a required covariate of the model, so chap-core
-  and the Modeling App refuse the data at once.
 
 ### `chapkit_simple_multistep_model` trains on one core and needs 12 GiB at 2000 locations
 

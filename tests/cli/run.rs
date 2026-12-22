@@ -508,7 +508,7 @@ fn ctrl_c_in_the_foreground_stops_the_model_and_keeps_its_data() {
 fn the_foreground_names_the_group_in_the_commands_it_gives() {
     let sandbox = Sandbox::new();
     let (_temp, bin, _log) = docker_pressing_ctrl_c_at("logs");
-    let run = |bin: &Path| {
+    let run = |bin: &Path, code: i32| {
         let args = [
             "run",
             "chapkit_ewars_model",
@@ -519,16 +519,16 @@ fn the_foreground_names_the_group_in_the_commands_it_gives() {
         ];
         chap_with_docker(&sandbox, sandbox.home.path(), bin, &args)
             .assert()
-            .success()
+            .code(code)
     };
-    run(&bin).stderr(predicates::str::contains(
+    run(&bin, 0).stderr(predicates::str::contains(
         "`chap-devops run chapkit_ewars_model --group demo` starts it again with it",
     ));
 
     // The log command needs the directory of the group.
     let (_temp, bin) = docker_script("*' logs '*) exit 1;;");
     let dir = data(&sandbox).join("run").join("demo");
-    run(&bin)
+    run(&bin, 1)
         .stderr(predicates::str::contains(format!(
             "`chap-devops -C {} logs chapkit-ewars-model` shows its log",
             dir.display()
@@ -733,7 +733,7 @@ fn a_log_follow_that_fails_leaves_the_model_running() {
         &["run", "chapkit_ewars_model", "--no-wait", "--attach"],
     )
     .assert()
-    .success()
+    .code(1)
     .stderr(predicates::str::contains(
         "following the log of chapkit-ewars-model failed (exit 1)",
     ))

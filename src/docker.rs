@@ -102,6 +102,16 @@ pub fn compose_args(project: &Project) -> Vec<String> {
     args
 }
 
+/// The compose project name of this deployment, for the environment of each
+/// `docker compose`. A `COMPOSE_PROJECT_NAME` in the shell or in `.env` wins over
+/// the `name:` of the compose file, and then the containers have other volumes
+/// than the ones that a backup or a `--purge` names.
+fn name_env(project: &Project) -> Option<(&'static str, &str)> {
+    project
+        .compose_project()
+        .map(|name| ("COMPOSE_PROJECT_NAME", name))
+}
+
 /// Whether compose is told to print no progress: when the output is not a
 /// terminal and `-vv` was not given.
 pub(crate) fn quiet_progress(terminal: bool, verbose: bool) -> bool {
@@ -134,6 +144,7 @@ pub fn run_compose(project: &Project, extra: &[String]) -> Result<i32> {
     let status = Command::new("docker")
         .args(&args)
         .current_dir(&project.dir)
+        .envs(name_env(project))
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
@@ -184,6 +195,7 @@ pub fn run_compose_teed_with(
     let mut child = Command::new("docker")
         .args(&args)
         .current_dir(&project.dir)
+        .envs(name_env(project))
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())
         .stderr(Stdio::piped())
@@ -238,7 +250,10 @@ fn compose_query(project: &Project, extra: &[&str]) -> std::result::Result<Strin
     let query = extra.join(" ");
     let limit = deadline::query_limit();
     let mut command = Command::new("docker");
-    command.args(&args).current_dir(&project.dir);
+    command
+        .args(&args)
+        .current_dir(&project.dir)
+        .envs(name_env(project));
     let answer = deadline::output_within(&mut command, limit)
         .map_err(|e| QueryFailure::unusable(&query, &e))?;
     let refused = |failure: QueryFailure| {
@@ -316,6 +331,7 @@ pub fn compose_output_with(
     let out = Command::new("docker")
         .args(&args)
         .current_dir(&project.dir)
+        .envs(name_env(project))
         .stdin(Stdio::null())
         .output()
         .map_err(|e| spawn_error(&e))?;
@@ -353,7 +369,9 @@ pub fn run_compose_piped(
 
     trace_command(&args);
     let mut cmd = Command::new("docker");
-    cmd.args(&args).current_dir(&project.dir);
+    cmd.args(&args)
+        .current_dir(&project.dir)
+        .envs(name_env(project));
     match stdin {
         Some(path) => {
             let file = std::fs::File::open(path)

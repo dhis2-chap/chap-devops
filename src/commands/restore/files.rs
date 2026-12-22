@@ -5,7 +5,7 @@ use super::RestoreReport;
 use crate::backup::{self, ENV_BACKUP_FILE, FILES_MEMBER, RestorePlan, Stage};
 use crate::cli::RestoreArgs;
 use crate::commands::Ctx;
-use crate::components::COMPONENTS_FILE;
+use crate::components::{COMPONENTS_FILE, Component};
 use crate::compose::sync;
 use crate::error::Result;
 use crate::project::{
@@ -84,7 +84,21 @@ pub(super) fn restore_files(
         let mut kept = Vec::new();
         if !adopting {
             kept.extend_from_slice(backup::CHAP_DB_CREDENTIALS);
-            kept.extend_from_slice(dhis2_credentials_kept(dhis2_db));
+            // Only for a volume that is here. Without one, the archive's values are
+            // the ones that the new volume gets.
+            if volume_is_here(
+                project,
+                crate::compose::render::DHIS2_DB_VOLUME,
+                Component::Dhis2,
+            ) {
+                kept.extend_from_slice(dhis2_credentials_kept(dhis2_db));
+            }
+            let store = crate::compose::render::S3_VOLUME;
+            if !report.plan.components.iter().any(|c| c.volume == store)
+                && volume_is_here(project, store, Component::S3)
+            {
+                kept.extend_from_slice(backup::S3_CREDENTIALS);
+            }
         }
         // In the stage and before the first copy: a restore that stops
         // part-way is run again, and that run reads the credentials to keep
@@ -171,28 +185,10 @@ fn read_env(path: &Path) -> Result<Option<Vec<u8>>> {
     }
 }
 
-/// Keep `body`, the `.env` that is about to be replaced, and give back the
-/// name of the copy: [`ENV_BACKUP_FILE`], then the same name with `-2`, `-3`,
-/// ... at the end. A copy that is there already is never replaced, because it
-/// can be the only place that still has the first `.env`.
+/// Keep `body`, the `.env` that is about to be replaced, as
+/// [`ENV_BACKUP_FILE`]. See [`crate::dotenv::keep_copy`].
 fn keep_env(dir: &Path, body: &[u8]) -> Result<String> {
-    let mut n = 1;
-    loop {
-        let name = match n {
-            1 => ENV_BACKUP_FILE.to_string(),
-            n => format!("{ENV_BACKUP_FILE}-{n}"),
-        };
-        let path = dir.join(&name);
-        match std::fs::symlink_metadata(&path) {
-            Ok(_) if std::fs::read(&path).is_ok_and(|kept| kept == body) => return Ok(name),
-            Ok(_) => n += 1,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                crate::dotenv::write(&path, body)?;
-                return Ok(name);
-            }
-            Err(e) => return Err(anyhow::anyhow!("reading {}: {e}", path.display())),
-        }
-    }
+    crate::dotenv::keep_copy(dir, ENV_BACKUP_FILE, body)
 }
 
 /// The `.chap-devops/` state files a deployment may or may not have: each one read
@@ -290,6 +286,15 @@ fn write_staged(path: &Path, body: &str, value: &yaml_serde::Value) -> Result<()
 
 #[cfg(test)]
 mod tests;
+
+/// Whether this deployment has the named volume. A docker that does not answer
+/// has not said so: then the volume of an enabled component counts as here.
+fn volume_is_here(project: &Project, volume: &str, component: Component) -> bool {
+    project
+        .prefixed_volume(volume)
+        .and_then(|name| crate::docker::volume_found(&name))
+        .unwrap_or_else(|| project.state.components.is_enabled(component))
+}
 
 /// How a restore brings the DHIS2 database back, from its plan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

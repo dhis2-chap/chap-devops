@@ -228,6 +228,23 @@ fn volumes_in_place() -> Vec<InPlace> {
 fn remove(report: &mut CleanupReport) {
     let mut done = report.findings.forgotten.clone();
     for leftover in &report.findings.leftovers {
+        // Asked again: the question can wait for minutes, and it tells the reader
+        // to run `sync` in a deployment that moved.
+        let dir = crate::known::load()
+            .remove(&leftover.project)
+            .unwrap_or_else(|| leftover.dir.clone());
+        if !matches!(
+            crate::known::presence(&leftover.project, &dir),
+            crate::known::Presence::Gone(_)
+        ) {
+            for volume in &leftover.volumes {
+                report.refused.push(Refusal {
+                    volume: volume.clone(),
+                    why: format!("the deployment in {} may still use it", dir.display()),
+                });
+            }
+            continue;
+        }
         let mut all_gone = leftover.held.is_empty();
         for volume in &leftover.volumes {
             match docker::remove_volume(volume) {

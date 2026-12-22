@@ -32,12 +32,11 @@ pub(super) fn follow(ctx: &Ctx, report: &RunReport, purge: bool) -> Result<()> {
     // A follow that failed at once says nothing about the model, so it is
     // neither "stopped by itself" nor stopped by this command.
     if code != 0 && !crate::interrupt::requested() {
-        output::warn(&format!(
+        return Err(anyhow::anyhow!(
             "following the log of {service} failed (exit {code}), so {id} was left as it is; {}, \
              and `chap-devops stop {id}{group}` stops it",
             logs_hint(&report.project_dir, service)
         ));
-        return Ok(());
     }
 
     if report.was_running {
@@ -47,9 +46,7 @@ pub(super) fn follow(ctx: &Ctx, report: &RunReport, purge: bool) -> Result<()> {
         ));
         return Ok(());
     }
-    if !crate::interrupt::requested() {
-        output::notice(&format!("{service} stopped by itself; its log is above"));
-    }
+    let by_itself = !crate::interrupt::requested();
     match stop_in(ctx, &report.project_dir, id, purge) {
         Ok(_) if purge => {
             output::notice(&format!("stopped {id}, and removed its data"));
@@ -58,11 +55,18 @@ pub(super) fn follow(ctx: &Ctx, report: &RunReport, purge: bool) -> Result<()> {
         Ok(_) => output::notice(&format!(
             "stopped {id}; its data stays, and `chap-devops run {id}{group}` starts it again with it"
         )),
-        Err(err) => output::warn(&format!(
-            "{id} did not stop: {err:#}; `chap-devops stop {id}{group}` stops it"
-        )),
+        Err(err) => {
+            return Err(anyhow::anyhow!(
+                "{id} did not stop: {err:#}; `chap-devops stop {id}{group}` stops it"
+            ));
+        }
     }
-    Ok(())
+    match by_itself {
+        true => Err(anyhow::anyhow!(
+            "{service} stopped by itself; its log is above"
+        )),
+        false => Ok(()),
+    }
 }
 
 /// After a `--rm` stop: take the group away when it holds no model now, the

@@ -213,11 +213,9 @@ fn status_json_carries_the_dhis2_row_on_a_dhis2_only_deployment() {
         .assert()
         .success();
 
-    let out = sandbox
-        .chap()
-        .arg("-C")
-        .arg(&dir)
-        .args(["status", "--json", "--timeout", "2"])
+    let (_fake, bin) = docker_running_services(&[]);
+    let args = ["status", "--json", "--timeout", "2"];
+    let out = chap_with_docker(&sandbox, &dir, &bin, &args)
         .assert()
         .get_output()
         .stdout

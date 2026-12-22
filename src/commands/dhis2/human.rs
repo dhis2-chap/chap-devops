@@ -181,20 +181,22 @@ pub(super) fn report_summary(report: &Dhis2Report, lines: &mut Report) {
 
 /// Print the report of a run, then end on the step that failed.
 ///
-/// Under `--json` stdout has one document, so the error is a warning in it.
+/// Under `--json` stdout has one document, so the error is in it.
 pub(super) fn report_then_fail(
     ctx: &Ctx,
     report: &Dhis2Report,
     failed: Option<anyhow::Error>,
 ) -> Result<()> {
-    ctx.out.report(report, |lines| {
-        report_summary(report, lines);
-        if ctx.out.json
-            && let Some(err) = &failed
-        {
-            lines.warning(format!("{err:#}"));
-        }
-    })?;
+    let mut value = serde_json::to_value(report)?;
+    let outcome = match &failed {
+        Some(err) => crate::output::error_value(err),
+        None => serde_json::json!({ "ok": true }),
+    };
+    if let (Some(value), serde_json::Value::Object(outcome)) = (value.as_object_mut(), outcome) {
+        value.extend(outcome);
+    }
+    ctx.out
+        .report(&value, |lines| report_summary(report, lines))?;
     match failed {
         Some(err) if ctx.out.json => std::process::exit(crate::exit_code(&err)),
         Some(err) => Err(err),

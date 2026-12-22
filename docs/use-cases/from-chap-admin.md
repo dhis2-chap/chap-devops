@@ -84,8 +84,8 @@ deployment. `chap-devops up --wait` configures the models in chap-core, as
 | `chap-admin install NAME --image IMAGE --accept-risk` | `chap-devops models add IMAGE --id NAME --yes`, then `chap-devops up --wait` |
 | `chap-admin update ID` | `chap-devops models enable ID --channel stable`, then `chap-devops up --wait` |
 | `chap-admin update-all` | `chap-devops update`, then `chap-devops up --wait` |
-| `chap-admin uninstall ID` | `chap-devops models disable ID --retire`, then `chap-devops up`, which removes its container |
-| `chap-admin uninstall ID --delete-data` | `chap-devops models disable ID --retire --purge`, then `chap-devops up` |
+| `chap-admin uninstall ID` | `chap-devops models disable ID --retire` |
+| `chap-admin uninstall ID --delete-data` | `chap-devops models disable ID --retire --purge` |
 | `--platform linux/amd64` | Not needed: chap-devops selects the platform for each model, `linux/amd64` or the platform of the host. |
 | `--url`, `--token` | Not needed: the deployment knows its chap-core and its token. For a chap-core outside the deployment, use `chap-devops init --chap-core-url`. |
 | `--compose-file` | Not needed: the deployment knows its compose files. |

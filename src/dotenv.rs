@@ -345,6 +345,30 @@ pub fn write(
     })
 }
 
+/// Keep `body`, the `.env` in `dir` that is about to be replaced, and give back
+/// the name of the copy: `base`, then the same name with `-2`, `-3`, ... at the
+/// end. A copy that is there already is never replaced, because it can be the
+/// only place that still has the first `.env`.
+pub fn keep_copy(dir: &std::path::Path, base: &str, body: &[u8]) -> crate::error::Result<String> {
+    let mut n = 1;
+    loop {
+        let name = match n {
+            1 => base.to_string(),
+            n => format!("{base}-{n}"),
+        };
+        let path = dir.join(&name);
+        match std::fs::symlink_metadata(&path) {
+            Ok(_) if std::fs::read(&path).is_ok_and(|kept| kept == body) => return Ok(name),
+            Ok(_) => n += 1,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                write(&path, body)?;
+                return Ok(name);
+            }
+            Err(e) => return Err(anyhow::anyhow!("reading {}: {e}", path.display())),
+        }
+    }
+}
+
 /// Make an existing `.env` readable by its owner only, as [`write`] creates
 /// it: for one a restore copied in, or one made by hand. Best-effort; a file
 /// that is not there is left alone.

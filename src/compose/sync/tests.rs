@@ -1428,3 +1428,30 @@ fn only_ogs_releases_up_to_0_2_have_no_authentication() {
         assert!(!is_old(tag), "{tag}");
     }
 }
+
+/// The instance config can hold the operator's tokens: a change keeps the file
+/// mode and a symbolic link, and leaves no temporary file.
+#[cfg(unix)]
+#[test]
+fn a_changed_ogs_config_keeps_its_mode_and_its_link() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join(OGS_DIR);
+    std::fs::create_dir(&dir).unwrap();
+    let real = temp.path().join("shared.yaml");
+    std::fs::write(&real, "name: mine\n").unwrap();
+    std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o640)).unwrap();
+    let link = dir.join(OGS_CONFIG_FILE);
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+
+    super::config::set_read_only(temp.path(), true).unwrap();
+    assert!(link.is_symlink());
+    let body = std::fs::read_to_string(&real).unwrap();
+    assert!(
+        body.contains("name: mine") && body.contains("authentication"),
+        "{body}"
+    );
+    let mode = std::fs::metadata(&real).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o640);
+    assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 2);
+}

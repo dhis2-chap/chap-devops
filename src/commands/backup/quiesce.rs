@@ -179,6 +179,17 @@ fn joined(services: &BTreeSet<String>) -> String {
     names.join(", ")
 }
 
+/// How long a service that is stopped for the copy has to end by itself.
+const STOP_LIMIT_SECONDS: &str = "120";
+
+/// Whether docker killed the stopped `service`, because it did not end in time.
+fn was_killed(project: &Project, service: &str) -> bool {
+    docker::all_containers(project)
+        .unwrap_or_default()
+        .iter()
+        .any(|c| c.service == service && c.status.starts_with("Exited (137)"))
+}
+
 /// How a service was held still while its data volume was read.
 #[derive(Debug, Clone, Copy)]
 enum Held {
@@ -259,8 +270,27 @@ impl<'a> Quiesce<'a> {
     /// that the service refuses later.
     pub(super) fn stop(running: &mut Running<'a>, service: &str) -> Quiesce<'a> {
         let project = running.project;
-        let held = match compose_step(project, &["stop", service]) {
-            Ok(()) => Some(Held::Stopped),
+        // OGS ends its current work before it releases the store, and compose
+        // kills it after 10 s without this.
+        let stop = ["stop", "--timeout", STOP_LIMIT_SECONDS, service];
+        let mut stopped = compose_step(project, &stop);
+        if stopped.is_err() && interrupt::requested() {
+            // Ctrl-C ends the compose command, but docker goes on with the stop. So
+            // wait for its end, to know that a start after it stays.
+            stopped = compose_step(project, &stop);
+        }
+        let held = match stopped {
+            Ok(()) => {
+                if was_killed(project, service) {
+                    running.warn(format!(
+                        "{service} did not stop in {STOP_LIMIT_SECONDS} s and docker killed it, \
+                         so it can refuse to start, here and after a restore; if `chap-devops logs \
+                         {service}` says `holds the writer lease`, follow \
+                         `docs/troubleshooting.md`"
+                    ));
+                }
+                Some(Held::Stopped)
+            }
             Err(why) => {
                 running.warn(format!(
                     "{service} could not be stopped, so its data is read while the service may be \
@@ -280,6 +310,16 @@ impl<'a> Quiesce<'a> {
     /// [`Quiesce::release`], and a note in `running` of whether the service
     /// runs again: what a run that Ctrl-C stopped reports.
     pub(super) fn let_go(&mut self, running: &mut Running) -> Option<String> {
+        if matches!(self.held, Some(Held::Stopped))
+            && docker::running_containers(self.project)
+                .is_some_and(|up| docker::running_of(&up).contains(self.service.as_str()))
+        {
+            running.warn(format!(
+                "another command started {} while its data was read, so the copy can be damaged; \
+                 run `chap-devops backup create` again",
+                self.service
+            ));
+        }
         let (note, stuck) = self.release()?;
         match stuck {
             Some(why) => {

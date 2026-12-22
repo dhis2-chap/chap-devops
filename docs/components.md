@@ -172,9 +172,9 @@ hint: `chap-devops status` shows what runs now
 `dhis2_db` and `dhis2_dump`, each prefixed with the compose project name. A
 component is not limited to one volume, so every one it declares is named on a
 line of its own - `dhis2_dump` included, which is a download cache rather than
-data but is still a name someone would otherwise have to find by hand. Naming
-them is the whole point: the compose file that declared the volume has just been
-removed, so `chap-devops down --volumes` no longer reaches it. A volume docker does
+data but is still a name someone would otherwise have to find by hand.
+`chap-devops down --volumes` also removes a kept volume, with all the other data of
+the deployment. A volume docker does
 not have - the component was never started - is not named, since nothing was
 kept. `--purge` removes them
 with the component, after the containers, and
@@ -227,9 +227,9 @@ are stopped and removed while the compose file that names them is still on disk
 - a service whose definition has just been deleted cannot be stopped by name
 afterwards, and one left running would hold its host port against a deployment
 that no longer asks for it. What it keeps is its data volume, on the same terms
-[`disable` keeps one](#the-data-volume): nothing declares it any more, so
-`chap-devops down --volumes` no longer reaches it and `docker volume rm <name>` or
-`chap-devops components disable <name> --purge` is what removes it. The `ogs/`
+[`disable` keeps one](#the-data-volume): `docker volume rm <name>` or
+`chap-devops components disable <name> --purge` removes only this one, and
+`chap-devops down --volumes` removes it with all the other data. The `ogs/`
 directory is yours and is never touched.
 
 `.env` is kept as it always is, so the database password, the API token and any

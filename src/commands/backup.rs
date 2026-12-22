@@ -60,8 +60,14 @@ pub fn run(ctx: &Ctx, args: &BackupCreateArgs) -> Result<()> {
     lock.name_holder("`chap-devops backup create`");
     let out = destination(&project, args.out.as_deref())?;
     crate::interrupt::install();
+    crate::interrupt::set_left_behind(Some(
+        "a service can still be paused or stopped for the backup; run `chap-devops up` to start it \
+         again"
+            .to_string(),
+    ));
     let mut running = Running::new(&project);
     let result = create(ctx, &project, &out, &mut running, args);
+    crate::interrupt::set_left_behind(None);
     if result.is_err() && crate::interrupt::requested() {
         return Err(interrupted(&running.resumed, &running.stuck));
     }
@@ -77,11 +83,11 @@ fn interrupted(resumed: &[String], stuck: &[String]) -> anyhow::Error {
     match resumed.len() {
         0 => {}
         1 => said.push(format!(
-            "{} was paused for the backup and runs again",
+            "{} was held for the backup and runs again",
             resumed.join(", ")
         )),
         _ => said.push(format!(
-            "{} were paused for the backup and run again",
+            "{} were held for the backup and run again",
             resumed.join(", ")
         )),
     }

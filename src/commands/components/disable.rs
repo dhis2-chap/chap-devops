@@ -12,9 +12,8 @@ use crate::project::Project;
 /// Turn a component off and remove what `sync` rendered for it.
 ///
 /// The component's data volumes are kept, exactly as a disabled model's volume
-/// is, and each of them named: once the compose file is gone nothing else
-/// declares them, so `chap-devops down --volumes` no longer reaches them. `--purge`
-/// removes them with the component.
+/// is, and each of them named. `--purge` removes them with the component, and
+/// `chap-devops down --volumes` removes them with everything else.
 pub fn disable(ctx: &Ctx, args: &ComponentsDisableArgs) -> Result<()> {
     let component = Component::from_name(&args.name)?;
     let (mut project, _lock) = ctx.project_mut()?;
@@ -105,8 +104,6 @@ pub fn disable(ctx: &Ctx, args: &ComponentsDisableArgs) -> Result<()> {
         .partition(|note| crate::commands::docker::did_not_go(note));
     notes.extend(notes_of(NoteLevel::Info, done));
     notes.extend(notes_of(NoteLevel::Warning, failed));
-    // Its volumes are declared in `compose.yml`, which is gone from the file
-    // list now, so `chap-devops down --volumes` does not reach them any more.
     if component == Component::ChapCore && before.chap_core.enabled {
         notes.push(Note::hint(CORE_VOLUMES_KEPT));
     }
@@ -148,9 +145,8 @@ pub fn disable(ctx: &Ctx, args: &ComponentsDisableArgs) -> Result<()> {
 }
 
 /// What a disable of this deployment's own chap-core says about its volumes.
-pub(super) const CORE_VOLUMES_KEPT: &str = "kept the volumes of chap-core; to remove them, run \
-     `chap-devops components enable chap-core`, then `chap-devops down --volumes`, which removes every \
-     volume of this deployment";
+pub(super) const CORE_VOLUMES_KEPT: &str = "kept the volumes of chap-core; `chap-devops down --volumes` \
+     removes them, with every other volume of this deployment";
 
 /// Why `components disable chap-core --purge` is refused.
 ///

@@ -5,6 +5,7 @@ services:
 {{ labels }}    restart: unless-stopped
     image: {{ image }}:${ {{- tag_var }}:-{{ image_tag }}}
     init: true
+    stop_grace_period: 2m
     expose:
       - "{{ container_port }}"
 {% if host_port is not none %}

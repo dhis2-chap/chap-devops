@@ -548,7 +548,13 @@ fn the_chap_cli_answers_from_the_real_image() {
     let sandbox = Sandbox::new();
     let work = workdir(&sandbox);
     // No arguments: chap's own help, not the help of chap-devops's options.
-    chap_in(&sandbox, &work, &["chap", "--tag", "v2.3.1"])
+    // Not `chap_in`, whose `--offline` refuses to pull the image.
+    assert_cmd::Command::cargo_bin("chap-devops")
+        .expect("the chap-devops binary is built")
+        .env("CHAP_DEVOPS_CACHE_DIR", sandbox.cache.path())
+        .env("CHAP_DEVOPS_DATA_DIR", sandbox.cache.path().join("data"))
+        .current_dir(&work)
+        .args(["chap", "--tag", "v2.9.0"])
         .assert()
         .success()
         .stdout(predicates::str::contains("plot-backtest"));

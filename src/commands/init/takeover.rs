@@ -100,6 +100,9 @@ pub(super) fn finish_adoption(
         }
     }
     adopt::copy_model_data(adoption, project, &mut lines);
+    // The old directory uses the same database volume. Without this record,
+    // `cleanup` takes that volume for a leftover when the new one is deleted.
+    crate::known::record_other(&adoption.project, &adoption.dir);
     lines
 }
 

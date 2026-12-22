@@ -65,10 +65,9 @@ under this deployment's name - with how much the OGS data volume holds next to
 it, when that can be measured - asks before removing them and ends with the
 ones that are gone, by name. `-y` (`--yes`) is how a script says it meant it, and is
 required where there is nothing to ask at - a stdin that is not a terminal, or
-`--json` - rather than the question being skipped. Compose removes the volumes
-its files still declare, so a volume left over from a disabled model survives;
-`chap-devops doctor` finds those, and `chap-devops models disable <id> --purge` removes
-them. There is no `-v` for this: `-v` is the global `--verbose` flag, so a `-v`
+`--json` - rather than the question being skipped. A volume left over from a
+disabled model or component goes too. `chap-devops doctor` finds those, and
+`chap-devops models disable <id> --purge` removes only the one of that model. There is no `-v` for this: `-v` is the global `--verbose` flag, so a `-v`
 that reaches the passthrough (`chap-devops down -- -v`) is refused and told to use
 `--volumes`, rather than being passed on to compose or quietly dropped.
 

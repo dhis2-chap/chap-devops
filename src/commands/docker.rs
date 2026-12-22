@@ -73,8 +73,10 @@ pub fn run(ctx: &Ctx, cmd: &DockerCmd) -> Result<()> {
         // Compose answers an empty file list with `no service selected` and a
         // failure, which says nothing about what to do; this does.
         if nothing_to_start(&project) {
-            let value = serde_json::json!({ "running": [], "started": [] });
-            return ctx.out.report(&value, |lines| {
+            let value = serde_json::json!({
+                "api_url": null, "running": [], "started": [], "models": [],
+            });
+            return ctx.out.report_ok(&value, |lines| {
                 lines.info(NOTHING_TO_START);
             });
         }
@@ -158,6 +160,12 @@ pub fn run(ctx: &Ctx, cmd: &DockerCmd) -> Result<()> {
     }
 
     let args = args_for(cmd, Shell::detect(ctx.out.json));
+    // A backup or a restore that runs now has services stopped for their data.
+    // `up` can pull for minutes, so it does not wait for one here.
+    let restarting = match cmd {
+        DockerCmd::Restart(_) => Some(crate::project::StateLock::acquire(&project.dir)?),
+        _ => None,
+    };
     // `up -d` and `restart` are the two that can end on "dependency failed to
     // start", and compose says which container that was on stderr and nowhere
     // else, so those two are run with stderr read as it goes. The rest keep
@@ -175,6 +183,7 @@ pub fn run(ctx: &Ctx, cmd: &DockerCmd) -> Result<()> {
     } else {
         docker::run_compose(&project, &args)?
     };
+    drop(restarting);
     if code != 0 {
         return Err(docker_failed(code, unasked));
     }
@@ -313,6 +322,16 @@ fn docker_failed(code: i32, unasked: Option<docker::QueryFailure>) -> anyhow::Er
     }
 }
 
+/// End a wrapper that has nothing to act on: a line and exit code 1, or the one
+/// error document of `--json`.
+fn nothing_to_do(ctx: &Ctx, message: &str) -> Result<Pre> {
+    if ctx.out.json {
+        return Err(anyhow::anyhow!("{message}"));
+    }
+    note(ctx, message);
+    Ok(Pre::Skip(1))
+}
+
 /// Ask docker what there is before running the wrapper, and answer for it
 /// when the command it would run has nothing to print.
 ///
@@ -330,8 +349,7 @@ fn prepare(ctx: &Ctx, project: &Project, cmd: &DockerCmd) -> Result<Pre> {
                 Err(why) => return Ok(Pre::run_blind(why)),
             };
             if containers.is_empty() {
-                note(ctx, &nothing_running(&ctx.out));
-                return Ok(Pre::Skip(1));
+                return nothing_to_do(ctx, &nothing_running(&ctx.out));
             }
             reject_unknown_services(project, &args.services)?;
             // A service that has never started has no log, and compose then
@@ -339,10 +357,11 @@ fn prepare(ctx: &Ctx, project: &Project, cmd: &DockerCmd) -> Result<Pre> {
             // that was named has a log to print.
             let absent = absent_services(&args.services, &containers);
             if !absent.is_empty() {
-                note(ctx, &ctx.out.backticks(&no_container_message(&absent)));
+                let message = ctx.out.backticks(&no_container_message(&absent));
                 if absent.len() == args.services.len() {
-                    return Ok(Pre::Skip(1));
+                    return nothing_to_do(ctx, &message);
                 }
+                note(ctx, &message);
             }
             Ok(Pre::run(Vec::new()))
         }
@@ -354,8 +373,7 @@ fn prepare(ctx: &Ctx, project: &Project, cmd: &DockerCmd) -> Result<Pre> {
                 Err(why) => return Ok(Pre::run_blind(why)),
             };
             if before.is_empty() {
-                note(ctx, &not_running(&ctx.out));
-                return Ok(Pre::Skip(1));
+                return nothing_to_do(ctx, &not_running(&ctx.out));
             }
             reject_unknown_services(project, &args.services)?;
             Ok(Pre::run(before))

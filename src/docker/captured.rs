@@ -49,6 +49,7 @@ pub fn compose_captured(
     let mut child = Command::new("docker")
         .args(&args)
         .current_dir(&project.dir)
+        .envs(super::name_env(project))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

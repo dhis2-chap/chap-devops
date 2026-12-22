@@ -70,10 +70,9 @@ line, for example
 The disable stops the model containers too, so run `chap-devops up` to start the
 models again without chap-core.
 
-chap-core's own volumes are kept either way. While chap-core is enabled,
-`chap-devops down --volumes` removes them. After the disable it does not, because
-the deployment no longer has the compose file that names them. To remove them,
-run `chap-devops components enable chap-core` first, then `chap-devops down --volumes`.
+The disable keeps the volumes of chap-core, with its database.
+`chap-devops down --volumes` removes them, before and after the disable, with every
+other volume of this deployment.
 
 It worked when `chap-devops status` shows the new pieces: chap-core `up` and the
 models `registered` after adding chap-core, or each model `up` on its own port

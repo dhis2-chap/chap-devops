@@ -274,12 +274,14 @@ fn run_attached_with_rm_removes_the_group_it_emptied() {
         ],
     )
     .assert()
-    .success()
+    // It ended with no Ctrl-C, so the run failed.
+    .code(1)
     .get_output()
     .clone();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("stopped chapkit_ewars_model, and removed its data"),
+        stderr.contains("chapkit-ewars-model stopped by itself")
+            && stderr.contains("stopped chapkit_ewars_model, and removed its data"),
         "{stderr}"
     );
     assert!(stderr.contains("removed group trial"), "{stderr}");

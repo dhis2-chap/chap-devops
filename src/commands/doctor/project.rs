@@ -269,9 +269,8 @@ pub fn volume_verdict(
 
 /// What to do about the leftover volumes the check found.
 ///
-/// `down --volumes` is not among the answers on purpose: it only removes the
-/// volumes the compose files still declare, which is exactly the set these are
-/// not in.
+/// `down --volumes` is not among the answers on purpose: it also removes the
+/// data that is in use.
 const LEFTOVER_FIX: &str = "remove each with `chap-devops models disable <id> --purge` or `chap-devops components disable <name> \
      --purge`, or `docker volume rm <name>`; keep them to have the data back when the model or \
      component is enabled again";

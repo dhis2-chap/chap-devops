@@ -1026,8 +1026,8 @@ happens only when two deployments record the same name; see
 [the compose project name](./concepts.md#the-compose-project-name).
 
 **`init --fresh-env`.** It rotates the PostgreSQL password on purpose, and the
-existing volume was created with the old one.
-
+existing volume was created with the old one. The old `.env` is in
+`.env.before-fresh-env`: copy its `POSTGRES_PASSWORD` back to keep the data.
 
 Either way: drop the volume and start over,
 

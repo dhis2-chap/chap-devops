@@ -205,8 +205,9 @@ and its data behind under the old one.
 `chap-devops status --json`, `chap-devops doctor` and the closing line of `chap-devops down` all
 name the project.
 
-`COMPOSE_PROJECT_NAME` in the environment still wins over the `name:` key, as
-it does for any compose project.
+chap-devops always uses the recorded name, also when `COMPOSE_PROJECT_NAME` is set
+in the shell or in `.env`. A `docker compose` that you run yourself follows
+that variable.
 
 ## Container labels
 
@@ -315,8 +316,10 @@ values the rendered compose file already defaults to. Every generated value ther
 is written once and never rewritten, for the same reason the database password
 is: the volume was created with them.
 
-`init --fresh-env` is the explicit override: it renders a new `.env` with a new
-password, so an existing volume has to be dropped with
+`init --fresh-env` is the explicit override: it renders a new `.env` with new
+credentials for chap-core's database, DHIS2 and the S3 store. Volumes that exist
+open only with the old ones. The old file stays as `.env.before-fresh-env`, so
+copy those lines back, or drop the volumes with
 
 ```sh
 chap-devops down --volumes

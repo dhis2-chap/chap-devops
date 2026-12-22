@@ -380,8 +380,8 @@ chap-devops run chapkit_simple_multistep_model
 ```
 
 It worked when the last lines say `running chapkit_simple_multistep_model on
-http://localhost:5001 (answered in ...)` and name the `chap-devops stop` that stops
-it. With `-a`, chap-devops stays in the foreground and shows the model's log, and
+http://localhost:5001 (answered in ...)`. `chap-devops stop
+chapkit_simple_multistep_model` stops it. With `-a`, chap-devops stays in the foreground and shows the model's log, and
 Ctrl-C stops the model. The model's API is at that URL, and its documentation at `/docs` under it.
 It is reachable from this machine only. A first run pulls the image, which can
 take several minutes; the command waits for it. Other models: `chap-devops models
@@ -709,7 +709,9 @@ chap-devops dhis2 use http://localhost:8080 --chap-url http://localhost:8700
 chap-devops dhis2 connect
 ```
 
-If it runs in Docker, it reaches Chap through `host.docker.internal`:
+If it runs in Docker, it reaches Chap through `host.docker.internal`. On Linux,
+first give the DHIS2 service `extra_hosts: ["host.docker.internal:host-gateway"]`
+in its own compose file, and start it again:
 
 ```sh
 chap-devops init mychap --models chapkit_simple_multistep_model

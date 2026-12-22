@@ -124,6 +124,9 @@ pub fn token(ctx: &Ctx, _args: &crate::cli::AuthTokenArgs) -> Result<()> {
     // `init --no-env` has no file, which is the same answer as a deployment
     // with the line commented out.
     let token = auth::token_in(&project.dir);
+    if token.is_none() && ctx.out.json {
+        return Err(anyhow::anyhow!("{NO_TOKEN}"));
+    }
     let value = serde_json::json!({ "token": token });
     ctx.out.emit(&value, || token.clone().unwrap_or_default())?;
     if token.is_none() {

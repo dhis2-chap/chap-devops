@@ -276,7 +276,7 @@ impl Dhis2Spec {
             seed_password: components.dhis2_seed_source().is_some()
                 && components.dhis2.seed_password,
             seed_bytes: None,
-            host_gateway: components.chap_core_external.is_some(),
+            host_gateway: true,
             group: None,
         }
     }

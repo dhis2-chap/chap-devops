@@ -146,15 +146,11 @@ fn dhis2_connect_reports_and_records_what_it_did_before_analytics_failed() {
     assert_eq!(report["route"]["verified"], true, "{report}");
     assert_eq!(report["record"], "recorded", "{report}");
     assert!(report["analytics"].is_null(), "{report}");
+    assert_eq!(report["ok"], false, "{report}");
     assert!(
-        report["messages"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|line| line["level"] == "warning"
-                && line["text"]
-                    .as_str()
-                    .is_some_and(|text| text.contains("out of disk"))),
+        report["error"]
+            .as_str()
+            .is_some_and(|text| text.contains("out of disk")),
         "{report}"
     );
     connect.assert().failure();

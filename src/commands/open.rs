@@ -408,6 +408,16 @@ fn say(report: &OpenReport, lines: &mut Report) {
              to see when it does",
             report.name
         )),
+        (Running::External, Some(true)) if report.name != "dhis2" => lines.hint(format!(
+            "the external {} answered at that address; `chap-devops status` reports the rest of \
+             this deployment",
+            report.name
+        )),
+        (Running::External, _) if report.name != "dhis2" => lines.warning(format!(
+            "the external {} did not answer at that address; make sure that it is up, or record \
+             its URL again with `chap-devops components enable {} --url URL`",
+            report.name, report.name
+        )),
         (Running::External, Some(true)) => lines.hint(
             "the external DHIS2 recorded by `chap-devops dhis2 use` answered at that address; \
              `chap-devops dhis2 show` says whether Chap is connected to it",
