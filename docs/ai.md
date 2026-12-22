@@ -516,7 +516,7 @@ the project lists the files.
 
 After a change, raise `version` in `main.py` (or in `MLproject`) first:
 chap-core stores each version only once. Then commit, build the image again
-with the same `docker build` line, and run `chap-devops restart` and the
+with the same `docker build` line, and run `chap-devops up --wait` and the
 `chap-devops models test` line in the `mychap` folder. If the test says
 `is stored from revision`, the version was not raised.
 
