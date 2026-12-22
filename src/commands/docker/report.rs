@@ -7,9 +7,10 @@ use super::down::{
 };
 use crate::cli::DockerCmd;
 use crate::commands::Ctx;
-use crate::components::{Components, dhis2_connect_hint};
+use crate::components::{Component, Components, dhis2_connect_hint};
 use crate::docker;
 use crate::error::Result;
+use crate::open::{Openable, resolve};
 use crate::output::{Out, Report};
 use crate::project::Project;
 
@@ -129,10 +130,14 @@ pub(super) fn report_what_changed(
 ///
 /// `waited` is set after `--wait`, which has already checked what the hint
 /// about `chap-devops status` would send the reader to check.
+///
+/// `links` are the [`web_links`] to print under what started; none after
+/// `--wait`, whose table has the addresses.
 pub fn up_lines(
     before: &[docker::Container],
     after: &[docker::Container],
     components: &Components,
+    links: &[(String, String)],
     waited: bool,
     lines: &mut Report,
 ) {
@@ -154,11 +159,59 @@ pub fn up_lines(
             }
         }
     }
+    link_lines(links, lines);
     if !waited {
         lines.hint(AFTER_UP);
     }
     if components.dhis2_needs_connecting() {
         lines.info(dhis2_connect_hint(false));
+    }
+}
+
+/// The pages of the running services that a browser on this machine can open,
+/// by name: the addresses `chap-devops open` uses.
+///
+/// A model is here only when it publishes a host port. Through chap-core it
+/// answers only after it registers, and `up` returns before that.
+pub fn web_links(after: &[docker::Container], project: &Project) -> Vec<(String, String)> {
+    let running = docker::running_of(after);
+    let components = &project.state.components;
+    let mut links: Vec<(String, String)> = [
+        (Component::ChapCore, crate::compose::API_SERVICE),
+        (Component::Dhis2, crate::compose::DHIS2_SERVICE),
+        (Component::Ogs, crate::compose::OGS_SERVICE),
+    ]
+    .into_iter()
+    .filter(|(_, service)| running.contains(*service))
+    .filter_map(
+        |(component, _)| match resolve(component, components, &project.api_base()) {
+            Openable::Url { url, .. } => Some((component.name().to_string(), url)),
+            _ => None,
+        },
+    )
+    .collect();
+    links.extend(
+        project
+            .state
+            .models
+            .values()
+            .filter(|model| running.contains(&model.service_id))
+            .filter_map(|model| {
+                let port = model.host_port?;
+                Some((
+                    model.service_id.clone(),
+                    format!("http://localhost:{port}/docs"),
+                ))
+            }),
+    );
+    links
+}
+
+/// One line per link of [`web_links`], in the columns `up --wait` uses.
+fn link_lines(links: &[(String, String)], lines: &mut Report) {
+    let width = links.iter().map(|(name, _)| name.len()).max().unwrap_or(0);
+    for (name, url) in links {
+        lines.info(format!("  {name:width$}  {url}"));
     }
 }
 

@@ -52,6 +52,7 @@ this one:
 stopping d242 (/home/me/d242) to free its ports; `chap-devops -C /home/me/d242 up` starts it again
 ...
 started dhis2, dhis2-db
+  dhis2  http://localhost:8780
 ```
 
 chap-devops deletes nothing. `chap-devops up` in the other directory starts it again, with

@@ -90,6 +90,7 @@ chap-devops up
 ...
  Container mychap-dabd2e-chapkit-simple-multistep-model-1 Started
 started chap, chapkit-simple-multistep-model, postgres, redis, worker
+  chap-core  http://localhost:8700/docs
 ```
 
 The first `up` on a machine pulls the images: about 6 GB to download and
@@ -100,8 +101,9 @@ starts in seconds.
 
 `up` renders the compose files from `.chap-devops/` first, then checks that every
 host port Chap is about to publish is free, then calls
-`docker compose up -d`. The last line names the services it started; a
-recreated container counts as started. With `-v`, a hint also names the
+`docker compose up -d`. The last lines name the services it started and
+give a link to each page a browser can open. A recreated container counts as
+started. A page loads only when its service answers. With `-v`, a hint also names the
 services it left alone.
 
 `up` returns when compose has started the containers, not when chap-core

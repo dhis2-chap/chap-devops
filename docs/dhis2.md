@@ -698,10 +698,12 @@ reporting no problem, and the Modeling App unable to reach Chap at all.
 
 So the two commands that report on a running deployment say it again, and go on
 saying it until a connect has been recorded. `chap-devops up` closes with it, under
-the line it always ends on:
+the services and their links:
 
 ```text
 already running: chap, chapkit-simple-multistep-model, dhis2, dhis2-db, postgres, redis, worker
+  chap-core  http://localhost:8700/docs
+  dhis2      http://localhost:8780
 chap-devops has not connected this DHIS2 to Chap; run `chap-devops dhis2 connect` once DHIS2 answers
 ```
 

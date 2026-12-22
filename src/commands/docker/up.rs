@@ -1,7 +1,7 @@
 //! The end of a detached `chap-devops up`: the wait for `--wait`, and what
 //! started and where it answers.
 
-use super::report::{configure_next, up_lines};
+use super::report::{configure_next, up_lines, web_links};
 use super::{edited_config_warnings, note, previous, wait};
 use crate::commands::Ctx;
 use crate::docker;
@@ -42,11 +42,17 @@ pub(super) fn finish_up(
         .map(|configured| previous::settle(ctx, project, configured))
         .unwrap_or_default();
     let project = &*project;
+    // `--wait` ends with a table that has the addresses.
+    let links = match &readiness {
+        Some(_) => Vec::new(),
+        None => web_links(&after, project),
+    };
     let build = |lines: &mut Report| {
         up_lines(
             before,
             &after,
             &project.state.components,
+            &links,
             readiness.is_some(),
             lines,
         );
