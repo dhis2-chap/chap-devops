@@ -1559,7 +1559,8 @@ With `-v`, a hint says where it pointed:
 
 `chap-devops dhis2 show` is the one to run first: it names each piece that is missing
 and changes nothing. If the app shows Chap but a model is missing from its
-model picker, run `chap-devops status`. If the model is `registered, not configured`,
+model picker, the dataset can miss a column that the model needs: look at **Not
+supported** on the dataset page. Then run `chap-devops status`. If the model is `registered, not configured`,
 run `chap-devops models configs sync`. If the route is right and the app still shows no figures,
 analytics has not been generated - `chap-devops dhis2 analytics`. If there is no Chap
 entry in DHIS2's apps menu at all, the app is not installed -

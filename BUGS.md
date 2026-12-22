@@ -18,33 +18,18 @@ bug that is fixed leaves the file.
 - Fix: give the unstable build a pre-release version, such as
   `7.6.2-dev.20261119.0c30f8d`, in the build of the `latest` job.
 
-### A copied evaluation shows `&#x2F;` in place of `/` in its name
+### A prediction setup stops when its model gets a new version
 
-- Seen: Modeling App 7.6.1, DHIS2 2.42.7.1, chap-core v2.8.0, 2026-11-24.
-- **Create new based on...** on the evaluation
-  `Multistep Laos dengue/chapkit-simple-multistep-model:monthly_climate` fills
-  the name of the copy with
-  `Multistep Laos dengue&#x2F;chapkit-simple-multistep-model:monthly_climate (Copy)`.
-  chap-core stores that text as the name, so the dashboard, **Compare** and
-  `chap-devops jobs` all show `&#x2F;`.
-- The app escapes the name as HTML when it copies it, and the field shows the
-  escaped text.
-- Fix: copy the name as text, without HTML escaping.
-
-### A new model on a copied evaluation clears the data mapping
-
-- Seen: Modeling App 7.3.2, DHIS2 2.42.7.1, chap-core `master` (2.6.0.dev0,
-  `sha256:ccbfaada86a0`), 2026-10-31. Still so in Modeling App 7.6.1, DHIS2
-  2.42.7.1, chap-core v2.8.0, 2026-11-24.
-- On a copy from **Create new based on...**, **Select model** with
-  `Simple Multistep Model (chapkit) [Monthly selfhistory]` shows
-  `0/1 data items mapped` and `Please map all model covariates to valid data
-  items`. **Start import** then starts no job.
-- The copy came from `[Monthly climate]`, which has the same target, so the
-  mapping of `Disease cases` could stay. The message also names covariates, and
-  this model has none: the item it needs is the target.
-- Fix: keep the mapping of each input that the new model also has, and name the
-  target in the message.
+- Seen: Modeling App 7.9.0, DHIS2 2.42.7.1, chap-core v2.9.0, 2026-12-22.
+- A setup was made from an evaluation of `my-model` 0.1.0, and a prediction ran.
+  Then `my-model` 0.2.0 registered. **Run prediction** on the setup now shows
+  `Cannot run prediction` and `Missing prediction setup details. Open the setup
+  configuration and ensure model, period type, training start, and data
+  mappings are configured.` A setup of a model with no new version still runs.
+- `GET /v1/crud/configured-models` lists only the configured model of 0.2.0, so
+  the app likely does not find the one that the setup names. The setup page
+  still shows version 0.1.0.
+- Fix: say that the model has a newer version, and offer to move the setup to it.
 
 ### An evaluation of about 570 org units or more shows `Unable to load data`
 

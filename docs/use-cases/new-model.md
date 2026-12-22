@@ -99,7 +99,7 @@ dengue-lags    pass      13s   crps 41.4  mae 41.4  rmse 43.2
 1 of 1 model passes
 ```
 
-The Modeling App shows `long` as a model to pick, next to `default`. See
+The Modeling App shows `long` under **Model configuration**, next to `default`. See
 [Configured models](../models.md#configured-models).
 
 ## After a change
