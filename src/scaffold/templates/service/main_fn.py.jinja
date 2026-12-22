@@ -133,7 +133,7 @@ runner: FunctionalModelRunner[{{ class_name }}Config] = FunctionalModelRunner(
 {% endif %}
 )
 
-# The service keeps its database in data/. In the image, data/ is a volume.
+# The service keeps its database in data/. In a deployment, data/ is a volume.
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite+aiosqlite:///data/chapkit.db")
 if DATABASE_URL.startswith("sqlite") and ":///" in DATABASE_URL:
     Path(DATABASE_URL.split("///")[1]).parent.mkdir(parents=True, exist_ok=True)

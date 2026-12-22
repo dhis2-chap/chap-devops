@@ -97,10 +97,15 @@ and picks the base image from them.
 
 chap-core stores each version of a model only once. Before you build again,
 raise the version: {% if is_mlproject %}`version` in `MLproject`{% else %}`version` in `main.py`{% endif %}. Then commit, build
-with the same `docker build` line, and run `chap-devops restart` in the deployment.
-`chap-devops models test {{ model_id }} --backtest` creates the configured model
-`default` of the new version, or `chap-devops models configs sync` does it without a
-test.
+with the same `docker build` line, and run this in the deployment:
+
+```sh
+chap-devops up --wait
+chap-devops models test {{ model_id }} --backtest
+```
+
+`chap-devops up --wait` returns when the new version is registered, and creates its
+configured model `default`.
 
 ## Options
 
