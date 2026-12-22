@@ -8,7 +8,7 @@
 Run [Chap](https://chap.dhis2.org) — and optionally DHIS2, forecasting models, and Open Geo Service — on your own machine with one command. `chap-devops` is a small binary that writes a Docker Compose deployment and manages it for you.
 
 > [!WARNING]
-> At this time, `chap-devops` is mostly an internal tool for the Chap team. It is not for production deployments.
+> At this time, `chap-devops` is an internal tool for the Chap team. It is not for production deployments.
 
 ## For AI agents
 
@@ -22,8 +22,6 @@ You need:
 - **8 GB of memory for Docker** if you want to include DHIS2 (DHIS2 alone uses 4–5 GB). Set this in Docker Desktop → Settings → Resources.
 - **~8 GB of disk** for Chap images, plus 1–1.5 GB more if you include DHIS2.
 
-Nothing else: no Python, no `uv`, no checkout of chap-core.
-
 **Windows:** install [WSL 2](https://learn.microsoft.com/en-us/windows/wsl/install) and Docker Desktop, turn on Docker Desktop's WSL integration (Settings → Resources → WSL integration), then run everything below from inside WSL.
 
 ## 1. Install chap-devops
@@ -35,6 +33,8 @@ curl -fsSL https://raw.githubusercontent.com/dhis2-chap/chap-devops/main/install
 ```
 
 If the script prints `... is not on your PATH`, copy the `export PATH=...` line into your shell profile and open a new terminal.
+
+The installer also adds `cdx` as a short alias for `chap-devops` — so `cdx up` is the same as `chap-devops up`.
 
 Then check that everything the deployment needs is there:
 
@@ -51,7 +51,7 @@ See the [Install docs](https://dhis2-chap.github.io/chap-devops/install.html) fo
 
 ## 2. Pick a setup
 
-Each setup writes a self-contained deployment directory you can start, stop, and delete. Pick one:
+Each setup runs `chap-devops init <name>`, which creates a self-contained deployment directory (named `<name>`, e.g. `mychap` below) that you can start, stop, and delete. Pick one:
 
 ### a. Chap only (no DHIS2)
 
@@ -66,9 +66,9 @@ chap-devops status
 
 chap-core answers on <http://localhost:8700>.
 
-### b. Chap with a local DHIS2 (demo data)
+### b. Chap with a local DHIS2 (Laos demo data)
 
-A full local stack: chap-core, a model, and a DHIS2 seeded with Laos demo data and the Modeling App installed — the fastest way to click through Chap end-to-end.
+The fastest way to try Chap end-to-end. You get chap-core, a model, and a DHIS2 that comes preloaded with Laos demo data and the Modeling App.
 
 ```sh
 chap-devops init mychap --models chapkit_simple_multistep_model --with dhis2
@@ -81,7 +81,7 @@ chap-devops open dhis2             # http://localhost:8780, admin / district
 
 On an Apple-silicon Mac, `up` returns in seconds once images are pulled, and DHIS2 is reachable in under a minute. Under x86 emulation, DHIS2 can take 8–15 minutes to come up — watch `chap-devops logs dhis2`.
 
-### c. Chap with an empty DHIS2 (add your own metadata)
+### c. Chap with a local DHIS2 (empty, bring your own metadata)
 
 Same as (b), but starts DHIS2 with an empty database so you can import your own metadata (org units, data elements, programs, users, …):
 
@@ -102,6 +102,11 @@ chap-devops dhis2 connect          # install Modeling App and wire it to Chap
 
 To seed from your own SQL dump instead, put it in the deployment directory and pass `--dhis2-seed dumps/mine.sql.gz` to `init`. For a different DHIS2 version, add `--dhis2-tag 2.43`. See [A DHIS2 on its own → Picking the data](https://dhis2-chap.github.io/chap-devops/use-cases/dhis2-alone.html#picking-the-data).
 
+### d. Other setups
+For additional setup configurations, see the full [Use cases list](https://dhis2-chap.github.io/chap-devops/use-cases.html).
+
+Next step inside the Modeling App: [Your first forecast in the Modeling App](https://dhis2-chap.github.io/chap-devops/modeling-app.html).
+
 ## 3. Day-to-day commands
 
 Run these inside the deployment directory:
@@ -119,12 +124,6 @@ Run these inside the deployment directory:
 | `chap-devops down --volumes --yes` | Stop and delete all data. |
 
 Every command ends with a line saying what it did, and takes `--json` for scripting.
-
-## More setups
-
-The setups above cover most people. For anything else — DHIS2 on its own, Chap for a DHIS2 that runs on another machine, Chap with Open Geo Service for climate data, several deployments side-by-side, building a new model, pointing Chap at a chap-core checkout — see the full [Use cases list](https://dhis2-chap.github.io/chap-devops/use-cases.html).
-
-Next step inside the Modeling App: [Your first forecast in the Modeling App](https://dhis2-chap.github.io/chap-devops/modeling-app.html).
 
 ## Development
 
