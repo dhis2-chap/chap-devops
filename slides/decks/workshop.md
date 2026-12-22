@@ -41,9 +41,9 @@ and about **25 GB** of free disk space.
 | Image | Size on disk | Used for |
 | --- | --- | --- |
 | `chap-worker` | about 12 GB | the model from GitHub |
-| `chap-core` | about 2.4 GB | plots, metrics, the model services |
-| `auto_arima_chapkit` | about 6.2 GB | the second model |
-| `chapkit_simple_multistep_model` | less than 1 GB | the third model |
+| `chap-core` | about 2.6 GB | plots, metrics, the model services |
+| `auto_arima_chapkit` | about 3.5 GB | the second model |
+| `chapkit_simple_multistep_model` | about 2 GB | the third model |
 
 ```sh
 docker pull --platform linux/amd64 ghcr.io/dhis2-chap/chap-worker:v2.9.0
@@ -242,17 +242,18 @@ open out/minimalist_r.html          # macOS
 xdg-open out/minimalist_r.html      # Linux
 ```
 
-The plot shows the real cases and the forecasts of each split. A forecast is
-a range, not one number: the model says how sure it is.
+The plot shows the real cases and the forecasts of each split. This small model
+gives **one number** for each month. It does not say how sure it is. The next two
+models give a **range**.
 
 ---
 
 ## Exercise 2: Read the plot
 
 1. For which district is the forecast closest to the real cases?
-2. Is the real value inside the forecast range most of the time?
+2. Does the model find the months with many cases?
 3. Is the forecast better one month ahead than three months ahead?
-4. Is a wide range a good or a bad sign? When can it be good?
+4. The model gives one number, with no range. What can you not know from it?
 
 ---
 
@@ -298,6 +299,12 @@ chap-devops chap export-metrics out/minimalist_r.nc out/auto_arima.nc out/multis
 `comparison.csv` has one row for each model. chap can print
 `RuntimeWarning` lines about `log1p`. They do not stop the run.
 
+Plot a model that gives a range, and compare it with the first plot:
+
+```sh
+chap-devops chap plot-backtest out/auto_arima.nc --output-file out/auto_arima.html
+```
+
 ---
 
 ## What the metrics mean
@@ -319,9 +326,9 @@ about how sure it is.
 
 1. Which model has the lowest `crps`? The lowest `mae`?
 2. Is the same model best on both? Why can they differ?
-3. Which model has a `coverage_10_90` nearest to 0.8? What does that tell you
-   about its forecast range?
-4. Would you use the best model for real decisions? What more would you want
+3. Which model has a `coverage_10_90` nearest to 0.8? Which one has 0, and why?
+4. Is a wide range a good or a bad sign? When can it be good?
+5. Would you use the best model for real decisions? What more would you want
    to know?
 
 ---
@@ -374,6 +381,23 @@ Each `location` in the CSV must be a feature in the GeoJSON.
 | `did not answer ... within 300s` | Run again with `--timeout 900` |
 | `chap exited with status 1` | Read chap's lines above: often a typo in a file name |
 | No disk space | `docker image ls 'ghcr.io/dhis2-chap/*'`, remove what you do not use |
+
+---
+
+## Exercise 3: what we got
+
+With the commands of steps 3 and 5, on chap-core v2.9.0. Small differences are
+normal:
+
+| Model | `crps` | `mae` | `coverage_10_90` |
+| --- | --- | --- | --- |
+| `minimalist_example_r` | 188 | 188 | 0.00 |
+| `auto_arima_chapkit` | 86 | 131 | 0.70 |
+| `chapkit_simple_multistep_model` | 78 | 95 | 0.56 |
+
+- The first model gives one number, so its `crps` and `mae` are the same, and
+  its range never holds the real value.
+- Simple Multistep has the lowest errors. ARIMA has the better range.
 
 ---
 

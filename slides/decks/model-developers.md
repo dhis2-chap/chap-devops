@@ -133,8 +133,7 @@ running chapkit_simple_multistep_model on http://localhost:5001 (answered in 4s)
 - No deployment directory: the model runs in a `chap-devops run` group.
 - `chap-devops run -a` shows the model's log. Ctrl-C stops the model.
 - `chap-devops ps` lists the models, `chap-devops stop ID` stops one.
-- The first run of a model downloads its image: 1 GB for a Python model, 6 to
-  7 GB for an R model.
+- The first run of a model downloads its image: about 2 to 5 GB on disk.
 
 ---
 
@@ -151,6 +150,7 @@ chap-devops init mychap --models none && cd mychap && chap-devops up
 export SERVICEKIT_ORCHESTRATOR_URL='http://localhost:8700/v2/services/$register'
 export SERVICEKIT_HOST=host.docker.internal
 export SERVICEKIT_PORT=8001
+export GIT_REVISION=$(git rev-parse HEAD)
 uv run uvicorn main:app --host 0.0.0.0 --port 8001
 ```
 
@@ -167,6 +167,7 @@ state is `unmanaged`, because the deployment did not start it.
   is the container. This name is your machine. chap-devops maps it on Linux too.
 - **`--host 0.0.0.0`**: a call from a container does not arrive on the
   loopback.
+- **`GIT_REVISION`**: chap-core stores a model only with a git revision.
 - **Single quotes** keep the shell from reading `$register` as a variable.
 - With a registration key: export `SERVICEKIT_REGISTRATION_KEY` with the value
   that `chap-devops auth show --reveal` prints.
@@ -176,7 +177,8 @@ state is `unmanaged`, because the deployment did not start it.
 ## An image you built yourself
 
 ```sh
-docker build --platform linux/amd64 -t my-model:dev .
+docker build --platform linux/amd64 \
+  --build-arg GIT_REVISION=$(git rev-parse HEAD) -t my-model:dev .
 chap-devops run my-model:dev
 ```
 
@@ -184,12 +186,13 @@ In a deployment, with chap-core:
 
 ```sh
 chap-devops models add my-model:dev
-chap-devops up
-chap-devops models test my_model
+chap-devops up --wait
+chap-devops models test my_model --backtest
 ```
 
+- Commit before you build. Without `GIT_REVISION`, chap-core refuses the model
+  with `409 Conflict`.
 - A local image is never pulled: the overlay says `pull_policy: never`.
-- Build again with the same tag, then `chap-devops restart`, to use the new build.
 
 ---
 
@@ -461,6 +464,8 @@ chap-devops chap plot-backtest mine.nc --output-file mine.html
   more.
 - A baseline: `--model-name builtin:seasonal_median`. It needs chap-core
   v2.5.0 or later.
+- `coverage_10_90` near 0 means that the model gives one value and no range.
+  Write more samples: `sample_0`, `sample_1`, and so on.
 
 ---
 
@@ -484,19 +489,37 @@ chap-devops models configs add my_model --from configurations.yaml
 
 ## The whole loop, after a code change
 
+1. Raise `version` in `main.py`. chap-core stores each version only once.
+2. In the model's folder, commit and build again:
+
 ```sh
-docker build --platform linux/amd64 -t my-model:dev .   # 1. build again
-chap-devops restart                                           # 2. use the new build
-chap-devops models test my_model                              # 3. it still predicts
-chap-devops models test my_model --backtest --seed 1          # 4. through chap-core
-cd eval
-chap-devops chap eval --model-name my_model \
-  --dataset-csv laos_subset.csv --output-file mine.nc   # 5. on real data
-chap-devops chap export-metrics mine.nc arima.nc --output-file comparison.csv
+git commit -am "feat: use rainfall"
+docker build --platform linux/amd64 \
+  --build-arg GIT_REVISION=$(git rev-parse HEAD) -t my-model:dev .
 ```
 
-`--seed 1` gives the same sample data each time, so the scores of two builds
-compare.
+3. In the deployment, start the new build and test it:
+
+```sh
+chap-devops up --wait
+chap-devops models test my_model --backtest --seed 1
+```
+
+`--seed 1` gives the same sample data each time, so two builds compare.
+
+---
+
+## After a code change: what can go wrong
+
+| You see | Cause |
+| --- | --- |
+| `is stored from revision` | the version was not raised |
+| `409 Conflict`, `reports no git revision` | the image was built without `GIT_REVISION` |
+| `chap-core has no registration for it` | the test ran before the model registered: use `chap-devops up --wait`, not `restart` |
+| `Cannot run prediction` in the Modeling App | the prediction setup is for the old version: evaluate the new one, and make a new setup |
+
+Then evaluate the new build on real data again, and compare it with
+`chap-devops chap export-metrics`.
 
 ---
 

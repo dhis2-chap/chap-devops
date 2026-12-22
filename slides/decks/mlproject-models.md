@@ -255,14 +255,14 @@ After a change:
 
 ## In the Modeling App
 
-With DHIS2 in the deployment, the served model is in **Select model**, by
-the `name` in `MLproject`, with the commit that chap-devops gave chapkit.
+With DHIS2 in the deployment, the served model is in **Select modeling
+packages**, by the `name` in `MLproject`, with the commit that chap-devops gave chapkit.
 
 - An evaluation runs as for any other model.
-- `rain-model` has no covariates, so map only **Disease cases**.
+- `rain-model` has no covariates, so its dataset needs only `disease_cases`.
 - Tested: Modeling App 7.3.0, DHIS2 2.42.6, chap-core v2.5.0.
 - 18 provinces of Laos, 2019 to 2024, 7 splits: 19 seconds.
-- chap-core also ran its three baselines on the same data.
+- chap-core also ran its baselines on the same data.
 
 ---
 
