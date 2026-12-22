@@ -79,6 +79,16 @@ pub(crate) fn fresh_chap_core_server() -> u16 {
     serve_chap_core(false, false, true)
 }
 
+/// [`fresh_chap_core_server`] where [`HOST_RUN_MODEL`] is registered at `url`.
+#[cfg(unix)]
+pub(crate) fn host_model_chap_core_server(url: &str) -> u16 {
+    serve(Recorded {
+        fresh: true,
+        host_model_url: Some(url.to_string()),
+        ..Recorded::default()
+    })
+}
+
 /// [`fresh_chap_core_server`] that refuses the configured model `name`
 /// once, with a 422, the way chap-core refuses a configuration it cannot
 /// store.
@@ -326,7 +336,7 @@ pub(crate) fn backtest_service(model_id: &Json, recorded: &Recorded) -> String {
 pub(crate) const HOST_RUN_MODEL: &str = "my-host-model";
 
 /// `GET /v2/services`: the three stand-in models and one from outside.
-fn service_list() -> String {
+fn service_list(host_model_url: Option<&str>) -> String {
     let entries: Vec<String> = [
         PASSING_MODEL,
         FAILING_MODEL,
@@ -342,8 +352,12 @@ fn service_list() -> String {
             true => r#","git_revision":null"#,
             false => r#","git_revision":"0123456789abcdef""#,
         };
+        let url = match host_model_url {
+            Some(url) if *id == HOST_RUN_MODEL => url.to_string(),
+            _ => format!("http://{id}:8000"),
+        };
         format!(
-            r#"{{"id":"{id}","url":"http://{id}:8000","info":{{"id":"{id}","version":"1.0.1"{revision}}},
+            r#"{{"id":"{id}","url":"{url}","info":{{"id":"{id}","version":"1.0.1"{revision}}},
                    "last_ping_at":"2026-09-24T16:00:00Z","expires_at":"2026-09-24T16:05:00Z"}}"#
         )
     })
@@ -701,6 +715,8 @@ pub(crate) struct Recorded {
     /// Whether this is [`fresh_chap_core_server`]: chap-core 2.4, which has
     /// only the configured models a client posted.
     pub(crate) fresh: bool,
+    /// The address [`HOST_RUN_MODEL`] is registered at, when a test sets one.
+    pub(crate) host_model_url: Option<String>,
     /// The service of every template stored from a service.
     pub(crate) templates: Vec<String>,
     /// Every template retire, with its query.
@@ -750,7 +766,7 @@ pub(crate) fn chap_core_route(
         return (200, json, system_info(recorded.protected));
     }
     if route == "/v2/services" && method == "GET" {
-        return (200, json, service_list());
+        return (200, json, service_list(recorded.host_model_url.as_deref()));
     }
     if let Some(answer) = services_route(method, route, recorded) {
         return answer;

@@ -480,7 +480,9 @@ More: [Combinations](./use-cases/combinations.md#climate-data-and-a-dhis2-no-cha
 
 For someone who wants to write a new model. Ask which language they use: Python
 or R. `chap-devops models new` makes the project. Docker builds it, so Python, uv
-and R are not necessary on their machine.
+and R are not necessary on their machine. If they have uv (and R for an R
+model), option 13 runs the new project with no build, which is faster while they
+write the model: commit the project first.
 
 ```sh
 chap-devops models new my-model
@@ -559,31 +561,38 @@ More: [Models outside the marketplace](./models.md#models-outside-the-marketplac
 
 ### 13. My own model, while I work on it
 
-For someone developing a chapkit model in its folder. chap-devops runs chap-core;
-they run the model from the folder.
+For someone developing a chapkit model in its folder, with no image to build.
+chap-devops runs chap-core in Docker, and `models dev` runs the model with uv.
+
+Check first that they have uv (`uv --version`), and R for a model with R scripts
+(`Rscript --version`). If uv is missing, ask before you install it. If they do
+not want uv, use option 14. The folder must be a git checkout with a commit.
 
 ```sh
 chap-devops init mychap --models none
 cd mychap
-chap-devops up
+chap-devops up --wait
+chap-devops models dev /path/to/my-model
 ```
 
-Then, in the model's folder (keep the single quotes):
+The last command does not end: it shows the logs until Ctrl-C. Run it in the
+background or in a terminal of its own. The first run installs the packages,
+which can take some minutes. It worked when a line says `SERVICE_ID VERSION is
+ready in chap-core`. Then, in another terminal, in the `mychap` folder:
 
 ```sh
-export SERVICEKIT_ORCHESTRATOR_URL='http://localhost:8700/v2/services/$register'
-export SERVICEKIT_HOST=host.docker.internal
-export SERVICEKIT_PORT=8001
-uv run uvicorn main:app --host 0.0.0.0 --port 8001
+chap-devops models test SERVICE_ID --backtest
 ```
 
-`main:app` is right for a model with `main.py` at the top of its folder, which
-is how chapkit models are laid out. If `main.py` is inside a package folder
-instead, use `PACKAGE.main:app`.
+It worked when the last line says `1 of 1 model passes`. `chap-devops status` shows
+the model as `unmanaged`, which is expected.
 
-It worked when `chap-devops status`, run in the `mychap` folder, lists the model with
-the state `unmanaged` and a LAST PING of a few seconds (unmanaged because chap-devops
-did not start it, which is expected).
+- If a package does not build, run the command again with the Python version of
+  the model's `Dockerfile`: `UV_PYTHON=3.13 chap-devops models dev ...`.
+- If it says `is an MLproject model with no chapkit app`, run the command that
+  the message gives.
+- If it warns `from another git revision`, raise `version` in `main.py` and
+  start it again.
 
 More: [Your model from its checkout, with Chap](./use-cases/model-on-host.md).
 

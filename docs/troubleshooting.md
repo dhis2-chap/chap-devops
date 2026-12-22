@@ -392,6 +392,42 @@ still registers, so `chap-devops status` shows it as `registered`.
 4. Run `chap-devops models test ID --backtest`, or `chap-devops models configs sync ID`.
    This creates the configured models of the new version.
 
+## `chap-core does not answer at URL, and the model must register with it`
+
+`chap-devops models dev` checks chap-core before it starts the model, because a
+model registers only when it starts. Run `chap-devops up --wait` in the
+deployment, then `chap-devops models dev` again. If you are in the folder of the
+model, name the deployment: `chap-devops -C ../mychap models dev .`.
+
+## `` `uv` was not found on PATH ``
+
+`chap-devops models dev` runs the model with uv. Install it as
+<https://docs.astral.sh/uv/> says, and open a new terminal. To run the model with
+no uv, build its image: see [A model image you built
+yourself](./use-cases/local-model-image.md).
+
+## `uv exited with status 1` from `chap-devops models dev`
+
+uv could not install the packages of the model; its own message is above that
+line. If it says that a package failed to build, uv probably took a newer Python
+than the packages support. Use the version in the `Dockerfile` or the
+`.python-version` of the model:
+
+```sh
+UV_PYTHON=3.13 chap-devops models dev ../my-model
+```
+
+## `it is not registered with chap-core at URL` from `chap-devops models dev`
+
+The model runs, and chap-core does not list it. Read the `registration` lines in
+the log of the model:
+
+- `401 Unauthorized`: the registration key is wrong. Do not set
+  `SERVICEKIT_REGISTRATION_KEY` yourself; `models dev` takes it from the `.env` of
+  the deployment.
+- No `registration` lines at all: the app does not register. Its `main.py` must
+  call `.with_registration()` on the service builder.
+
 ## `already exists and is not empty; give a new directory`
 
 `chap-devops models new DIR` writes a project only into a directory that is not

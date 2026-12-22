@@ -319,7 +319,7 @@ fn report(written: &[PathBuf], cwd: &Path) {
     ));
 }
 
-mod serve;
+pub(crate) mod serve;
 
 #[cfg(test)]
 mod tests;

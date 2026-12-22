@@ -39,7 +39,8 @@ the two halves of the work it does:
   `up`, `update`, `backup`, `status`, `doctor`).
 - **Development:** it makes and tests model projects, and runs the chap and
   chapkit CLIs with no Python or R on the machine (`models new`,
-  `models test`, `chap`, `chapkit`).
+  `models test`, `chap`, `chapkit`). With uv, it runs a model from its checkout
+  (`models dev`).
 
 The command has a short form: `cdx` is the same command as `chap-devops`. The install
 script puts it next to `chap-devops`.
@@ -73,6 +74,7 @@ A new model:
 
 ```sh
 chap-devops models new my-model            # a model project, from a template
+chap-devops models dev ../my-model         # run it from its folder with uv, with no image
 ```
 
 After `init`, `chap-devops` is two things at once: a thin wrapper around

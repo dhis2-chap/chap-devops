@@ -33,6 +33,30 @@ the last `window` periods. Replace it with your model.
 {% endif %}
 | `.github/workflows/publish.yml` | Publishes the image to GHCR on a push to `main` and on a `v*.*.*` tag |
 
+{% if not is_mlproject %}
+## Run it with no image
+
+With [uv](https://docs.astral.sh/uv/){% if is_shell and language == "R" %}, and R with the packages of the scripts,{% endif %} on this machine,
+a Chap deployment can use this directory as it is. Commit it, then start the
+model from the deployment:
+
+```sh
+git init && git add . && git commit -m "feat: first version"
+cd ..
+chap-devops init lab --models none
+cd lab
+chap-devops up --wait
+chap-devops models dev {{ "../" ~ name }} --reload
+```
+
+Ctrl-C stops it. In another terminal, in `lab`, train and predict through
+chap-core:
+
+```sh
+chap-devops models test {{ service_id }} --backtest
+```
+
+{% endif %}
 ## Build the image
 
 ```sh

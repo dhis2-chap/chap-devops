@@ -33,6 +33,9 @@ pub enum ModelsCmd {
     /// Create a model project from a template
     New(ModelsNewArgs),
 
+    /// Run a model from its checkout with uv, registered with chap-core
+    Dev(ModelsDevArgs),
+
     /// Add a model the marketplace does not list
     Add(ModelsAddArgs),
 
@@ -326,6 +329,26 @@ pub struct ModelsNewArgs {
     /// Add $validate hooks to main.py (chapkit service types only)
     #[arg(long)]
     pub with_validation: bool,
+}
+
+/// Run a model from its checkout with uv, registered with chap-core
+#[derive(Debug, Clone, Args)]
+pub struct ModelsDevArgs {
+    /// Checkout of a chapkit model
+    #[arg(value_name = "DIR", default_value = ".")]
+    pub dir: std::path::PathBuf,
+
+    /// Port for the model on this machine [default: a free one]
+    #[arg(long, value_name = "PORT", value_parser = clap::value_parser!(u16).range(1..))]
+    pub port: Option<u16>,
+
+    /// The app to serve, such as main:app [default: found in main.py]
+    #[arg(long, value_name = "MODULE:APP")]
+    pub app: Option<String>,
+
+    /// Start the model again when its Python code changes
+    #[arg(long)]
+    pub reload: bool,
 }
 
 /// Remove a model that was added with models add
