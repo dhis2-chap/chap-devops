@@ -102,6 +102,11 @@ pub fn run(ctx: &Ctx, args: &StatusArgs) -> Result<()> {
             warnings.push(line);
         }
     }
+    warnings.extend(crate::commands::docker::half_built::status_warning(
+        &project,
+        &mut report,
+        &running,
+    ));
     if report.api_elsewhere.is_some() {
         let port = report.api_port;
         let holder = crate::ports::other_deployments(&project.dir, &docker::compose_ls_json)

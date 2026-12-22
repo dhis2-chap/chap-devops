@@ -143,6 +143,27 @@ pub fn dhis2_seed_mark(project: &Project) -> Option<String> {
     .map(|answer| answer.trim().to_string())
 }
 
+/// How many tables the DHIS2 database has, and how many migrations DHIS2 has
+/// recorded in it. `None` when the database does not answer, or when it has
+/// no migration table yet.
+pub fn dhis2_migrations(project: &Project) -> Option<(u64, u64)> {
+    let answer = compose_capture(
+        project,
+        &[
+            "exec",
+            "-T",
+            "dhis2-db",
+            "sh",
+            "-c",
+            "psql -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\" -tAc \
+             \"SELECT (SELECT count(*) FROM pg_tables WHERE schemaname = 'public'), \
+             (SELECT count(*) FROM flyway_schema_history)\"",
+        ],
+    )?;
+    let (tables, migrations) = answer.trim().split_once('|')?;
+    Some((tables.parse().ok()?, migrations.parse().ok()?))
+}
+
 /// Every compose project this docker has seen, running or not, as
 /// `docker compose ls -a --format json` prints it.
 ///

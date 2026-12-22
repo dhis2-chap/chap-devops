@@ -590,6 +590,21 @@ fn up_links_to_the_pages_of_what_is_running() {
     assert_eq!(links(&project, &["dhis2"]), "");
 }
 
+/// Only the base tables with no recorded migration are a half-built DHIS2
+/// database: the counts are those of a real one, an empty one and a full one.
+#[test]
+fn a_dhis2_database_with_tables_and_no_migration_is_half_built() {
+    assert!(half_built::is_half_built(420, 0));
+    assert!(!half_built::is_half_built(2, 0));
+    assert!(!half_built::is_half_built(310, 372));
+    assert!(half_built::migration_failed(
+        "* ERROR Migration of schema \"public\" to version \"2.31.1 - x\" failed! Please restore"
+    ));
+    assert!(!half_built::migration_failed(
+        "Migration of schema\nit failed"
+    ));
+}
+
 /// A mounted config written after its container was created is the edit
 /// compose cannot see; one written before it, or a service not asked for,
 /// is left to the plain run.

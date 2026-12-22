@@ -1381,6 +1381,32 @@ data at the same time.
 
 See [The object store](./components.md#the-object-store).
 
+## `the DHIS2 database is half-built` from `chap-devops status`
+
+DHIS2 stopped while it built an empty database (`--dhis2-seed none`, or a
+version with no demo database). The base tables are there, but no migration is
+recorded. On each start, the log of DHIS2 then says:
+
+```text
+Migration of schema "public" to version "2.31.1 - Migrations for release v31" failed!
+```
+
+The database holds none of your data yet, so make a new one. `chap-devops status`
+gives the name of the volume:
+
+```sh
+chap-devops down
+docker volume rm mychap-1a2b3c_dhis2_db
+chap-devops up
+```
+
+chap-core and the models keep their data. `chap-devops down --volumes` also
+clears the problem, but it deletes all the data of the deployment.
+
+`chap-devops down` asks before it stops DHIS2 at this point. With `--yes`,
+`--json` or no terminal it does not ask, and ends with a warning. A database
+from a dump, such as the Laos demo, does not have this problem.
+
 ## `are from the layout before rasters/ and vectors/` in `chap-devops logs ogs`
 
 OGS stops at startup with:

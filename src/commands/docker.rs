@@ -9,6 +9,7 @@
 mod args;
 mod down;
 mod fresh;
+pub(crate) mod half_built;
 mod preflight;
 mod previous;
 mod removal;
@@ -109,6 +110,11 @@ pub fn run(ctx: &Ctx, cmd: &DockerCmd) -> Result<()> {
         Pre::Skip(code) => std::process::exit(code),
     };
 
+    let interrupted = match cmd {
+        DockerCmd::Down(args) => half_built::before_down(ctx, &project, args, &before)?,
+        _ => None,
+    };
+
     if let DockerCmd::Up(args) = cmd
         && !args.pull
     {
@@ -170,7 +176,7 @@ pub fn run(ctx: &Ctx, cmd: &DockerCmd) -> Result<()> {
         // there is nothing left running to summarise.
         DockerCmd::Up(args) if args.attach => Ok(()),
         DockerCmd::Up(args) => finish_up(ctx, &mut project, &before, args.wait, args.timeout),
-        _ => report_what_changed(ctx, &mut project, cmd, &before, &volumes),
+        _ => report_what_changed(ctx, &mut project, cmd, &before, &volumes, interrupted),
     }
 }
 
