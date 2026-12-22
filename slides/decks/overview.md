@@ -58,7 +58,7 @@ chap-devops up --wait
 ```
 
 ```text
-chap-core   up   http://localhost:8700   2.5.0   auth: off
+chap-core   up   http://localhost:8700   2.9.0   auth: off
 
 MODEL                           STATE       REACH          LAST PING
 chapkit-simple-multistep-model  registered  via chap-core  7s ago
@@ -209,7 +209,7 @@ chap-devops auth show --reveal                         # read the token
 
 - **Models**: an image tag, a `sha-<commit>` build for marketplace images.
 - **chap-core**: a release tag. `init` resolves `latest` to the release it
-  points at today, for example `v2.5.0`.
+  points at today, for example `v2.9.0`.
 - **DHIS2**: a minor line, `2.42`, so a patch release comes with a pull.
 - **OGS and S3**: moving tags (`main`, `latest`), because they publish no
   releases. Set `OGS_IMAGE_TAG` in `.env` to pin one.
@@ -241,7 +241,7 @@ Each run ends with one of these lines:
 ```text
 already up to date
 updated 1 model pin; restart needed: chap, worker (run `chap-devops restart`)
-updated chap-core v2.4.0 -> v2.5.0; Chap is not running, the new versions start with `chap-devops up`
+updated chap-core v2.8.0 -> v2.9.0; Chap is not running, the new versions start with `chap-devops up`
 updated 1 model pin; nothing needs a restart
 pulled a new image for ogs; restart needed: ogs (run `chap-devops restart`)
 ```
@@ -254,7 +254,7 @@ database. `chap-devops backup create` comes before it.
 ## `chap-devops status`
 
 ```text
-chap-core   up   http://localhost:8700   2.5.0   auth: on
+chap-core   up   http://localhost:8700   2.9.0   auth: on
 ogs         up   http://localhost:8790   3 datasets   212.0 MB data
 
 MODEL                             STATE                    REACH          LAST PING
@@ -301,7 +301,7 @@ e3e9f243...  create_backtest    eval-chapkit-rwanda-malaria-bym-model  FAILURE  
 ## Jobs of one backtest, from chap-core v2.5.0
 
 One backtest also starts one `run_baseline` job for each built-in model,
-named `baseline/<model>`. So one backtest is four jobs:
+named `baseline/<model>`. Here are the jobs of one backtest and its dataset:
 
 ```text
 ID           TYPE             NAME                                      STATUS   STARTED  DURATION
@@ -314,8 +314,8 @@ ID           TYPE             NAME                                      STATUS  
 5 jobs: 5 done
 ```
 
-This is `chap-devops jobs` after one `chap-devops models test --backtest` on chap-core
-`master`.
+chap-core v2.9.0 has a fourth built-in model, `seasonal_shift_persistence`, so it
+shows one job more.
 
 ---
 
@@ -348,7 +348,7 @@ chap-devops restart --api-workers 4
   checks what each one stored. Use a deployment of its own for it.
 - `--workers 1,4` runs the same `bench` with 1 and with 4 API worker
   processes, and puts the numbers side by side.
-- More than one worker needs a chap-core newer than v2.7.0.
+- More than one worker needs chap-core v2.8.0 or later.
 
 ---
 
@@ -486,7 +486,7 @@ See the **MLproject models** deck.
 
 ```sh
 chap-devops init mychap --with dhis2 --models chapkit_simple_multistep_model
-cd mychap && chap-devops up
+cd mychap && chap-devops up --wait
 chap-devops dhis2 connect
 ```
 

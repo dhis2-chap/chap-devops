@@ -108,7 +108,7 @@ docker run --rm -i [-t] --init --platform linux/amd64
   -e HOME=/tmp -e CHAP_RUNS_DIR=<data>/chap/runs ...
   [--network <deployment>_default]
   --label io.github.dhis2-chap.chap-devops.kind=cli
-  ghcr.io/dhis2-chap/chap-worker:v2.5.0 chap eval ...
+  ghcr.io/dhis2-chap/chap-worker:v2.9.0 chap eval ...
 ```
 
 - `--rm`: the container goes when chap stops. `--init` passes Ctrl-C on.
@@ -157,7 +157,7 @@ With the sandbox off, `rm -rf ~/.local/share/chap-devops/chap` deletes all of it
 | a GitHub repository, a model directory | `chap-worker` | about 12 GB |
 | a chapkit URL, a model id | the image on this machine; else `chap-core` | |
 | `builtin:NAME` | the image on this machine; else `chap-core` | |
-| no model (`plot-backtest`, `export-metrics`) | `chap-core` | about 2.4 GB |
+| no model (`plot-backtest`, `export-metrics`) | `chap-core` | about 2.6 GB |
 | anything, in a deployment | `chap-worker` | already there |
 
 - The worker image has uv, R and INLA. chap-core's own worker runs models in
@@ -188,7 +188,7 @@ newest image on this machine
 ## The lines before the run
 
 ```text
-running `chap eval` in ghcr.io/dhis2-chap/chap-worker:v2.5.0; the first run pulls it, about 12 GB
+running `chap eval` in ghcr.io/dhis2-chap/chap-worker:v2.9.0; the first run pulls it, about 12 GB
 files: chap reads and writes in /home/me/work
 model: auto_arima_chapkit at http://auto-arima-chapkit:8000 answers
 ```
@@ -223,7 +223,7 @@ Outside a deployment, chap-devops starts the model in a `chap-devops run` group:
 
 ```text
 starting auto-arima-chapkit (auto_arima_chapkit in ~/.local/share/chap-devops/run/default)
-running `chap eval` in ghcr.io/dhis2-chap/chap-core:v2.5.0
+running `chap eval` in ghcr.io/dhis2-chap/chap-core:v2.9.0
 model: auto_arima_chapkit at http://auto-arima-chapkit:8000 answers
 chap finished; it wrote arima.nc
 auto_arima_chapkit keeps running for the next run; `chap-devops stop auto_arima_chapkit`
@@ -268,7 +268,7 @@ auto_arima_chapkit ran before this run, so --stop left it running
 ```
 
 `--timeout SECONDS` (300) is how long chap-devops waits for a model that it
-starts. A first start pulls the model's image (1 to 7 GB), and chap-devops shows
+starts. A first start pulls the model's image (about 2 to 5 GB), and chap-devops shows
 that pull.
 
 ---
@@ -354,7 +354,8 @@ chap-devops chap eval --model-name builtin:seasonal_median \
   --dataset-csv laos_subset.csv --output-file seasonal_median.nc
 ```
 
-- The names are `persistence`, `global_median` and `seasonal_median`.
+- The names are `persistence`, `global_median` and `seasonal_median`. Newer
+  versions also have `seasonal_shift_persistence` (tested with v2.9.0).
 - chap runs them itself, so chap-devops starts no model, and either image works.
 - An older tag does not have them, and chap-devops refuses them there.
 

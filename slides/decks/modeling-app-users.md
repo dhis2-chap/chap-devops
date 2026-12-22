@@ -65,7 +65,7 @@ analytics run.
 ```sh
 chap-devops init mychap --with dhis2 --models chapkit_simple_multistep_model
 cd mychap
-chap-devops up
+chap-devops up --wait
 chap-devops dhis2 connect
 ```
 
@@ -75,8 +75,8 @@ chap-devops dhis2 connect
 
 Open **http://localhost:8780** and log in as `admin` / `district`.
 
-> **The first `chap-devops up` downloads about 25 GB** of images: chap-core, the
-> model and DHIS2. Do it on a fast network.
+> **The first `chap-devops up` downloads images that take about 20 GB on disk**:
+> chap-core, the model and DHIS2. Do it on a fast network.
 
 ---
 
@@ -433,12 +433,62 @@ scheduler:
 
 ---
 
+## Use the app, 1: create a dataset
+
+An evaluation needs a saved dataset. In **Datasets**, choose **New dataset**:
+
+1. Set the period type and the periods: for the demo, **Monthly**, 2019 January
+   to 2024 December.
+2. Choose **Select organisation units**: tick **Lao PDR**, and pick the level
+   **Province**.
+3. Add the data columns, and pick a DHIS2 data item for each. `disease_cases` is
+   `Dengue Cases (Any) - Weekly`.
+4. Look at **Model support**: it says which models can use the dataset.
+5. Choose **Check data**, then **Create dataset**.
+
+This is Modeling App 7.9.0. Older versions ask for the data in the evaluation.
+
+---
+
+## Use the app, 2: evaluate a model
+
+An evaluation asks: how good were the forecasts of this model in the past?
+
+1. Choose **New evaluation**, and pick the dataset.
+2. Choose **Select modeling packages**, and add one or more models.
+3. Choose **Start evaluation**. **Jobs** shows it: about 20 seconds here.
+4. Open it in **Evaluate**, **Overview**, and read **Evaluation metrics**:
+
+| Metric | Good is |
+| --- | --- |
+| CRPS, MAE, RMSE | lower, and lower than the baseline |
+| Coverage 10-90 | near 0.8 |
+
+---
+
+## Use the app, 3: make a forecast
+
+1. On the evaluation, choose **Create prediction setup**. It keeps the model, the
+   places and the data.
+2. On the setup, choose **Run prediction**.
+3. Set the last training period to the last month with cases: **2024 December**
+   in the demo.
+4. When it says *Success*, choose **Go to last run**: one chart for each province,
+   for the next three months.
+
+If the model gets a new version, make a new evaluation and a new setup. The old
+setup says `Cannot run prediction`.
+
+With pictures: **https://dhis2-chap.github.io/chap-devops/modeling-app.html**
+
+---
+
 ## More models
 
 ```sh
 chap-devops models list                       # the marketplace
 chap-devops models enable auto_arima_chapkit  # one more model
-chap-devops up
+chap-devops up --wait
 ```
 
 - A new model registers with chap-core, and the Modeling App lists it.
@@ -450,7 +500,7 @@ chap-devops up
 
 ## What the Modeling App lists
 
-The model list shows **configured models**, not model services:
+The page **Models** shows **configured models**, not model services:
 
 ```text
 <model name> [<variant name>]
@@ -458,10 +508,12 @@ The model list shows **configured models**, not model services:
 
 - A configured model is a model with a set of option values and covariates.
 - One model service can give several entries: Simple Multistep gives two.
+- When you start an evaluation, **Select modeling packages** shows each model
+  once. You pick the variant under **Model configuration**.
 - `chap-devops models configs` shows the same list in the terminal, with the
   option values and covariates of each entry.
-- From chap-core v2.5.0, the list also has the built-in baselines:
-  **Persistence**, **Global median** and **Seasonal median**.
+- The list also has the built-in baselines, such as **Persistence** and
+  **Seasonal median**.
 
 ---
 
@@ -469,12 +521,12 @@ The model list shows **configured models**, not model services:
 
 On a prediction run, **Import** writes the forecast into DHIS2 data elements.
 
-- Five boxes, one per quantile. Each suggests its `CHAP ... Quantile ...`
-  element of the demo database.
-- From Modeling App 7.3.0, **Use alert outputs** is on by default. Then
-  **Clear and import** works only with an **Outbreak indicator**.
-- Pick `CHAP Dengue Cases (Any) - Weekly Outbreak Alert`: type `Outbreak`,
-  because the box does not suggest it. Or turn **Use alert outputs** off.
+- It needs five data elements, one for each quantile. In the demo database,
+  search for `CHAP Dengue` and pick `Quantile High` to `Quantile Low`.
+- Leave **Use signal outputs** off. It needs a signal policy, and imports 1 when
+  an outbreak is likely.
+- **Clear and import** asks once more, and then writes the data.
+- *Prediction data posted successfully* says that it worked.
 
 ---
 
@@ -509,7 +561,7 @@ chap-devops models configs add chapkit_simple_multistep_model \
 created configured model short_lags of chapkit_simple_multistep_model
 ```
 
-- `--name` is the variant name: the Modeling App shows it in brackets.
+- `--name` is the variant name: pick it under **Model configuration**.
 - chap-devops checks each key and each value against the options of the model.
 - With no options at a terminal, `add` opens a form: one field for each
   option, with its default.
@@ -594,7 +646,7 @@ warn  memory   5.0 GB available to docker
 ```sh
 curl -fsSL https://raw.githubusercontent.com/dhis2-chap/chap-devops/main/install.sh | sh
 chap-devops init mychap --with dhis2 --models chapkit_simple_multistep_model
-cd mychap && chap-devops up && chap-devops dhis2 connect
+cd mychap && chap-devops up --wait && chap-devops dhis2 connect
 ```
 
 The DHIS2 chapter: **https://dhis2-chap.github.io/chap-devops/dhis2.html**

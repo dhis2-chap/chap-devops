@@ -110,8 +110,7 @@ chap-devops run ghcr.io/my-org/chapkit_dengue_model:sha-1eb8cf1
 chap-devops run my-dengue-model:dev
 ```
 
-- A first run downloads the model's image: 1 GB for a Python model, 6 to 7 GB
-  for an R model.
+- A first run downloads the model's image: about 2 to 5 GB on disk.
 - A second `chap-devops run` of the same model starts it as it is. It does not move
   its version or its port.
 
@@ -349,7 +348,7 @@ starts it in a group, as `chap-devops run` does:
 
 ```text
 starting auto-arima-chapkit (auto_arima_chapkit in /home/me/.local/share/chap-devops/run/default)
-running `chap eval` in ghcr.io/dhis2-chap/chap-core:v2.5.0
+running `chap eval` in ghcr.io/dhis2-chap/chap-core:v2.9.0
 model: auto_arima_chapkit at http://auto-arima-chapkit:8000 answers
 chap finished; it wrote arima.nc
 auto_arima_chapkit keeps running for the next run; `chap-devops stop auto_arima_chapkit`
