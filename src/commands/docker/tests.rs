@@ -458,7 +458,7 @@ fn container(service: &str, id: &str, created: &str) -> docker::Container {
 fn up_summarises_what_it_started_and_what_it_left_alone() {
     let plain = Components::default();
     let summary = |before: &[docker::Container], after: &[docker::Container]| {
-        text(|lines| up_lines(before, after, &plain, false, lines))
+        text(|lines| up_lines(before, after, &plain, &[], false, lines))
     };
     let before = vec![
         container("chap", "aaa", "t1"),
@@ -488,7 +488,7 @@ fn up_summarises_what_it_started_and_what_it_left_alone() {
         "warning: nothing is running after `chap-devops up`; run `chap-devops logs` to see why\n"
     );
     // After `--wait` the hint to check is redundant: the wait checked.
-    let waited = text(|lines| up_lines(&[], &after, &plain, true, lines));
+    let waited = text(|lines| up_lines(&[], &after, &plain, &[], true, lines));
     assert!(!waited.contains("chap-devops status"), "{waited}");
 }
 
@@ -505,7 +505,7 @@ fn up_names_the_connect_a_dhis2_deployment_still_needs() {
     ];
 
     let up = |components: &Components, after: &[docker::Container]| {
-        text(|lines| up_lines(&[], after, components, false, lines))
+        text(|lines| up_lines(&[], after, components, &[], false, lines))
     };
     let asked = up(&components, &after);
     assert!(
@@ -544,6 +544,50 @@ fn up_names_the_connect_a_dhis2_deployment_still_needs() {
         !standalone.contains("chap-devops dhis2 connect"),
         "{standalone}"
     );
+}
+
+/// `up` ends with a link per running service that has a page, and with none
+/// for a service that is not running or publishes no port.
+#[test]
+fn up_links_to_the_pages_of_what_is_running() {
+    use crate::components::Component;
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::write(temp.path().join(".env"), "CHAP_API_PORT=18700\n").unwrap();
+    let mut project = Project {
+        dir: temp.path().to_path_buf(),
+        state: Default::default(),
+    };
+    project.state.components.set_enabled(Component::Dhis2, true);
+    project.state.components.dhis2.port = Some(18780);
+    let links = |project: &Project, services: &[&str]| {
+        let after: Vec<_> = services.iter().map(|s| container(s, s, "t1")).collect();
+        let links = web_links(&after, project);
+        text(|lines| {
+            up_lines(
+                &after,
+                &after,
+                &project.state.components,
+                &links,
+                false,
+                lines,
+            )
+        })
+        .lines()
+        .filter(|line| line.starts_with("  "))
+        .map(|line| format!("{line}\n"))
+        .collect::<String>()
+    };
+    assert_eq!(
+        links(&project, &["chap", "dhis2", "dhis2-db", "postgres"]),
+        "  chap-core  http://localhost:18700/docs\n  dhis2      http://localhost:18780\n"
+    );
+    assert_eq!(
+        links(&project, &["chap", "postgres"]),
+        "  chap-core  http://localhost:18700/docs\n"
+    );
+    assert_eq!(links(&project, &[]), "");
+    project.state.components.dhis2.port = None;
+    assert_eq!(links(&project, &["dhis2"]), "");
 }
 
 /// A mounted config written after its container was created is the edit

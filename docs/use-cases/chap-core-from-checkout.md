@@ -29,10 +29,11 @@ line.
 
 The first `chap-devops up` pulls the base images and builds both images,
 which took two to five minutes on an Apple Silicon Mac. It prints the full
-docker build log, and ends with the services it started:
+docker build log, and ends with the services it started and a link:
 
 ```text
 started chap, chapkit-simple-multistep-model, postgres, redis, worker
+  chap-core  http://localhost:8700/docs
 ```
 
 ```text
