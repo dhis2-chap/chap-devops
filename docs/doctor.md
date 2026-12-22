@@ -123,6 +123,13 @@ chap-devops cleanup               # list it, ask, then delete
 chap-devops cleanup --yes         # delete without asking, for a script
 ```
 
+`cleanup` keeps the volumes of a deployment that still exists, also when it is
+down. It says how many it kept, and `-v` names them:
+
+```text
+kept 20 volumes of 2 deployments that still exist; to delete the data of a deployment, run `chap-devops down --volumes` in its directory
+```
+
 A deployment counts as removed only when chap-devops can prove it. Every time
 chap-devops saves a deployment it records its compose project name and its
 directory in `deployments.yaml` in its data directory (`$CHAP_DEVOPS_DATA_DIR`,

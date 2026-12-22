@@ -40,6 +40,14 @@ pub struct Kept {
     pub unmounted: bool,
 }
 
+/// The volumes of a deployment that still exists, which `cleanup` keeps.
+#[derive(Debug, Clone, Serialize)]
+pub struct InPlace {
+    pub project: String,
+    pub dir: PathBuf,
+    pub volumes: Vec<String>,
+}
+
 /// What looking found.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Findings {
@@ -64,6 +72,8 @@ struct CleanupReport {
     dry_run: bool,
     #[serde(flatten)]
     findings: Findings,
+    /// The deployments that still exist and have volumes.
+    in_place: Vec<InPlace>,
     removed_volumes: Vec<String>,
     removed_networks: Vec<String>,
     refused: Vec<Refusal>,
@@ -150,6 +160,7 @@ pub fn run(ctx: &Ctx, args: &CleanupArgs) -> Result<()> {
     let mut report = CleanupReport {
         dry_run: args.dry_run,
         findings,
+        in_place: volumes_in_place(),
         removed_volumes: Vec::new(),
         removed_networks: Vec::new(),
         refused: Vec::new(),
@@ -168,6 +179,25 @@ pub fn run(ctx: &Ctx, args: &CleanupArgs) -> Result<()> {
         remove(&mut report);
     }
     ctx.out.report_ok(&report, |lines| summary(&report, lines))
+}
+
+/// The volumes of the recorded deployments that still exist.
+fn volumes_in_place() -> Vec<InPlace> {
+    crate::known::load()
+        .into_iter()
+        .filter(|(project, dir)| {
+            matches!(
+                crate::known::presence(project, dir),
+                crate::known::Presence::Present
+            )
+        })
+        .map(|(project, dir)| InPlace {
+            volumes: docker::volume_names_of_project(&project),
+            project,
+            dir,
+        })
+        .filter(|deployment| !deployment.volumes.is_empty())
+        .collect()
 }
 
 /// Remove every leftover, and forget each deployment that left nothing
@@ -310,6 +340,34 @@ fn kept_lines(kept: &[Kept], lines: &mut Report) {
     }
 }
 
+/// The volumes `cleanup` keeps because their deployment still exists, and the
+/// command that deletes them. The hints (`-v`) name each deployment.
+fn in_place_lines(in_place: &[InPlace], lines: &mut Report) {
+    if in_place.is_empty() {
+        return;
+    }
+    let volumes: usize = in_place.iter().map(|d| d.volumes.len()).sum();
+    lines.info(format!(
+        "kept {volumes} volume{} of {} deployment{} that still exist{}; to delete the data of a \
+         deployment, run `chap-devops down --volumes` in its directory",
+        plural(volumes),
+        in_place.len(),
+        plural(in_place.len()),
+        match in_place.len() {
+            1 => "s",
+            _ => "",
+        }
+    ));
+    for deployment in in_place {
+        lines.hint(format!(
+            "{} ({}): {}",
+            deployment.project,
+            deployment.dir.display(),
+            deployment.volumes.join(", ")
+        ));
+    }
+}
+
 fn summary(report: &CleanupReport, lines: &mut Report) {
     let findings = &report.findings;
     kept_lines(&findings.kept, lines);
@@ -330,6 +388,7 @@ fn summary(report: &CleanupReport, lines: &mut Report) {
                 ));
             }
         }
+        in_place_lines(&report.in_place, lines);
         lines.hint(in_place(findings.present));
         return;
     }
@@ -346,6 +405,7 @@ fn summary(report: &CleanupReport, lines: &mut Report) {
                 plural(findings.leftovers.len())
             ))
             .hint("`chap-devops cleanup` deletes them");
+        in_place_lines(&report.in_place, lines);
         return;
     }
     for volume in &report.removed_volumes {
@@ -360,13 +420,13 @@ fn summary(report: &CleanupReport, lines: &mut Report) {
             refusal.volume, refusal.why
         ));
     }
-    lines
-        .info(format!(
-            "cleaned up {} removed deployment{}",
-            findings.leftovers.len(),
-            plural(findings.leftovers.len())
-        ))
-        .hint(in_place(findings.present));
+    lines.info(format!(
+        "cleaned up {} removed deployment{}",
+        findings.leftovers.len(),
+        plural(findings.leftovers.len())
+    ));
+    in_place_lines(&report.in_place, lines);
+    lines.hint(in_place(findings.present));
 }
 
 fn plural(n: usize) -> &'static str {
