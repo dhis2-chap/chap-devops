@@ -30,7 +30,8 @@ const AFTER_UP: &str = "run `chap-devops status` to check that everything answer
 /// Say what the wrapper did, now that docker has finished.
 ///
 /// `volumes` are the ones docker held before a `down --volumes`, and empty
-/// for every other wrapper. A detached `up` is not here: it may wait first,
+/// for every other wrapper. `interrupted` is the warning for a `down` that
+/// stopped DHIS2 while it built its database. A detached `up` is not here: it may wait first,
 /// and [`super::finish_up`] reports it.
 pub(super) fn report_what_changed(
     ctx: &Ctx,
@@ -38,6 +39,7 @@ pub(super) fn report_what_changed(
     cmd: &DockerCmd,
     before: &[docker::Container],
     volumes: &[String],
+    interrupted: Option<String>,
 ) -> Result<()> {
     match cmd {
         DockerCmd::Restart(args) => {
@@ -89,6 +91,9 @@ pub(super) fn report_what_changed(
                     None => DownVolumes::Kept,
                 };
                 down_lines(&stopped, volumes, name.as_deref(), lines);
+                if let Some(line) = &interrupted {
+                    lines.warning(line.as_str());
+                }
                 for line in &kept {
                     lines.warning(line.as_str());
                 }
