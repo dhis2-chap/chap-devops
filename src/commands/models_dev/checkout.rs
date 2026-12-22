@@ -68,12 +68,20 @@ fn serves_app(file: &Path) -> bool {
 
 /// What the checkout or this machine lacks, before the model starts.
 pub(super) fn warn_about(dir: &Path) {
-    if serve::git_revision(dir).is_none() {
-        output::warn(&format!(
+    match serve::git_revision(dir) {
+        None => output::warn(&format!(
             "{} is not a git checkout with a commit, so chap-core cannot store the model; run \
              `git init`, and commit",
             dir.display()
-        ));
+        )),
+        Some(revision) if revision.dirty => output::warn(&format!(
+            "{} has changes that are not committed, and chap-core records the last commit, {}, \
+             with each backtest; before you compare or share scores, commit, and raise `version` \
+             in the model",
+            dir.display(),
+            revision.commit.get(..7).unwrap_or(&revision.commit)
+        )),
+        Some(_) => {}
     }
     if has_r_scripts(dir) && !on_path("Rscript") {
         output::warn(

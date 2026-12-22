@@ -210,3 +210,41 @@ fn models_dev_says_what_to_do_when_it_cannot_start() {
         "run `chap-devops up --wait` first",
     );
 }
+
+/// chap-core records the last commit, so scores of other code need a warning.
+#[test]
+fn models_dev_warns_about_changes_that_are_not_committed() {
+    let sandbox = Sandbox::new();
+    let dir = deployment(&sandbox, fresh_chap_core_server());
+    let model = model(&sandbox);
+    let git = |args: &[&str]| {
+        let done = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&model)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.org"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .output()
+            .expect("git");
+        assert!(done.status.success(), "{done:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["add", "."]);
+    git(&["commit", "-qm", "first"]);
+    // The install fails, so the run ends right after the warnings.
+    let bin = fake_uv(&sandbox, 1);
+    let stderr = || {
+        let out = chap_with_docker(&sandbox, &dir, &bin, &["models", "dev", "../model"])
+            .output()
+            .unwrap();
+        String::from_utf8(out.stderr).unwrap()
+    };
+    let clean = stderr();
+    assert!(!clean.contains("not committed"), "{clean}");
+    std::fs::write(model.join("predict.py"), "").unwrap();
+    let dirty = stderr();
+    assert!(
+        dirty.contains("changes that are not committed") && dirty.contains("raise `version`"),
+        "{dirty}"
+    );
+}

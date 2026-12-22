@@ -67,13 +67,19 @@ not start it. That is expected.
 
 | What you changed | What to do |
 | --- | --- |
-| An R or Python script that the model runs for each job | Nothing: the next job uses the new script. |
+| An R or Python script that the model runs for each job | Nothing to try it: the next job uses the new script. Commit before you keep the scores. |
 | `main.py`, or other code of the service | Press Ctrl-C and run `models dev` again. With `--reload`, the model starts again by itself. |
 | You made a git commit | Raise `version` in `main.py`, then run `models dev` again. |
 
 chap-core stores each version of a model once, with its git commit. Changes that
-you do not commit keep the revision, so you can work on one version for as long
-as you like. After a commit with the same version, `models dev` warns, and
+you do not commit keep the version and the commit, so you can try them at once.
+But chap-core then records the last commit with each backtest, also when other
+code made the scores, and nothing in Chap tells those backtests apart. `models
+dev` warns at the start if there are such changes; it does not see the ones you
+make later. Before you compare or share scores, commit, raise `version`, and run
+the backtest again.
+
+After a commit with the same version, `models dev` warns, and
 chap-core refuses to run the model:
 
 ```text
