@@ -632,6 +632,16 @@ pub(crate) fn analytics_route(
             Some((200, json, r#"{"message":"deleted"}"#.to_string()))
         }
         ("GET", "/v1/crud/configured-models") => Some((200, json, configured_models_payload())),
+        // One setup of the failing model, and one of a version that is gone.
+        ("GET", "/v1/crud/prediction-setups") => Some((
+            200,
+            json,
+            serde_json::json!([
+                {"id": 1, "name": "live", "configuredModel": {"id": 15}},
+                {"id": 2, "name": "gone", "configuredModel": {"id": 9999}},
+            ])
+            .to_string(),
+        )),
         ("GET", _) if route == format!("/v1/crud/backtests/{TEST_BACKTEST}") => {
             Some((200, json, BACKTEST_ROW.to_string()))
         }

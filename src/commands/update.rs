@@ -35,6 +35,7 @@ mod models;
 mod registry;
 mod report;
 mod restart;
+mod setups;
 mod tags;
 
 use crate::cli::UpdateArgs;
@@ -265,6 +266,21 @@ fn update(ctx: &Ctx, args: &UpdateArgs, warnings: &mut Vec<String>) -> Result<()
             false => output::warn(&warning),
         }
     }
+    // A setup belongs to one version of its model, so a model that moves can
+    // stop it. The new version starts only at the next restart, so the end of
+    // this run is early enough to say it.
+    let mut setups_hint = None;
+    if own_chap_core {
+        let api = super::configs::api_of(&project);
+        match setups::check(&project, &api, &report.models) {
+            setups::Setups::Checked(found) => warnings.extend(found),
+            // A stopped chap-core is no fault, so only a running one warns.
+            setups::Setups::Unknown(text) if report.stack_running == Some(true) => {
+                warnings.push(text)
+            }
+            setups::Setups::Unknown(text) => setups_hint = Some(text),
+        }
+    }
     // DHIS2 needs no move to be at risk: the pull alone can bring an image
     // that migrates `dhis2_db` on the next `chap-devops up`, and nothing in the plan
     // above would show it. In the dry run too, where it is the only thing this
@@ -284,6 +300,9 @@ fn update(ctx: &Ctx, args: &UpdateArgs, warnings: &mut Vec<String>) -> Result<()
             dry_run(lines, updated(&report).as_deref());
             registry_hint(&report, lines);
             modeling_app::modeling_app_lines(report.modeling_app.as_ref(), lines);
+            if let Some(hint) = &setups_hint {
+                lines.hint(hint.as_str());
+            }
             for warning in &warnings {
                 lines.warning(warning.as_str());
             }
@@ -371,6 +390,9 @@ fn update(ctx: &Ctx, args: &UpdateArgs, warnings: &mut Vec<String>) -> Result<()
         );
         registry_hint(&report, lines);
         modeling_app::modeling_app_lines(report.modeling_app.as_ref(), lines);
+        if let Some(hint) = &setups_hint {
+            lines.hint(hint.as_str());
+        }
         for warning in &warnings {
             lines.warning(warning.as_str());
         }

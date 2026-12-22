@@ -3,6 +3,7 @@ use super::components::*;
 use super::models::*;
 use super::report::*;
 use super::restart::*;
+use super::setups;
 use super::tags::*;
 use super::*;
 use crate::chapcore;
@@ -1266,4 +1267,76 @@ fn a_moved_pin_keeps_the_one_before_it() {
     assert_eq!(pinned.previous, None);
     record_previous(&mut pinned, "sha-1111111", false);
     assert_eq!(pinned.previous.map(|p| p.image_digest), Some(Some(digest)));
+}
+
+/// A row that moves chapkit_ewars_model from 1.0.0 to 1.1.0.
+fn moved_row() -> ModelUpdate {
+    let (_dir, project, _) = project_with(&["chapkit_ewars_model"]);
+    let entry = &project.state.models["chapkit_ewars_model"];
+    let mut row = ModelUpdate::unchanged("chapkit_ewars_model", entry);
+    row.old_version = "1.0.0".to_string();
+    row.new_version = "1.1.0".to_string();
+    row.changed = true;
+    row
+}
+
+/// chap-core lists the configured models of the live version only, so a setup
+/// that an earlier update stopped has an id that is not in the list.
+#[test]
+fn only_the_setups_of_the_live_version_are_counted() {
+    let live = serde_json::json!([
+        {"id": 19, "name": "chapkit-ewars-model:monthly"},
+        {"id": 20, "name": "chapkit-ewars-model"},
+        {"id": 21, "name": "another-model:monthly"},
+    ]);
+    let setups = serde_json::json!([
+        {"id": 1, "configuredModel": {"id": 19}},
+        {"id": 2, "configuredModel": {"id": 20}},
+        {"id": 3, "configuredModel": {"id": 21}},
+        {"id": 4, "configuredModel": {"id": 7}},
+        {"id": 5},
+    ]);
+    assert_eq!(setups::count(&setups, &live, "chapkit-ewars-model"), 2);
+    assert_eq!(setups::count(&setups, &live, "another-model"), 1);
+    assert_eq!(setups::count(&setups, &live, "no-model"), 0);
+}
+
+#[test]
+fn the_setups_warning_gives_the_way_to_keep_them() {
+    let mut row = moved_row();
+    assert_eq!(setups::warning(&row, 0), None);
+    let one = setups::warning(&row, 1).unwrap();
+    assert!(
+        one.starts_with("1 prediction setup uses chapkit_ewars_model 1.0.0,"),
+        "{one}"
+    );
+    assert!(
+        one.contains("`chap-devops models enable chapkit_ewars_model --version 1.0.0`"),
+        "{one}"
+    );
+    let two = setups::warning(&row, 2).unwrap();
+    assert!(two.starts_with("2 prediction setups use "), "{two}");
+    // A model of the deployment's own has no marketplace version to enable.
+    row.manual = true;
+    let manual = setups::warning(&row, 1).unwrap();
+    assert!(!manual.contains("models enable"), "{manual}");
+}
+
+/// Nothing is asked when no version moves: this address answers nothing.
+#[test]
+fn a_run_that_moves_no_version_does_not_ask_for_setups() {
+    let (_dir, project, _) = project_with(&["chapkit_ewars_model"]);
+    let timeout = std::time::Duration::from_secs(1);
+    let api = crate::api::Api::new("http://127.0.0.1:1", None, timeout);
+    let mut row = moved_row();
+    assert!(matches!(
+        setups::check(&project, &api, std::slice::from_ref(&row)),
+        setups::Setups::Unknown(_)
+    ));
+    // The same version with a new digest stays the live version.
+    row.new_version = row.old_version.clone();
+    assert_eq!(
+        setups::check(&project, &api, &[row]),
+        setups::Setups::Checked(Vec::new())
+    );
 }

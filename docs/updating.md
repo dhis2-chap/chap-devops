@@ -204,6 +204,37 @@ updated chap-core latest -> master; restart needed: chap, worker
 run `chap-devops restart` to apply
 ```
 
+## Prediction setups and model updates
+
+A prediction setup in the Modeling App belongs to one version of its model. When
+a new version of the model starts, chap-core refuses to run the old setup, and
+the app shows `Cannot run prediction`. We tested this with chap-core v2.9.0 and
+Modeling App 7.9.0.
+
+So `chap-devops update` asks chap-core for the prediction setups of each model
+that moves to a new version. If a model has some, a warning says so.
+`--dry-run` gives the same warning:
+
+```text
+warning: 1 prediction setup uses chapkit_simple_multistep_model 0.1.4, and chap-core can refuse to run it when 0.1.5 starts; to keep it, run `chap-devops models enable chapkit_simple_multistep_model --version 0.1.4` before you start the new version; to move to 0.1.5, evaluate it and make a new prediction setup
+```
+
+`update` does not start the new version, so the setups still run at that time.
+Decide before you run `chap-devops restart` or `chap-devops up`:
+
+- **Keep the setups.** Run the `chap-devops models enable` command from the
+  warning. It pins the model to the old version, and later updates do not move
+  it.
+- **Move to the new version.** Start it, evaluate it in the Modeling App, and
+  make a new prediction setup from that evaluation.
+
+If the new version runs already, the same `models enable` command and
+`chap-devops up --wait` make the old setups run again.
+
+If chap-core does not answer, chap-devops cannot check. This is a warning when
+the deployment runs. When it is stopped, only `-v` shows it. `chap-devops models
+enable` also moves a pin, and it does not do this check.
+
 ## What "needs a restart" means
 
 For every running container, `update` asks docker two questions:
