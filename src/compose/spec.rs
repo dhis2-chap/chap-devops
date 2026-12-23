@@ -30,7 +30,7 @@ pub struct UpstreamCompose {
 
 /// The services chap-core's `compose.ghcr.yml` defines, for a base file
 /// nothing could read the names out of.
-pub const UPSTREAM_SERVICES: [&str; 4] = ["chap", "worker", "redis", "postgres"];
+pub const UPSTREAM_SERVICES: [&str; 5] = ["chap", "worker-init", "worker", "redis", "postgres"];
 
 /// Values for `compose.chap-devops.yml`.
 #[derive(Debug, Clone)]

@@ -302,6 +302,7 @@ fn check_not_baseline(name: &str, option: &str) -> Result<()> {
 pub const RESERVED_SERVICE_IDS: &[&str] = &[
     "chap",
     "worker",
+    "worker-init",
     "redis",
     "postgres",
     "ogs",

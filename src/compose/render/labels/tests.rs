@@ -99,7 +99,10 @@ fn a_model_and_its_init_container_carry_the_model_labels() {
 fn every_chap_core_service_is_labelled_through_the_chap_devops_overlay() {
     let text = render_chap_devops_overlay(&ChapDevopsOverlaySpec::new(8000));
     let names: Vec<String> = labels_of(&text).into_iter().map(|(n, _)| n).collect();
-    assert_eq!(names, ["chap", "worker", "redis", "postgres"]);
+    assert_eq!(
+        names,
+        ["chap", "worker", "worker-init", "redis", "postgres"]
+    );
     assert_labels(
         &text,
         &[(LABEL_ROLE, ROLE_CHAP_CORE), (LABEL_KIND, KIND_INIT)],
