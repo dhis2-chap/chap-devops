@@ -737,6 +737,28 @@ fn base_needs_no_env_file_and_keeps_the_networks_split() {
 }
 
 #[test]
+fn base_shares_the_datasets_volume_between_the_api_and_the_worker() {
+    // chap-core stores datasets as files under <CHAP_DATA>/datasets. The API
+    // writes them and the worker reads them, so both mount one named volume;
+    // without it each container keeps its own copy, which a recreate loses.
+    let doc = parse(&render_base(&BaseSpec { upstream: None }));
+    for name in ["chap", "worker"] {
+        let svc = service(&doc, name);
+        assert_eq!(
+            svc["environment"]["CHAP_DATA"].as_str(),
+            Some("/data"),
+            "{name}"
+        );
+        let mounted = svc["volumes"].as_sequence().unwrap().iter().any(|mount| {
+            mount["source"].as_str() == Some("datasets")
+                && mount["target"].as_str() == Some("/data/datasets")
+        });
+        assert!(mounted, "{name} does not mount datasets at /data/datasets");
+    }
+    assert!(doc["volumes"].get("datasets").is_some());
+}
+
+#[test]
 fn base_from_upstream_keeps_the_fetched_body_verbatim() {
     // Only the first line differs between the two renderings; the second
     // is the same note, and everything after it is upstream's.

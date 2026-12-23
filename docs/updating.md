@@ -370,7 +370,9 @@ warning saying what Chap will actually run.
 `--chap-tag latest|master` keeps a moving tag instead. There is nothing to
 move, so `update` only re-pulls it. Compose never re-pulls a tag it already
 has, so the image is refreshed by `chap-devops docker pull`, `chap-devops update` or
-`chap-devops up --pull`. The first `chap-devops up` of a deployment is the
+`chap-devops up --pull`. Each of them also brings the `compose.yml` that
+belongs to the tag today, because a new image can need a volume that only the
+new file has. The first `chap-devops up` of a deployment is the
 exception: when the database of chap-core does not exist yet, it pulls the chap
 and worker images first, and says so:
 
@@ -534,15 +536,20 @@ move.
 
 ### Moving backwards
 
-Going back to an older chap-core means running an older schema against a
-database a newer one has already migrated. `chap-devops` does not know chap-core's
-migrations and will not pretend to, so it names the risk and asks:
+A newer chap-core migrates its database when it starts, and a move back to an
+older chap-core does not undo that. The older one can then fail to start, or
+start and fail to read its data. chap-devops does not know chap-core's
+migrations, so it names the risk and asks:
 
 ```text
-warning: moving chap-core from master to v2.4.0 can run an older schema against a database migrated by the newer one; run `chap-devops backup create` first
+warning: moving chap-core from master to v2.4.0 does not move its database back, so v2.4.0 can fail to start or to read its data; to go back with the data, run `chap-devops backup restore` with a backup from before the move to master
 
 move chap-core from master to v2.4.0? [y/N]
 ```
+
+A backup that you make now does not help: it holds the migrated database. Use
+one from before the update. The restore also puts the old tag back, so you do
+not need `update --chap-tag`. Data from after that backup is lost.
 
 An answer other than `y` stops the run with
 `error: cancelled; nothing was fetched, written or pulled`.
