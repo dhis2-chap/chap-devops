@@ -371,6 +371,7 @@ fn start(ctx: &Ctx, project: &Project, report: &RestoreReport) -> Result<()> {
             "{restored}, and did not start the deployment: {why}\n  if you move the port, run `chap-devops up` to start it"
         ));
     }
+    crate::commands::docker::owners::repair(ctx, project, false);
     let code = docker::run_compose(project, &["up".to_string(), "-d".to_string()])?;
     if code != 0 && interrupt::requested() {
         return Err(stopped().into());

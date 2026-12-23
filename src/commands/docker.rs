@@ -10,6 +10,7 @@ mod args;
 mod down;
 mod fresh;
 pub(crate) mod half_built;
+pub(crate) mod owners;
 mod preflight;
 mod previous;
 mod removal;
@@ -134,6 +135,11 @@ pub fn run(ctx: &Ctx, cmd: &DockerCmd) -> Result<()> {
         && !args.pull
     {
         fresh::pull_first(ctx, &project, &before, new_dhis2_db);
+    }
+    if let DockerCmd::Up(args) = cmd
+        && owners::starts_worker(&args.extra)
+    {
+        owners::repair(ctx, &project, args.pull);
     }
 
     // A config file edited under a running service is the one change compose

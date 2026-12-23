@@ -58,6 +58,7 @@ mod status;
 mod top;
 mod update;
 mod update_models;
+mod volume_owner;
 mod volumes;
 mod wait;
 mod workers;

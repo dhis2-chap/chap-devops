@@ -69,8 +69,8 @@ bug that is fixed leaves the file.
 - A new deployment of v2.10.0 works.
 - Fix: run the worker as 1002 again, or change the owner of the volumes when the
   worker starts. dhis2-chap/chap-core#991 sets both images to 1000, which keeps
-  the problem for each update from v2.9.0 or older. Until then the command in
-  `docs/troubleshooting.md` repairs the volumes.
+  the problem for each update from v2.9.0 or older. `chap-devops up` changes the
+  owner itself; a deployment without chap-devops has to do it by hand.
 
 ### Plot requests grow with the locations
 

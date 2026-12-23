@@ -934,17 +934,17 @@ PermissionError: [Errno 13] Permission denied: '/data/logs/task_98985ae9-f9c6-43
 ```
 
 The worker of v2.9.0 ran as the user 1002, and the worker of v2.10.0 runs as
-1000. The volumes from before the update still belong to 1002. Give them to the
-user of the worker that runs now:
+1000. The volumes from before the update still belong to 1002. `chap-devops up`
+and `chap-devops backup restore` give them to the user of the worker before it
+starts, and say so:
 
-```sh
-chap-devops docker run run --rm --no-deps --user 0:0 --cap-add CHOWN \
-  --cap-add DAC_READ_SEARCH --entrypoint chown worker -R chap:chap \
-  /data/logs /data/runs /data/uv /data/renv /data/pytensor
+```text
+giving /data/logs, /data/runs to the user of chap-core's worker, 1000:1000
 ```
 
-The command changes only the owner of the files. If you go back to v2.9.0, run
-it again, because the older worker has the other user.
+So run `chap-devops up`. It changes only the owner of the files, and only in the
+volumes that the worker cannot write to. A move back to v2.9.0 is repaired the
+same way. A folder of this machine that you mount yourself keeps its owner.
 
 ## `Permission denied` from a model's own binaries
 
