@@ -78,7 +78,7 @@ pub fn warnings<'a>(runs: impl Iterator<Item = (String, &'a Child)>) -> Vec<Stri
     .collect()
 }
 
-/// End the process with the exit code of a series: Ctrl-C first, then 1 when
+/// End the process with the exit code of a `bench`: Ctrl-C first, then 1 when
 /// a part of it failed.
 pub fn exit(stopped: bool, failed: bool) -> Result<()> {
     if stopped {

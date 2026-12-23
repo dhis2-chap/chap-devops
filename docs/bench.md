@@ -88,7 +88,8 @@ count `N`, `FAILED`, then `MIN`, `P50`, `P95` and `MAX`, then `SIZE` and
 
 The times are the time until the whole answer came and was unpacked.
 A failed request counts with the time it took, because a person waited that
-long. Each failed request adds a warning with what chap-core said. `--json`
+long. Each failed request adds a warning with what chap-core said. The command
+then exits with status 1, after the whole table or JSON document. `--json`
 gives every row with its `page` and `step`, `min_ms`, `p50_ms`, `p95_ms`,
 `max_ms`, `bytes`, `wire_bytes` and the count of each HTTP status. `pages`
 gives each page with its `steps` and its time to open (`ms`), and `skipped`

@@ -206,7 +206,9 @@ pub fn run(ctx: &Ctx, args: &BenchArgs) -> Result<()> {
                 "`--parallel 8` sends eight at a time, as the Modeling App does when a page opens",
             );
         }
-    })
+    })?;
+    // The report is complete on both streams; only the exit code is left.
+    compare::exit(false, results.iter().any(|r| r.failed > 0))
 }
 
 /// Why `--resources` gave nothing, when it was asked for and `recorded` is

@@ -32,7 +32,7 @@ fn bench_times_the_newest_backtest_and_warns_about_a_failed_request() {
         &["bench", "--repeat", "2", "--parallel", "3"],
     )
     .assert()
-    .success()
+    .code(1)
     .get_output()
     .clone();
     let stdout = String::from_utf8(output.stdout).expect("text");
