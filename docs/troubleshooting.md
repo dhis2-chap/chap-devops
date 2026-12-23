@@ -925,6 +925,27 @@ root image), so this is fixed by construction. If you see it anyway:
 A model that crash-loops right after starting is almost always one of the last
 two.
 
+## `Permission denied: '/data/logs/task_...'` after an update of chap-core
+
+Every job fails after an update from chap-core v2.9.0 to v2.10.0:
+
+```text
+PermissionError: [Errno 13] Permission denied: '/data/logs/task_98985ae9-f9c6-432a-b71e-62f677c7f931.debug.txt'
+```
+
+The worker of v2.9.0 ran as the user 1002, and the worker of v2.10.0 runs as
+1000. The volumes from before the update still belong to 1002. Give them to the
+user of the worker that runs now:
+
+```sh
+chap-devops docker run run --rm --no-deps --user 0:0 --cap-add CHOWN \
+  --cap-add DAC_READ_SEARCH --entrypoint chown worker -R chap:chap \
+  /data/logs /data/runs /data/uv /data/renv /data/pytensor
+```
+
+The command changes only the owner of the files. If you go back to v2.9.0, run
+it again, because the older worker has the other user.
+
 ## `Permission denied` from a model's own binaries
 
 ```text
