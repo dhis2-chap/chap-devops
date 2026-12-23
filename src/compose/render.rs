@@ -45,8 +45,8 @@ pub(crate) fn normalize_newlines(text: &str) -> String {
     text.replace("\r\n", "\n")
 }
 
-/// chap-core's `compose.ghcr.yml` of v2.9.0, verbatim but for the header
-/// comment.
+/// chap-core's `compose.ghcr.yml` of `master` after v2.10.0, with the
+/// `datasets` volume, verbatim but for the header comment.
 static BASE_TEMPLATE: LazyLock<String> =
     LazyLock::new(|| normalize_newlines(include_str!("templates/compose.base.yml")));
 
