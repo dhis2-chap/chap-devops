@@ -258,6 +258,46 @@ fn a_plain_update_on_a_moving_tag_follows_its_compose_file() {
     assert_eq!(read(&cached), now);
 }
 
+/// The image and the compose file of a moving tag belong together, so each
+/// command that pulls the image brings the file too, and a plain `up` neither.
+#[cfg(unix)]
+#[test]
+fn a_pull_of_a_moving_tag_brings_its_compose_file() {
+    let (sandbox, dir, port, _temp, bin) = pinned_sandbox();
+    let ends = |port: u16, args: &[&str]| {
+        let mut cmd = sandbox.online(port);
+        let path = std::env::var("PATH").unwrap_or_default();
+        cmd.env("PATH", format!("{}:{path}", bin.display()));
+        let out = cmd.args(args).output().expect("chap-devops runs");
+        String::from_utf8_lossy(&out.stderr).to_string()
+    };
+    let has = |tag: &str| {
+        read(&dir.join("compose.yml")).contains(&format!("CHAP_DEVOPS_TEST_REF: {tag}\n"))
+    };
+    online_update(&sandbox, port, &bin, &["--chap-tag", "latest"])
+        .assert()
+        .success();
+    assert!(has("v2.3.1"));
+
+    let with = |tag: &str| {
+        let mut hub = Hub::new();
+        hub.releases
+            .insert(0, (tag.into(), "2026-10-01T10:00:00Z".into()));
+        hub.start()
+    };
+    let newer = with("v2.4.0");
+    ends(newer, &["up", "--no-preflight"]);
+    assert!(has("v2.3.1"), "a plain `up` keeps what runs");
+    let said = ends(newer, &["docker", "pull"]);
+    assert!(has("v2.4.0"), "{said}");
+
+    let newest = with("v2.5.0");
+    ends(newest, &["--offline", "docker", "pull"]);
+    assert!(has("v2.4.0"), "`--offline` asks nobody");
+    let said = ends(newest, &["up", "--pull", "--no-preflight"]);
+    assert!(has("v2.5.0"), "{said}");
+}
+
 /// `latest` is the newest release, so `--pin-chap-core` from it pins the same
 /// image and asks nothing. From `dev`, the refusal names the flag it came from.
 #[cfg(unix)]

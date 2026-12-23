@@ -16,7 +16,13 @@ const POLL: Duration = Duration::from_secs(2);
 /// How many lines of a failed `pg_restore`'s stderr are printed.
 const STDERR_TAIL: usize = 10;
 
-/// `pg_restore --clean --if-exists` the dump into a running postgres.
+/// Load the dump into a new database beside the current one, then put it in
+/// the place of the current one.
+///
+/// Not `pg_restore --clean` over the current one: that drops only what the
+/// dump holds. A newer chap-core adds and renames tables, their foreign keys
+/// stop the drops, and a restore of the backup from before an update then ends
+/// half done. A dump that does not load leaves the current database as it was.
 pub(super) fn restore_database(
     project: &Project,
     archive: &Path,
@@ -41,31 +47,70 @@ pub(super) fn restore_database(
         )?;
     }
     wait_for_postgres(project)?;
-    check_connection(project, &user, &name)?;
+    check_connection(project, &user)?;
 
     let dump = stage.path("chap_core.dump")?;
     backup::tar_extract_member_to(archive, &db.path, &dump)?;
 
+    super::go_on()?;
+    let new = new_database(&name);
+    admin_sql(project, &user, &backup::sql_make_database(&new))?;
     let args = exec_args(
         "postgres",
-        &[
-            "pg_restore",
-            "-U",
-            &user,
-            "-d",
-            &name,
-            "--clean",
-            "--if-exists",
-            "--no-owner",
-        ],
+        &["pg_restore", "-U", &user, "-d", &new, "--no-owner"],
     );
-    super::go_on()?;
-    report.half_done = Some(format!("the {name} database may be incomplete"));
-    let piped = docker::run_compose_piped(project, &args, Some(&dump), None)?;
+    let loaded = load(project, &args, &dump, report);
+    // Ctrl-C ends the load too, and compose can call that a success.
+    if let Err(err) = loaded.and_then(|()| super::go_on()) {
+        let _ = admin_sql(project, &user, &backup::sql_drop_database(&new));
+        return Err(err.context(format!("the {name} database was not changed")));
+    }
+    report.half_done = Some(format!(
+        "the {name} database can be missing, with its restored data in `{new}`"
+    ));
+    admin_sql(project, &user, &backup::sql_replace_database(&name, &new))?;
+    report.half_done = None;
+    report.database = true;
+    Ok(())
+}
+
+/// The database that a restore of `name` loads the dump into.
+fn new_database(name: &str) -> String {
+    format!("{name}_restore")
+}
+
+/// Run `statements` on the `postgres` database, which is there whatever
+/// happens to chap-core's own.
+fn admin_sql(project: &Project, user: &str, statements: &[String]) -> Result<()> {
+    let mut cmd = vec![
+        "psql",
+        "-U",
+        user,
+        "-d",
+        "postgres",
+        "-v",
+        "ON_ERROR_STOP=1",
+        "-q",
+    ];
+    for statement in statements {
+        cmd.extend(["-c", statement]);
+    }
+    let (code, _, stderr) = docker::compose_output(project, &exec_args("postgres", &cmd))?;
+    if code != 0 {
+        return Err(anyhow::anyhow!(
+            "psql failed (exit {code}): {}",
+            backup::first_line(&stderr)
+        ));
+    }
+    Ok(())
+}
+
+/// Run `pg_restore`, and read what it said.
+fn load(project: &Project, args: &[String], dump: &Path, report: &mut RestoreReport) -> Result<()> {
+    let piped = docker::run_compose_piped(project, args, Some(dump), None)?;
     match backup::pg_restore_outcome(piped.code, &piped.stderr) {
         PgRestore::Ok => {}
-        // Exit 1 with nothing but the complaints `--clean --if-exists` cannot
-        // avoid, and the count that says pg_restore carried on regardless:
+        // Exit 1 with nothing but harmless complaints, and the count that says pg_restore carried on regardless:
         // restored. See `backup::pg_restore_outcome`.
         PgRestore::Warnings => {
             report.database_warnings = backup::pg_restore_warnings(&piped.stderr);
@@ -87,28 +132,27 @@ pub(super) fn restore_database(
             ));
         }
     }
-    report.half_done = None;
-    report.database = true;
     Ok(())
 }
 
 /// Prove the connection before anything is dropped.
 ///
 /// `pg_restore` reports a connection it never made as exit 1, the same code it
-/// uses for the object drops `--clean --if-exists` cannot avoid, so a restore
+/// uses for a restore with harmless complaints, so a restore
 /// that never reached the server is one exit code away from one that finished
 /// with warnings. Asking for `select 1` first turns that into the error
-/// PostgreSQL actually gave: the wrong role, a database that is not there, a
-/// server still starting up.
-fn check_connection(project: &Project, user: &str, name: &str) -> Result<()> {
+/// PostgreSQL actually gave: the wrong role, or a server still starting up. It
+/// asks the `postgres` database, because a restore that stopped at the wrong
+/// moment leaves none of its own.
+fn check_connection(project: &Project, user: &str) -> Result<()> {
     let args = exec_args(
         "postgres",
-        &["psql", "-U", user, "-d", name, "-tAc", "select 1"],
+        &["psql", "-U", user, "-d", "postgres", "-tAc", "select 1"],
     );
     let (code, _, stderr) = docker::compose_output(project, &args)?;
     if code != 0 {
         return Err(anyhow::anyhow!(
-            "the database {name} could not be reached as {user} (psql exited {code}): {}; \
+            "postgres could not be reached as {user} (psql exited {code}): {}; \
              pg_restore did not run",
             backup::first_line(&stderr)
         ));

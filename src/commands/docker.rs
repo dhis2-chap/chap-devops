@@ -37,6 +37,23 @@ use report::{
 };
 use up::finish_up;
 
+/// The compose file of a moving tag, before its images are pulled. `true` when
+/// a new one came.
+fn refresh_file(ctx: &Ctx, project: &mut Project) -> Result<bool> {
+    let new =
+        super::update::refresh_moving_file(project, ctx.registry.offline, ctx.registry.timeout)?;
+    if new {
+        note(
+            ctx,
+            &ctx.out.backticks(&format!(
+                "`compose.yml` now has the services that belong to `{}` today",
+                project.state.chap_image_tag
+            )),
+        );
+    }
+    Ok(new)
+}
+
 /// Run one docker compose wrapper against the project's explicit `-f` list.
 ///
 /// A non-zero child exit status surfaces as [`ChapError::DockerFailed`] so
@@ -61,7 +78,7 @@ pub fn run(ctx: &Ctx, cmd: &DockerCmd) -> Result<()> {
     // record in it, so both hold the state lock; `up` lets go of it once the
     // files are written, before compose starts anything.
     let (mut project, mut lock) = match cmd {
-        DockerCmd::Up(_) | DockerCmd::Down(_) => {
+        DockerCmd::Up(_) | DockerCmd::Down(_) | DockerCmd::Pull(_) => {
             let (project, lock) = ctx.project_mut()?;
             (project, Some(lock))
         }
@@ -73,7 +90,17 @@ pub fn run(ctx: &Ctx, cmd: &DockerCmd) -> Result<()> {
         }
         _ => (ctx.project()?, None),
     };
+    if let DockerCmd::Pull(_) = cmd {
+        if refresh_file(ctx, &mut project)? {
+            let registry = super::registry_for(ctx, Some(&project))?;
+            sync(&mut project, &registry, false)?;
+        }
+        lock.take();
+    }
     if let DockerCmd::Up(args) = cmd {
+        if args.pull || fresh::chap_db_is_new(&project) {
+            refresh_file(ctx, &mut project)?;
+        }
         let registry = super::registry_for(ctx, Some(&project))?;
         let report = sync(&mut project, &registry, false)?;
         super::sync::announce(ctx, &report, &project);

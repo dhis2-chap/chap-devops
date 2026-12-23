@@ -4,8 +4,8 @@
 /// said.
 ///
 /// The exit code alone is not enough. `pg_restore` exits 1 both when it
-/// finished and only complained about objects `--clean --if-exists` could not
-/// avoid complaining about, and when it restored nothing at all - a refused
+/// finished and only complained about objects that were there already or not
+/// at all, and when it restored nothing at all - a refused
 /// connection is exit 1 too. Reading every 1 as "restored, with warnings" is
 /// how a failed restore comes to be reported as a success, so exit 1 is only
 /// read that way when `pg_restore` also said it ignored those errors and
@@ -21,12 +21,10 @@ pub enum PgRestore {
     Failed,
 }
 
-/// The `pg_restore: error:` lines a `--clean --if-exists --no-owner` restore
-/// prints while losing nothing.
+/// The `pg_restore: error:` lines a restore prints while losing nothing.
 ///
-/// `--clean` drops what the dump is about to create, `--if-exists` makes the
-/// drops conditional at the SQL level but PostgreSQL still reports the objects
-/// inside them that were never there (`does not exist`); a dump reloaded into
+/// A drop or a comment can name an object that is not there (`does not
+/// exist`); a dump reloaded into
 /// a database that kept an extension or a schema reports `already exists`; and
 /// `--no-owner` leaves objects to the restoring role, which may not own what
 /// it is asked to re-own (`must be owner of`). Everything else - a refused
