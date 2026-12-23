@@ -68,6 +68,9 @@ pub struct RestorePlan {
     pub removes: Vec<String>,
     /// Whether the database will be restored over the running one.
     pub database: bool,
+    /// Whether chap-core's datasets volume will be emptied and refilled with
+    /// the database: only when the archive holds it.
+    pub datasets: bool,
     /// Model data volumes that will be emptied and refilled.
     pub models: Vec<PlannedModel>,
     /// Component data volumes that will be emptied and refilled.
@@ -177,6 +180,17 @@ pub fn plan_text(plan: &RestorePlan) -> String {
             db.name
         )),
         _ => text.push_str("  database    nothing\n"),
+    }
+    if let Some(set) = manifest
+        .database
+        .as_ref()
+        .and_then(|db| db.datasets.as_ref())
+        .filter(|_| plan.datasets)
+    {
+        text.push_str(&format!(
+            "  datasets    {} emptied and refilled (volume {})\n",
+            set.data_dir, set.volume
+        ));
     }
     if plan.models.is_empty() {
         text.push_str("  models      nothing\n");

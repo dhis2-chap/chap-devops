@@ -590,6 +590,68 @@ fn a_restore_replaces_the_database_only_after_a_complete_load() {
     );
 }
 
+/// chap-core and its worker hold still from before the dump until the datasets
+/// volume is read, and the archive brings the volume back with the database.
+#[test]
+fn the_datasets_are_in_the_backup_and_the_restore_of_the_database() {
+    let sandbox = Sandbox::new();
+    let source = sandbox.project();
+    sandbox.init(&["--models", "none"]).assert().success();
+    let out = sandbox.home.path().join("archives");
+    std::fs::create_dir_all(&out).unwrap();
+    let volume = tempfile::tempdir().unwrap();
+    std::fs::create_dir(volume.path().join("848a")).unwrap();
+    let up = "*' ps --format json'*) for s in postgres chap worker; do \
+              echo \"{\\\"Service\\\":\\\"$s\\\",\\\"State\\\":\\\"running\\\"}\"; done;;\n";
+    let fake = Fake::new(&format!(
+        "{up}*' pg_dump '*) echo dump;;\n\
+         *'SELECT storage_path'*) echo datasets/848a; echo datasets/gone;;\n\
+         'run --rm --name '*) tar cf - -C '{}' .;;",
+        volume.path().display()
+    ));
+    let create = ["backup", "create", "--out", out.to_str().unwrap()];
+    let (_, stderr) = said(fake.run(&sandbox, &source, &create).assert().success());
+    assert!(
+        stderr.contains("1 of 2 datasets have no files in chap-core's `datasets` volume"),
+        "{stderr}"
+    );
+    let calls = fake.calls();
+    let at = |what: &str| calls.lines().position(|call| call.contains(what));
+    for service in ["chap", "worker"] {
+        let paused = at(&format!(" pause {service}"));
+        let resumed = at(&format!(" unpause {service}"));
+        assert!(paused.is_some() && paused < at(" pg_dump "), "{calls}");
+        assert!(at("run --rm --name ") < resumed, "{calls}");
+    }
+
+    let archive = only_archive(&out);
+    let restore = |archive: &Path| {
+        let args = [
+            "backup",
+            "restore",
+            archive.to_str().unwrap(),
+            "--db-only",
+            "--no-start",
+            "--yes",
+        ];
+        fake.run(&sandbox, &source, &args).assert()
+    };
+    let (stdout, _) = said(restore(&archive).success());
+    assert!(
+        stdout.contains("the chap_core database and its datasets"),
+        "{stdout}"
+    );
+    // An archive that lost the files changes nothing.
+    let without = changed(&archive, |dir| {
+        std::fs::remove_file(dir.join("db/datasets.tar")).unwrap();
+    });
+    let (_, stderr) = said(restore(&without).failure());
+    assert!(
+        stderr.contains("does not hold db/datasets.tar") && stderr.contains("nothing was changed"),
+        "{stderr}"
+    );
+}
+
 /// The name an archive brings can be in use by the deployment it came from:
 /// its database is not replaced while it runs.
 #[test]

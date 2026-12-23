@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 fn manifest() -> Manifest {
     Manifest {
-        schema_version: crate::backup::SCHEMA_VERSION,
+        schema_version: 1,
         created_by: "chap-devops 0.1.0".into(),
         created_at: "2026-09-23T07:10:00Z".into(),
         project: "e2e".into(),
@@ -28,6 +28,7 @@ fn manifest() -> Manifest {
             name: "chap_core".into(),
             server_version: Some("17.6".into()),
             size_bytes: 2048,
+            datasets: None,
         }),
         models: vec![
             ManifestModel {
@@ -352,6 +353,7 @@ fn report(started: bool, warnings: Vec<&str>) -> RestoreReport {
         env_backup: Some(ENV_BACKUP_FILE.to_string()),
         kept_credentials: Vec::new(),
         database: true,
+        datasets: false,
         database_warnings: warnings.into_iter().map(str::to_string).collect(),
         models: vec!["chapkit-ewars-model".into()],
         components: vec!["ogs".into()],
@@ -529,4 +531,25 @@ fn a_dhis2_dump_keeps_this_password_and_takes_the_archive_key() {
         dhis2_credentials_kept(Dhis2DbRestore::Volume).is_empty(),
         "a whole volume brings its own password"
     );
+}
+
+#[test]
+fn an_archive_without_the_files_of_its_datasets_is_said() {
+    use super::datasets::not_in_archive;
+    assert_eq!(not_in_archive(0), None);
+    let warning = not_in_archive(2).expect("a warning");
+    assert!(
+        warning.starts_with("the archive has 2 datasets without their files"),
+        "{warning}"
+    );
+}
+
+#[test]
+fn the_summary_says_when_the_datasets_came_back_with_the_database() {
+    let mut restored = report(true, vec![]);
+    restored.datasets = true;
+    assert!(rendered(&restored).starts_with(
+        "restored 2 files, the chap_core database and its datasets, the data of \
+             chapkit-ewars-model, ogs\n"
+    ));
 }

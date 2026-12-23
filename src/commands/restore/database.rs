@@ -71,7 +71,7 @@ pub(super) fn restore_database(
     admin_sql(project, &user, &backup::sql_replace_database(&name, &new))?;
     report.half_done = None;
     report.database = true;
-    Ok(())
+    super::datasets::restore_datasets(project, archive, stage, report)
 }
 
 /// The database that a restore of `name` loads the dump into.

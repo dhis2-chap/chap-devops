@@ -1,9 +1,9 @@
 # Backup and restore
 
 A deployment is four things: the files in the project directory, the chap-core
-database in PostgreSQL, one data volume per model service, and the state of
-each enabled component: the `ogs` and `s3` volumes, the `dhis2_home` volume and
-a `pg_dump` of the DHIS2 database.
+database in PostgreSQL with its `datasets` volume, one data volume per model
+service, and the state of each enabled component: the `ogs` and `s3` volumes,
+the `dhis2_home` volume and a `pg_dump` of the DHIS2 database.
 `chap-devops backup create` puts all four into one `tar.gz`, and
 `chap-devops backup restore` puts them back.
 
@@ -25,6 +25,8 @@ chap-devops-backup-<project>-<YYYYMMDD-HHMMSS>.tar.gz
   files/                     .env, .chap-devops/**, ogs/**, dhis2/** and every
                              compose*.yml at the project root
   db/chap_core.dump          pg_dump in the custom format (-Fc)
+  db/datasets.tar            chap-core's datasets volume, when the deployment
+                             has one: the files of each dataset in the dump
   models/<service_id>.tar    one model's data directory, as tar saw it
   components/<name>.tar      one component volume, likewise: ogs, s3 and
                              dhis2-home
@@ -187,6 +189,25 @@ stopped and started instead (`stopped for 6.0 s`), and where neither works the
 read goes ahead with a warning. The database needs none of this: `pg_dump`
 reads one transactional snapshot, however busy chap-core is while it runs.
 
+**chap-core's datasets.** A chap-core that stores its datasets as files keeps
+them in the `datasets` volume, and each dataset in the database names its
+folder there. The backup needs both, so `--no-db` leaves out both. chap-devops
+pauses `chap` and `worker` before the dump starts, and resumes them when it has
+read the volume. The dump itself can take longer. So a dataset that someone
+deletes during the backup is in the archive with its files, or not at all.
+
+A dataset that has no files in the volume gives a warning, because chap-core
+cannot read it:
+
+```text
+warning: 1 of 12 datasets have no files in chap-core's `datasets` volume, so the backup has none for them, and chap-core cannot read them; `chap-devops logs chap` names them
+```
+
+An archive with datasets has the manifest schema version 2. chap-devops 0.130.0
+and older do not read it, and say so. Those versions also do not save the
+files: a backup that they make of such a chap-core is not complete. After you
+update chap-devops, make a new backup.
+
 **OGS with the object store stops instead.** OGS holds a writer lease in the
 store while it runs, and a copy with a held lease makes an OGS that refuses to
 start. So `backup create` stops `ogs` and `s3`, reads the data folder and the store,
@@ -308,7 +329,9 @@ Then, in order:
    up; once `docker compose ps` reports it healthy, `psql -tAc 'select 1'` has
    to answer first. Then `pg_restore --no-owner` loads the dump into a new
    database, `chap_core_restore`. When the load is complete, the new database
-   replaces the current one,
+   replaces the current one. When the archive holds `db/datasets.tar`, the
+   `datasets` volume is then emptied and refilled through a `busybox`
+   container. An archive without it leaves the volume as it is,
 4. each model's data directory is emptied, hidden files included, and refilled
    through its init
    container, then chowned back to the model's numeric uid:gid (busybox resolves

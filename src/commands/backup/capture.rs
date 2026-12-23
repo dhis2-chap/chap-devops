@@ -8,39 +8,44 @@ use crate::docker;
 use crate::error::Result;
 use crate::project::{ENV_FILE, Project};
 
+/// An error when postgres is not up: the dump goes through `docker compose
+/// exec`, which needs a running container. `--no-db` is the way out.
+pub(super) fn check_postgres(running: &mut Running) -> Result<()> {
+    match running.has("postgres") {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(anyhow::anyhow!(
+            "the postgres container is not running, so the database cannot be dumped; \
+             start it with `chap-devops up`, or pass --no-db"
+        )),
+        Err(why) => Err(anyhow::anyhow!(
+            "the database cannot be dumped: {why}; fix that, or pass `--no-db`"
+        )),
+    }
+}
+
 /// `pg_dump -Fc` the chap-core database into the stage.
 ///
-/// postgres has to be up: the dump goes through `docker compose exec`, which
-/// needs a running container. `--no-db` is the way out when it is not.
+/// `pg_dump` reads a single transactional snapshot, so the dump is consistent
+/// however busy chap-core is while it runs. That is also why the database is
+/// dumped rather than its volume tarred.
 ///
-/// Nothing is paused for this one: `pg_dump` reads a single transactional
-/// snapshot, so the dump is consistent however busy chap-core is while it
-/// runs. That is also why the database is dumped rather than its volume
-/// tarred.
+/// `held` is whether chap-core is paused. A lock that it holds then stays, so
+/// `pg_dump` does not wait for it without end.
 pub(super) fn dump_database(
     project: &Project,
     stage: &Stage,
-    running: &mut Running,
+    held: bool,
 ) -> Result<ManifestDatabase> {
-    match running.has("postgres") {
-        Ok(true) => {}
-        Ok(false) => {
-            return Err(anyhow::anyhow!(
-                "the postgres container is not running, so the database cannot be dumped; \
-                 start it with `chap-devops up`, or pass --no-db"
-            ));
-        }
-        Err(why) => {
-            return Err(anyhow::anyhow!(
-                "the database cannot be dumped: {why}; fix that, or pass `--no-db`"
-            ));
-        }
-    }
     let env_body = std::fs::read_to_string(project.dir.join(ENV_FILE)).unwrap_or_default();
     let (user, name) = backup::postgres_credentials(&env_body);
 
     let dest = stage.path(DB_MEMBER)?;
-    let args = compose_exec("postgres", &["pg_dump", "-U", &user, "-Fc", &name]);
+    let mut dump = vec!["pg_dump", "-U", &user, "-Fc"];
+    if held {
+        dump.push("--lock-wait-timeout=20s");
+    }
+    dump.push(&name);
+    let args = compose_exec("postgres", &dump);
     let piped = docker::run_compose_piped(project, &args, None, Some(&dest))?;
     if piped.code != 0 {
         return Err(anyhow::anyhow!(
@@ -55,6 +60,7 @@ pub(super) fn dump_database(
         user,
         name,
         size_bytes: backup::file_size(&dest),
+        datasets: None,
     })
 }
 
@@ -420,6 +426,8 @@ pub(super) enum Omit {
     Models,
     /// `--no-components`, for a component volume.
     Components,
+    /// `--no-db`, for chap-core's datasets volume.
+    Database,
 }
 
 impl Omit {
@@ -427,6 +435,7 @@ impl Omit {
         match self {
             Omit::Models => "use `--no-models` to omit the data of every model",
             Omit::Components => "use `--no-components` to omit the volumes of every component",
+            Omit::Database => "use `--no-db` to omit the database and its datasets",
         }
     }
 }
@@ -434,7 +443,7 @@ impl Omit {
 /// The warning before a running service is paused for a large volume: it does
 /// not answer until the copy is done. `None` for a small volume, or when its
 /// size is not known.
-fn long_pause_warning(service: &str, volume: &str, omit: Omit) -> Option<String> {
+pub(super) fn long_pause_warning(service: &str, volume: &str, omit: Omit) -> Option<String> {
     pause_warning_for(service, volume, docker::volume_size_bytes(volume)?, omit)
 }
 
