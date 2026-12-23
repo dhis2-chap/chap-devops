@@ -173,7 +173,7 @@ pub fn plan_text(plan: &RestorePlan) -> String {
     }
     match (&plan.database, &manifest.database) {
         (true, Some(db)) => text.push_str(&format!(
-            "  database    {} on postgres, dropped and reloaded (pg_restore --clean --if-exists)\n",
+            "  database    {} on postgres, replaced by the one in the archive (pg_restore)\n",
             db.name
         )),
         _ => text.push_str("  database    nothing\n"),

@@ -481,6 +481,41 @@ pub fn postgres_credentials(env_body: &str) -> (String, String) {
     )
 }
 
+/// `name` as an SQL identifier.
+fn sql_identifier(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+/// Drop the database `name`, when it is there.
+pub fn sql_drop_database(name: &str) -> Vec<String> {
+    vec![format!(
+        "DROP DATABASE IF EXISTS {} WITH (FORCE)",
+        sql_identifier(name)
+    )]
+}
+
+/// Make the empty database `name`, without one that an earlier run left.
+/// From `template0`, because a dump holds what was added to `template1`.
+pub fn sql_make_database(name: &str) -> Vec<String> {
+    let mut statements = sql_drop_database(name);
+    statements.push(format!(
+        "CREATE DATABASE {} TEMPLATE template0",
+        sql_identifier(name)
+    ));
+    statements
+}
+
+/// Put the database `new` in the place of `name`.
+pub fn sql_replace_database(name: &str, new: &str) -> Vec<String> {
+    let mut statements = sql_drop_database(name);
+    statements.push(format!(
+        "ALTER DATABASE {} RENAME TO {}",
+        sql_identifier(new),
+        sql_identifier(name)
+    ));
+    statements
+}
+
 /// Whether the `.env` about to be overwritten is worth keeping as
 /// [`ENV_BACKUP_FILE`].
 ///

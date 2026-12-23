@@ -596,7 +596,9 @@ fn the_plan_says_what_it_overwrites_and_what_it_stops() {
     assert!(text.contains(
         "files       2 file(s) in the deployment directory: .env, .chap-devops/models.yaml"
     ));
-    assert!(text.contains("database    chap_core on postgres, dropped and reloaded"));
+    assert!(text.contains(
+        "database    chap_core on postgres, replaced by the one in the archive (pg_restore)"
+    ));
     assert!(text.contains("chapkit-ewars-model /app/data emptied and refilled"));
     assert!(text.contains("components  ogs /app/data emptied and refilled (volume ogs_data)"));
     assert!(text.contains("stops first  chap, worker"));
@@ -1407,4 +1409,26 @@ fn the_archive_and_the_stage_are_for_the_owner_only() {
         .output()
         .unwrap();
     assert!(tested.status.success(), "{tested:?}");
+}
+
+#[test]
+fn a_restored_database_replaces_the_current_one_only_when_it_is_complete() {
+    assert_eq!(
+        sql_make_database("chap_core_restore"),
+        [
+            "DROP DATABASE IF EXISTS \"chap_core_restore\" WITH (FORCE)",
+            "CREATE DATABASE \"chap_core_restore\" TEMPLATE template0",
+        ]
+    );
+    assert_eq!(
+        sql_replace_database("chap_core", "chap_core_restore"),
+        [
+            "DROP DATABASE IF EXISTS \"chap_core\" WITH (FORCE)",
+            "ALTER DATABASE \"chap_core_restore\" RENAME TO \"chap_core\"",
+        ]
+    );
+    assert_eq!(
+        sql_drop_database("a\"b"),
+        ["DROP DATABASE IF EXISTS \"a\"\"b\" WITH (FORCE)"]
+    );
 }

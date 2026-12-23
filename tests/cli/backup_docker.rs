@@ -542,6 +542,54 @@ fn a_takeover_stops_the_old_deployment_and_starts_postgres_under_the_new_name() 
     assert!(stop.is_some() && stop < up && up < load, "{calls}");
 }
 
+/// The dump loads into a new database, which replaces the current one only
+/// when the load is complete.
+#[test]
+fn a_restore_replaces_the_database_only_after_a_complete_load() {
+    let sandbox = Sandbox::new();
+    let (target, archive, _) = a_takeover(&sandbox);
+    let up = "*' ps --format json'*) echo \
+              '{\"Service\":\"postgres\",\"State\":\"running\",\"Health\":\"healthy\"}';;\n";
+    let args = [
+        "backup",
+        "restore",
+        archive.to_str().unwrap(),
+        "--db-only",
+        "--no-start",
+        "--yes",
+    ];
+
+    let fake = Fake::new(up);
+    fake.run(&sandbox, &target, &args).assert().success();
+    let calls = fake.calls();
+    let at = |what: &str| calls.lines().position(|call| call.contains(what));
+    let (made, loaded, renamed) = (
+        at("CREATE DATABASE \"chap_core_restore\""),
+        at(" pg_restore -U chap -d chap_core_restore "),
+        at("RENAME TO \"chap_core\""),
+    );
+    assert!(
+        made.is_some() && made < loaded && loaded < renamed,
+        "{calls}"
+    );
+
+    let fake = Fake::new(&format!(
+        "{up}*' pg_restore '*) echo 'pg_restore: error: out of shared memory' >&2; exit 1;;"
+    ));
+    let (_, stderr) = said(fake.run(&sandbox, &target, &args).assert().failure());
+    assert!(
+        stderr.contains("the chap_core database was not changed"),
+        "{stderr}"
+    );
+    let calls = fake.calls();
+    assert!(!calls.contains("RENAME TO"), "{calls}");
+    let last = calls.lines().last().unwrap();
+    assert!(
+        last.contains("DROP DATABASE IF EXISTS \"chap_core_restore\""),
+        "{calls}"
+    );
+}
+
 /// The name an archive brings can be in use by the deployment it came from:
 /// its database is not replaced while it runs.
 #[test]

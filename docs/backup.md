@@ -306,8 +306,9 @@ Then, in order:
    arrived with the archive is in the `-f` list the rest of the restore uses,
 3. postgres is started on its own (`docker compose up -d postgres`) if it is not
    up; once `docker compose ps` reports it healthy, `psql -tAc 'select 1'` has
-   to answer before anything is dropped, and then the dump goes in through
-   `pg_restore --clean --if-exists --no-owner`,
+   to answer first. Then `pg_restore --no-owner` loads the dump into a new
+   database, `chap_core_restore`. When the load is complete, the new database
+   replaces the current one,
 4. each model's data directory is emptied, hidden files included, and refilled
    through its init
    container, then chowned back to the model's numeric uid:gid (busybox resolves
@@ -369,8 +370,19 @@ comes after it.
 
 ### When the database restore fails
 
+The dump goes into a new database, and the current one stays until the load is
+complete. So a dump that does not load changes nothing in the database:
+
+```text
+  caused by: the chap_core database was not changed
+```
+
+The new database also makes it possible to go back after an update. A newer
+chap-core adds and renames tables, and a restore over them would fail. During
+the load, the disk holds both databases.
+
 `pg_restore` exits 1 both when it finished and only complained about objects
-`--clean --if-exists` could not avoid complaining about, and when it restored
+that were there already or not at all, and when it restored
 nothing at all - a refused connection, a role that does not exist and a server
 that is not listening are all exit 1 as well. Exit 1 therefore counts as
 success only when
@@ -378,8 +390,7 @@ success only when
 - `pg_restore` printed its closing `errors ignored on restore: N`, which it
   reaches only after finishing, and
 - every `pg_restore: error:` line it printed is one of `already exists`,
-  `does not exist` or `must be owner of`, the three that
-  `--clean --if-exists --no-owner` cannot help producing, and none of them
+  `does not exist` or `must be owner of`, which lose nothing, and none of them
   came from loading rows. A `COPY` into a table that `does not exist` reads
   like a harmless drop, but its rows were never imported:
 
@@ -393,7 +404,7 @@ Anything else, and any exit above 1, fails the restore: the last lines of
 the database was restored, and neither the model volumes nor
 `docker compose up -d` are reached. The `select 1` in step 3 exists so that the
 common case - the wrong credentials, a postgres that is not up yet - fails
-before anything has been dropped, with the error PostgreSQL actually gave.
+before the load starts, with the error PostgreSQL actually gave.
 
 ### When the restore does not finish
 
@@ -401,7 +412,8 @@ A step that fails stops the restore. The error says what is restored, what can
 be half-written and which services do not run:
 
 ```text
-error: the restore did not finish: restored 11 files; the chap_core database may be incomplete; chap, worker were stopped and do not run; fix the cause, then run `chap-devops backup restore` again
+error: the restore did not finish: restored 11 files; chap, worker were stopped and do not run; fix the cause, then run `chap-devops backup restore` again
+  caused by: the chap_core database was not changed
   caused by: pg_restore failed (exit 1): could not execute query: ERROR:  out of shared memory
 ```
 
@@ -566,7 +578,8 @@ defaulting to `chap` and `chap_core`.
 | read its manifest | `tar -xzf <archive> -O manifest.yaml` |
 | unpack the files | `tar -xzf <archive> -C <project> --strip-components=1 files` |
 | dump the database | `docker compose exec -T postgres pg_dump -U $PGU -Fc $PGDB > chap_core.dump` |
-| load the database | `docker compose exec -T postgres pg_restore -U $PGU -d $PGDB --clean --if-exists --no-owner < chap_core.dump` |
+| make the database new | in `postgres`: `dropdb -U $PGU --if-exists --force $PGDB`, then `createdb -U $PGU $PGDB` |
+| load the database | `docker compose exec -T postgres pg_restore -U $PGU -d $PGDB --no-owner < chap_core.dump` |
 | read a model's data | `docker compose run --rm --no-deps -T <service>-init tar cf - -C <data_dir> . > <service>.tar` |
 | write it back | `docker compose run --rm --no-deps -T <service>-init sh -c 'rm -rf <data_dir>/* <data_dir>/.[!.]* <data_dir>/..?* 2>/dev/null; tar xf - -C <data_dir>' < <service>.tar` |
 | hand it to the model | `docker compose run --rm --no-deps -T <service>-init chown -R 1000:1000 <data_dir>` (`0:0` for a root model) |
