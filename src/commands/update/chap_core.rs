@@ -101,6 +101,38 @@ fn file_can_be_old(project: &Project, latest: Option<&str>) -> bool {
     }
 }
 
+/// Bring the compose file that belongs to the moving tag of this deployment,
+/// before a command that pulls the images of the tag.
+///
+/// The image and the file of a tag belong together: a new image can need a
+/// volume that only the new file has, and chap-core then does not start.
+/// Changes the state only; the caller renders the files. `true` when a new
+/// file came.
+pub(crate) fn refresh_moving_file(
+    project: &mut Project,
+    offline: bool,
+    timeout: std::time::Duration,
+) -> Result<bool> {
+    let has_chap_core = project
+        .state
+        .components
+        .is_enabled(crate::components::Component::ChapCore);
+    if offline || !has_chap_core || !chapcore::is_moving_tag(&project.state.chap_image_tag) {
+        return Ok(false);
+    }
+    let mut warnings = Vec::new();
+    let latest = lookup_latest(project, false, None, false, timeout, &mut warnings);
+    let mut core = plan_chap_core(project, latest, false, None);
+    warnings.extend(leave_out_same_file(project, &mut core, timeout));
+    if core.brings_only_the_file() {
+        apply_chap_core(project, &mut core, timeout, &mut warnings)?;
+    }
+    for warning in &warnings {
+        crate::output::warn(warning);
+    }
+    Ok(core.brings_only_the_file())
+}
+
 /// Take the compose file out of the plan when it would change nothing.
 ///
 /// A branch has one file name for all its days, so only its content says

@@ -49,6 +49,7 @@ use crate::manual;
 use crate::output;
 use crate::project::{ComposeSource, Project};
 use crate::registry::Provenance;
+pub(crate) use chap_core::refresh_moving_file;
 use chap_core::{
     ChapCoreUpdate, apply_chap_core, backwards_warning, check_chap_images, check_chap_tag,
     confirm_backwards, exact_pin_warning, leave_out_same_file, lookup_latest, plan_chap_core,
