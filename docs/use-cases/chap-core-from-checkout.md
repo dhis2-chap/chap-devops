@@ -60,7 +60,8 @@ Modeling App need one. To make them, run `chap-devops models configs sync`. Afte
   every `chap-devops sync`, so the services match the code you are building.
 - **Every `chap-devops up` builds the checkout as it is now.** `compose.chap-devops.yml`
   gives `chap` and `worker` a `build:` from the checkout and
-  `pull_policy: build`. Docker's layer cache makes a build with nothing changed
+  `pull_policy: build`. `worker-init` uses the image of the worker: it gives the
+  volumes to the user of the worker, and then it stops. Docker's layer cache makes a build with nothing changed
   take some seconds, and `chap-devops up` then says `already running: ...`. After a
   change in the code, the build installs the dependencies again (about a minute
   on an Apple Silicon Mac), and `chap-devops up` recreates only what moved:

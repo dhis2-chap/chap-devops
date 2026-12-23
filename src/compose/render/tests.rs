@@ -276,6 +276,20 @@ fn a_checkout_builds_chap_and_the_worker() {
         Some("Dockerfile.worker")
     );
 
+    // `worker-init` runs the image that the worker's build makes, and has no
+    // build of its own: that one starts the worker again on every `up`. A
+    // checkout from before it has no such service, and gets none.
+    let init = service(&doc, "worker-init");
+    assert_eq!(init["image"], worker["image"]);
+    assert_eq!(init["pull_policy"].as_str(), Some("never"));
+    assert!(init.get("build").is_none());
+    let older = render_chap_devops_overlay(&ChapDevopsOverlaySpec {
+        checkout: Some("/src/chap-core".into()),
+        services: vec!["chap".into(), "worker".into()],
+        ..ChapDevopsOverlaySpec::new(8000)
+    });
+    assert!(!older.contains("worker-init"), "{older}");
+
     // With a project name the images are that deployment's own.
     let named = chap_devops_overlay(8000, Some("mychap-1ab2c3"), Some("/src/chap-core"));
     let doc: Value = yaml_serde::from_str(&named).unwrap();
@@ -408,7 +422,7 @@ fn the_chap_devops_overlay_replaces_the_api_port_rather_than_adding_to_it() {
     // other services are named for their labels alone.
     let doc = parse(&text);
     let services = doc["services"].as_mapping().unwrap();
-    assert_eq!(services.len(), 4);
+    assert_eq!(services.len(), 5);
     for (name, svc) in services {
         assert_eq!(
             svc.get("ports").is_some(),
@@ -725,13 +739,15 @@ fn base_needs_no_env_file_and_keeps_the_networks_split() {
         );
     }
     let services = doc["services"].as_mapping().unwrap();
-    assert_eq!(services.len(), 4);
+    assert_eq!(services.len(), 5);
     for (name, svc) in services {
-        assert_eq!(
-            svc["restart"].as_str(),
-            Some("unless-stopped"),
-            "{name:?} has no restart policy"
-        );
+        // The one-shot stops when it is done, and must stay stopped.
+        let policy = if name.as_str() == Some("worker-init") {
+            "no"
+        } else {
+            "unless-stopped"
+        };
+        assert_eq!(svc["restart"].as_str(), Some(policy), "{name:?}");
     }
     assert!(doc["networks"].get("backend").is_some());
 }

@@ -31,6 +31,9 @@ pub const API_SERVICE: &str = "chap";
 
 /// Compose service name of chap-core's worker, beside [`API_SERVICE`].
 pub const WORKER_SERVICE: &str = "worker";
+/// The one-shot that gives the worker's volumes to the worker's user. It runs
+/// the image of the worker.
+pub const WORKER_INIT_SERVICE: &str = "worker-init";
 
 /// Named volume chap-core keeps its datasets in, as files the database
 /// points at.

@@ -28,6 +28,7 @@ pub(crate) use dhis2::{
 
 use crate::auth::{API_TOKEN_ENV_VAR, REGISTRATION_KEY_ENV_VAR};
 use crate::compose::spec::{BaseSpec, ChapDevopsOverlaySpec, EnvSpec};
+use crate::compose::{API_SERVICE, WORKER_INIT_SERVICE, WORKER_SERVICE};
 use crate::project::{API_PORT_ENV_VAR, API_WORKERS_ENV_VAR, BIND_ADDRESS_ENV_VAR};
 use labels::{ROLE_CHAP_CORE, labels_block};
 use std::sync::LazyLock;
@@ -46,7 +47,7 @@ pub(crate) fn normalize_newlines(text: &str) -> String {
 }
 
 /// chap-core's `compose.ghcr.yml` of `master` after v2.10.0, with the
-/// `datasets` volume, verbatim but for the header comment.
+/// `datasets` volume and `worker-init`, verbatim but for the header comment.
 static BASE_TEMPLATE: LazyLock<String> =
     LazyLock::new(|| normalize_newlines(include_str!("templates/compose.base.yml")));
 
@@ -194,14 +195,24 @@ pub fn render_chap_devops_overlay(spec: &ChapDevopsOverlaySpec) -> String {
              \x20     dockerfile: Dockerfile.worker\n\
              \x20   pull_policy: build\n"
         ));
-    } else if has("worker") {
-        worker.push_str(&format!("  worker:\n{labels}"));
+    } else if has(WORKER_SERVICE) {
+        worker.push_str(&format!("  {WORKER_SERVICE}:\n{labels}"));
+    }
+    if has(WORKER_INIT_SERVICE) {
+        worker.push_str(&format!("  {WORKER_INIT_SERVICE}:\n{labels}"));
+        // The image that the worker's build makes. A build of its own gives the
+        // same tag a new digest, and then every `up` starts the worker again.
+        if checkout.is_some() {
+            worker.push_str(&format!(
+                "    image: {worker_image}\n    pull_policy: never\n"
+            ));
+        }
     }
     let mut rest = String::new();
     for name in spec
         .services
         .iter()
-        .filter(|s| *s != "chap" && *s != "worker")
+        .filter(|s| ![API_SERVICE, WORKER_SERVICE, WORKER_INIT_SERVICE].contains(&s.as_str()))
     {
         rest.push_str(&format!("  {name}:\n{labels}"));
     }
