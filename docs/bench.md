@@ -259,7 +259,8 @@ back.
 
 `--fresh-database` empties chap-core's database before a `--write` run, so
 the run does not find the rows of the runs before it. It stops `chap` and
-`worker`, drops the database and makes it again, and starts them. chap-core
+`worker`, drops the database and makes it again, removes the files of the
+datasets from the `datasets` volume, and starts them. chap-core
 makes its tables and its configured models again when it starts. If a step
 fails, `bench` starts `chap` and `worker` again before it gives the error.
 
