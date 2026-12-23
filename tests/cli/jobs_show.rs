@@ -71,6 +71,18 @@ fn jobs_with_a_filter_that_matches_nothing_does_not_say_that_there_are_no_jobs()
             .success()
             .stdout("no job matches the filters\n");
     }
+    let value = json_of(&mut chap_in(
+        &sandbox,
+        &dir,
+        &["--json", "jobs", "--status", "FAILURE"],
+    ));
+    assert_eq!(
+        value,
+        json!({
+            "jobs": [],
+            "messages": [{"level": "info", "text": "no job matches the filters"}],
+        })
+    );
 }
 
 #[test]

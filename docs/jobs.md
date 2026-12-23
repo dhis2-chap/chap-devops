@@ -73,8 +73,9 @@ is the five most recent. The filters work with or without the `list` verb:
 same command. If a filter leaves nothing, the command says `no job matches the
 filters`.
 
-`--json` hands back the list chap-core sent, in the order the table was in,
-with the fields this CLI does not render still in it.
+`--json` prints `{"jobs": [...], "messages": [...]}`, with or without a filter.
+`jobs` has the documents that chap-core sent, in the order of the table, with
+the fields that this CLI does not show still in them.
 
 ## The status values
 

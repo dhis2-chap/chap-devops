@@ -281,7 +281,7 @@ fn a_manually_added_model_is_marked_in_the_list_and_on_its_page() {
         .stdout
         .clone();
     let rows: Json = serde_json::from_slice(&out).expect("models list --json is one document");
-    let manual = rows
+    let manual = rows["models"]
         .as_array()
         .expect("an array")
         .iter()
