@@ -23,7 +23,7 @@ pub(super) fn dhis2_image(
     })?;
     let logs = docker::service_logs(project, service, crate::dhis2::image::LOG_TAIL)?;
     let migration = crate::dhis2::image::unknown_migration(&logs)?;
-    row.state = ComponentState::Unhealthy;
+    row.break_by(service);
     Some(crate::dhis2::image::older_than_database(
         project, &migration,
     ))

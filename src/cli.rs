@@ -114,9 +114,10 @@ const REGISTRY_OPTIONS: &[&str] = &["registry_url", "offline", "cache_dir"];
 ///
 /// Every other command parses them (they are global) and its help leaves them
 /// out. The root lists them all, because the root is where they are usually
-/// typed. A group is here only when every subcommand it has reads the
-/// registry. `self update` and the two `dhis2` commands use `--offline` (and
-/// `self update` the cache directory) for things other than the registry.
+/// typed. A group is here only when its bare form reads the registry; each of
+/// its subcommands is here for itself, so `models new` is not. `chapkit`,
+/// `self update` and the two `dhis2` commands use `--offline` (and `self
+/// update` the cache directory) for things other than the registry.
 const REGISTRY_USERS: &[(&str, &[&str])] = &[
     ("init", REGISTRY_OPTIONS),
     ("run", REGISTRY_OPTIONS),
@@ -126,6 +127,7 @@ const REGISTRY_USERS: &[(&str, &[&str])] = &[
     ("models search", REGISTRY_OPTIONS),
     ("models info", REGISTRY_OPTIONS),
     ("models test", REGISTRY_OPTIONS),
+    ("models configs", REGISTRY_OPTIONS),
     ("models configs list", REGISTRY_OPTIONS),
     ("models configs add", REGISTRY_OPTIONS),
     ("models configs update", REGISTRY_OPTIONS),
@@ -140,7 +142,6 @@ const REGISTRY_USERS: &[(&str, &[&str])] = &[
     ("models unexpose", REGISTRY_OPTIONS),
     ("components enable", REGISTRY_OPTIONS),
     ("components disable", REGISTRY_OPTIONS),
-    ("ui", REGISTRY_OPTIONS),
     ("registry", REGISTRY_OPTIONS),
     ("registry update", REGISTRY_OPTIONS),
     ("registry list", REGISTRY_OPTIONS),
@@ -149,6 +150,7 @@ const REGISTRY_USERS: &[(&str, &[&str])] = &[
     ("up", REGISTRY_OPTIONS),
     ("backup restore", REGISTRY_OPTIONS),
     ("chap", REGISTRY_OPTIONS),
+    ("chapkit", &["offline"]),
     ("doctor", REGISTRY_OPTIONS),
     ("auth enable", REGISTRY_OPTIONS),
     ("auth disable", REGISTRY_OPTIONS),
@@ -271,7 +273,7 @@ pub enum Command {
     /// Show and change what this deployment is made of
     Components(ComponentsArgs),
 
-    /// Browse and manage marketplace models
+    /// Browse and manage models, in a terminal UI or by command
     Models(ModelsArgs),
 
     /// Inspect and refresh the marketplace registry
@@ -306,9 +308,6 @@ pub enum Command {
 
     /// Open a component's web interface in a browser
     Open(OpenArgs),
-
-    /// Open the terminal UI: marketplace models and components
-    Ui(UiArgs),
 
     /// Start one model and print where it answers
     Run(ModelRunArgs),

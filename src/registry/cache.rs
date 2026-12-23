@@ -140,10 +140,11 @@ pub fn read(opts: &RegistryOptions) -> Result<Option<CachedSnapshot>> {
 
 /// Write a snapshot to the cache entry for `opts.url`, creating it if needed.
 ///
-/// Each file is written to a sibling temporary file and renamed, so a crash
-/// or a full disk leaves the previous entry intact rather than a half-written
-/// one. `meta.json` is written last, which is what makes the entry visible to
-/// [`read`]: until it lands the entry reads as absent.
+/// Each file is written to a sibling temporary file and renamed, so no file is
+/// ever half written. `meta.json` is written last, so a new entry reads as
+/// absent until it is complete. A refresh replaces the files of the old entry
+/// one by one, so a [`read`] in the middle of it, or after one that stopped,
+/// can get old and new files together.
 pub fn write(
     opts: &RegistryOptions,
     index_yaml: &str,

@@ -311,7 +311,7 @@ steps() {
   local label="$1" dir="$2" logs="$3"
   run "$label" init "$logs/init.log" \
     "$CHAP_DEVOPS" init "$dir" --force --chap-tag "${run_id%%/*}" --models "$MODELS" --with "$with" \
-    --api-port "$api" --ogs-port "$ogs" --port-base "$base" "${extra[@]}" || return
+    --api-port "$api" --ogs-port "$ogs" --port-base "$base" ${extra[@]+"${extra[@]}"} || return
   run "$label" up "$logs/up.log" "$CHAP_DEVOPS" -C "$dir" up || {
     "$CHAP_DEVOPS" -C "$dir" logs >"$logs/compose.log" 2>&1
     return

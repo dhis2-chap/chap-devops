@@ -2,8 +2,8 @@ use super::database::*;
 use super::volumes::*;
 use super::*;
 use crate::backup::{
-    DB_MEMBER, ENV_BACKUP_FILE, ManifestComponent, ManifestDatabase, ManifestModel,
-    component_member, model_member,
+    DB_MEMBER, ENV_BACKUP_FILE, MANIFEST_MEMBER, Manifest, ManifestComponent, ManifestDatabase,
+    ManifestModel, PlannedComponent, component_member, model_member,
 };
 use crate::project::ProjectState;
 use std::path::PathBuf;
@@ -225,34 +225,71 @@ fn plan_for(up: &BTreeSet<String>, flags: &[&str], archived: Option<&str>) -> Re
         &project(),
         Path::new("/backups/x.tar.gz"),
         manifest(),
-        &members(),
         up,
         archived.map(str::to_string),
         &args(flags),
     )
 }
 
+/// Data the manifest lists and the archive lacks stops the restore, with the
+/// option that leaves it out; a run that leaves it out already goes on.
 #[test]
-fn a_file_the_manifest_lists_but_the_archive_lacks_is_not_planned() {
-    let mut members = members();
-    members.remove("files/compose.yml");
-    let plan = plan(
-        &project(),
-        Path::new("/backups/x.tar.gz"),
-        manifest(),
-        &members,
-        &BTreeSet::new(),
-        None,
-        &args(&[]),
+fn data_the_manifest_lists_but_the_archive_lacks_is_refused() {
+    let up = BTreeSet::new();
+    check_members(&plan_with(&up, &[]), &members()).unwrap();
+    for (member, flag) in [
+        (DB_MEMBER.to_string(), "--files-only"),
+        (model_member("chapkit-ewars-model"), "--no-models"),
+        (component_member("ogs"), "--no-components"),
+    ] {
+        let mut members = members();
+        members.remove(&member);
+        let err = check_members(&plan_with(&up, &[]), &members).unwrap_err();
+        let err = err.to_string();
+        assert!(
+            err.contains(&format!(
+                "does not hold {member}, which its manifest lists, so the archive is not \
+                 complete and nothing was changed"
+            )),
+            "{err}"
+        );
+        assert!(err.ends_with(&format!("with `{flag}`")), "{err}");
+        check_members(&plan_with(&up, &[flag]), &members).unwrap();
+    }
+}
+
+/// A restore that gives up the name of this deployment stops all of it: no
+/// command in this directory reaches its containers afterwards.
+#[test]
+fn a_takeover_stops_the_whole_deployment_it_leaves() {
+    let up = running(&["chap", "postgres", "redis"]);
+    let plan = plan_for(&up, &["--adopt-identity"], Some("chapx-9f01bc"));
+    assert_eq!(plan.leaves.as_deref(), Some("e2e-ab12cd"));
+    assert_eq!(plan.stop, vec!["chap", "postgres", "redis"]);
+
+    let same = plan_for(&up, &["--adopt-identity"], Some("e2e-ab12cd"));
+    assert_eq!(same.leaves, None);
+    assert_eq!(same.stop, vec!["chap"]);
+
+    let files = plan_for(
+        &up,
+        &["--adopt-identity", "--files-only"],
+        Some("chapx-9f01bc"),
     );
+    assert_eq!(files.leaves.as_deref(), Some("e2e-ab12cd"));
+    assert!(files.stop.is_empty(), "--files-only stops nothing");
+}
+
+#[test]
+fn a_restore_that_stops_part_way_says_what_it_changed() {
+    let mut half = report(false, vec![]);
+    half.components.clear();
+    half.half_done = Some("the volume e2e_ogs_data may be empty or incomplete".into());
     assert_eq!(
-        plan.files,
-        vec![
-            ".env",
-            ".chap-devops/models.yaml",
-            ".chap-devops/project.yaml",
-            "ogs/geoservice.yaml"
-        ]
+        unfinished_line(&half),
+        "restored 2 files, the chap_core database, the data of chapkit-ewars-model; the volume \
+         e2e_ogs_data may be empty or incomplete; the `.env` from before is in \
+         `.env.before-restore`; chap, worker were stopped and do not run"
     );
 }
 
@@ -267,7 +304,6 @@ fn an_archive_with_nothing_in_it_plans_nothing() {
         &project(),
         Path::new("/backups/x.tar.gz"),
         manifest,
-        &BTreeSet::new(),
         &BTreeSet::new(),
         None,
         &args(&[]),
@@ -321,6 +357,8 @@ fn report(started: bool, warnings: Vec<&str>) -> RestoreReport {
         components: vec!["ogs".into()],
         stopped: vec!["chap".into(), "worker".into()],
         started,
+        warnings: Vec::new(),
+        half_done: None,
     }
 }
 

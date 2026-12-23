@@ -22,7 +22,7 @@ pub struct UpdateArgs {
     #[arg(long)]
     pub pin_chap_core: bool,
 
-    /// Move chap-core to this tag: vX.Y.Z, latest, master or dev
+    /// Move chap-core to this tag: vX.Y.Z, latest or master
     #[arg(long, value_name = "TAG", conflicts_with = "pin_chap_core")]
     pub chap_tag: Option<String>,
 

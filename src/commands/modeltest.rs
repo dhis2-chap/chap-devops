@@ -111,7 +111,7 @@ pub fn run(ctx: &Ctx, args: &ModelsTestArgs) -> Result<()> {
         .collect();
     let width = modeltest::name_width(&names);
     if !ctx.out.json {
-        println!("{}", ctx.out.dim(&modeltest::header(targets.len(), level)));
+        crate::output::print_line(&ctx.out.dim(&modeltest::header(targets.len(), level)));
     }
 
     // chap-core 2.4 and later makes no configured model from a registration,
@@ -166,7 +166,7 @@ pub fn run(ctx: &Ctx, args: &ModelsTestArgs) -> Result<()> {
     }
 
     if !ctx.out.json {
-        println!();
+        crate::output::print_line("");
     }
     let failed = modeltest::any_failed(&runs) || modeltest::none_tested(&runs);
     let value = serde_json::json!({
@@ -212,14 +212,14 @@ fn print_run(out: &Out, run: &Run, width: usize) {
         Verdict::Fail => out.bad(run.verdict.label()),
         Verdict::Skip => out.warn(run.verdict.label()),
     };
-    println!("{}", modeltest::row(run, &verdict, width));
+    crate::output::print_line(&modeltest::row(run, &verdict, width));
     // Which configuration the scores are of, so that they are never read as
     // the scores of another one.
     if let Some(used) = &run.configured_model {
-        println!("  {}", used.line());
+        crate::output::print_line(&format!("  {}", used.line()));
     }
     if let Some(detail) = &run.detail {
-        println!("  {detail}");
+        crate::output::print_line(&format!("  {detail}"));
     }
 }
 
@@ -283,13 +283,11 @@ fn targets(
         let model = registry
             .get(given)
             .ok_or_else(|| ChapError::UnknownModel(given.clone()))?;
-        let enabled = project.state.models.get(&model.id).ok_or_else(|| {
-            anyhow::anyhow!(
-                "{} is not enabled in this deployment; enable it with `chap-devops models enable {}`",
-                model.id,
-                model.id
-            )
-        })?;
+        let enabled = project
+            .state
+            .models
+            .get(&model.id)
+            .ok_or_else(|| crate::commands::enable::not_enabled(&registry, given))?;
         if picked.iter().any(|(id, _)| id == &model.id) {
             continue;
         }
@@ -333,6 +331,7 @@ fn unmanaged(service_id: &str) -> EnabledModel {
         host_port: None,
         bind: None,
         data_dir: String::new(),
+        data_dir_given: false,
         user: String::new(),
         user_from: Default::default(),
         platform: None,

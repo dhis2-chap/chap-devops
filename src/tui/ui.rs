@@ -20,8 +20,7 @@ use crate::tui::app::{App, Mode, Page};
 use crate::tui::keys::{self, Hint};
 use crate::tui::theme::Theme;
 use dialogs::{
-    draw_channel_dialog, draw_confirm, draw_dhis2_version_dialog, draw_help, draw_palette,
-    draw_port_dialog,
+    draw_channel_dialog, draw_confirm, draw_dhis2_version_dialog, draw_palette, draw_port_dialog,
 };
 use info::draw_info;
 use ratatui::Frame;
@@ -32,9 +31,13 @@ use ratatui::widgets::Paragraph;
 use strip::{draw_strip, strip_height};
 use table::{
     columns, component_columns, draw_component_head, draw_component_list, draw_head, draw_list,
-    draw_rule, kind_column,
+    kind_column,
 };
-use text::{fit_soft, pane, width_of};
+
+// What the `chap-devops top` screen draws with too, so the two look the same.
+pub(crate) use dialogs::{draw_dialog, draw_help};
+pub(crate) use table::draw_rule;
+pub(crate) use text::{fit, fit_soft, pane, plural, truncate, width_of, wrap};
 
 /// Draw the configured model form alone, as `chap-devops models configs add` and
 /// `update` show it at a terminal.
@@ -54,20 +57,21 @@ pub fn draw(frame: &mut Frame, app: &App, theme: &Theme) {
         return;
     }
 
+    let footer = footer_lines(app, area);
     let [title_area, body_area, footer_area] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(1),
-        Constraint::Length(1),
+        Constraint::Length(footer.len().max(1) as u16),
     ])
     .areas(area);
 
     draw_title(frame, title_area, app, theme);
     draw_body(frame, body_area, app, theme);
-    draw_footer(frame, footer_area, app, theme);
+    draw_footer(frame, footer_area, app, &footer, theme);
 
     match app.mode {
-        Mode::Help => draw_help(frame, area, theme),
-        Mode::ConfirmQuit => draw_confirm(frame, area, theme),
+        Mode::Help => draw_help(frame, area, keys::help_entries(), theme),
+        Mode::ConfirmQuit => draw_confirm(frame, area, app, theme),
         Mode::Info => draw_info(frame, area, app, theme),
         Mode::Palette => draw_palette(frame, area, app, theme),
         Mode::Port => draw_port_dialog(frame, area, app, theme),
@@ -135,19 +139,31 @@ fn draw_title(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
     ];
     let just_counts = vec![totals, pending];
     let just_registry = vec![provenance];
-    let room = area.width as usize - width_of(&left).min(area.width as usize);
-    let right = [full, just_counts, just_registry]
+    let rights = [full, just_counts, just_registry];
+    frame.render_widget(
+        Paragraph::new(title_line(left, rights, area.width as usize)),
+        area,
+    );
+}
+
+/// A title bar: `left`, and the first of `rights` that fits beside it at the
+/// right-hand edge, or none.
+pub(crate) fn title_line<'a>(
+    left: Vec<Span<'a>>,
+    rights: impl IntoIterator<Item = Vec<Span<'a>>>,
+    width: usize,
+) -> Line<'a> {
+    let room = width.saturating_sub(width_of(&left));
+    let right = rights
         .into_iter()
         .find(|spans| width_of(spans) + 2 <= room)
         .unwrap_or_default();
-
     let mut spans = left;
     if !right.is_empty() {
-        let pad = area.width as usize - width_of(&spans) - width_of(&right);
-        spans.push(Span::raw(" ".repeat(pad)));
+        spans.push(Span::raw(" ".repeat(room - width_of(&right))));
         spans.extend(right);
     }
-    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+    Line::from(spans)
 }
 
 /// `registry: cache · 2 min`: where the catalogue came from, and how old it is
@@ -184,7 +200,12 @@ fn draw_body(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
     }
 
     let changes = app.changes();
-    let want_strip = strip_height(&changes);
+    // The headings, the two rules and the line of the row take four rows.
+    let spare = inner
+        .height
+        .saturating_sub(4)
+        .saturating_sub(app.visible.len() as u16);
+    let want_strip = strip_height(&changes, app.page, spare);
     let [head, rule_top, list, rule_bottom, strip] =
         split_body(inner.height, want_strip).map(Constraint::Length);
     let [head, rule_top, list, rule_bottom, strip] =
@@ -208,10 +229,20 @@ fn draw_body(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
     draw_strip(frame, strip, app, &changes, theme);
 }
 
-/// `Marketplace` or `Components`, plus what a filter left of it.
+/// `Marketplace` or `Components`, plus what a filter left of it or how many
+/// starters the list leaves out.
 fn pane_title(app: &App) -> String {
-    if app.page != Page::Models || app.filter.is_empty() {
+    if app.page != Page::Models {
         return app.page.pane().to_string();
+    }
+    if app.filter.is_empty() {
+        return match app.rows.len() - app.visible.len() {
+            0 => app.page.pane().to_string(),
+            hidden => format!(
+                "Marketplace · {hidden} starter{} hidden, t shows",
+                plural(hidden)
+            ),
+        };
     }
     format!(
         "Marketplace · {} of {} match \"{}\"",
@@ -225,7 +256,7 @@ fn pane_title(app: &App) -> String {
 ///
 /// The table keeps at least one row, the strip comes next, then the headings,
 /// and the rules are the first thing a short terminal gives up.
-fn split_body(inner_h: u16, want_strip: u16) -> [u16; 5] {
+pub(crate) fn split_body(inner_h: u16, want_strip: u16) -> [u16; 5] {
     let mut left = inner_h;
     let list = 1.min(left);
     left -= list;
@@ -240,16 +271,44 @@ fn split_body(inner_h: u16, want_strip: u16) -> [u16; 5] {
     [head, rule_top, list + left, rule_bottom, strip]
 }
 
-fn draw_footer(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
+/// The most lines a footer note takes from the list.
+const FOOTER_LINES: usize = 4;
+
+/// The footer note, wrapped, or nothing when the key bar has the footer.
+fn footer_lines(app: &App, area: Rect) -> Vec<String> {
+    app.message
+        .as_ref()
+        .map(|message| note_lines(message, area))
+        .unwrap_or_default()
+}
+
+/// A note for the foot of the screen `area`, wrapped.
+///
+/// A note is often the reason for a key that did nothing or a warning before a
+/// save, and its last words are the way out, so it wraps rather than being
+/// cut. A short terminal keeps one line of it, and the list keeps the rest.
+pub(crate) fn note_lines(message: &str, area: Rect) -> Vec<String> {
+    let width = usize::from(area.width).saturating_sub(1).max(1);
+    let room = FOOTER_LINES.min(usize::from(area.height / 5).max(1));
+    let mut lines = wrap(message, width);
+    if lines.len() > room {
+        let rest = lines[room - 1..].join(" ");
+        lines.truncate(room - 1);
+        lines.push(fit_soft(&rest, width));
+    }
+    lines
+}
+
+fn draw_footer(frame: &mut Frame, area: Rect, app: &App, note: &[String], theme: &Theme) {
     if area.height == 0 {
         return;
     }
-    if let Some(message) = &app.message {
-        let text = fit_soft(&format!(" {message}"), area.width as usize);
-        frame.render_widget(
-            Paragraph::new(Line::from(Span::styled(text, theme.warn_style()))),
-            area,
-        );
+    if !note.is_empty() {
+        let lines: Vec<Line> = note
+            .iter()
+            .map(|line| Line::from(Span::styled(format!(" {line}"), theme.warn_style())))
+            .collect();
+        frame.render_widget(Paragraph::new(lines), area);
         return;
     }
     let counts = app.counts();
@@ -262,7 +321,7 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
 
 /// The key bar: `[key] what`, the key in the accent so the line reads as keys
 /// first, and the entries with the least to say dropped when it does not fit.
-fn keybar<'a>(hints: &[Hint], width: usize, theme: &Theme) -> Vec<Span<'a>> {
+pub(crate) fn keybar<'a>(hints: &[Hint], width: usize, theme: &Theme) -> Vec<Span<'a>> {
     let mut kept: Vec<&Hint> = hints.iter().collect();
     // One leading space, two between entries.
     while kept.len() > 1 && 1 + bar_width(&kept) > width {

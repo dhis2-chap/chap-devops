@@ -63,3 +63,66 @@ fn parallel_enables_with_port_auto_all_land_on_different_ports() {
         assert!(ports.insert(port), "{id} shares port {port}: {models}");
     }
 }
+
+/// `init --force` waits before it reads or removes anything of the old
+/// deployment, so the other command finds its files, and its last change is
+/// what `init` starts from.
+#[test]
+fn a_forced_init_touches_nothing_while_another_command_holds_the_lock() {
+    use std::io::{BufRead, BufReader, Read};
+    let sandbox = Sandbox::new();
+    let dir = sandbox.project();
+    sandbox
+        .init(&["--models", "chapkit_ewars_model"])
+        .assert()
+        .success();
+    let overlay = dir.join("compose.chapkit-ewars-model.yml");
+    let held = std::fs::File::options()
+        .write(true)
+        .open(dir.join(".chap-devops/lock"))
+        .unwrap();
+    held.lock().unwrap();
+
+    let path = dir.to_string_lossy().into_owned();
+    let mut child = spawn(&sandbox, &["init", &path, "--force"]);
+    let mut stderr = BufReader::new(child.stderr.take().unwrap());
+    let mut line = String::new();
+    while !line.contains("waiting for it to finish") {
+        line.clear();
+        assert!(
+            stderr.read_line(&mut line).unwrap() > 0,
+            "init never waited"
+        );
+    }
+    assert!(overlay.is_file(), "removed before the lock was free");
+
+    let project = dir.join(".chap-devops/project.yaml");
+    let before = state(&dir)["compose_project"].as_str().unwrap().to_string();
+    std::fs::write(&project, read(&project).replace(&before, "chapx-changed")).unwrap();
+    held.unlock().unwrap();
+    let mut rest = String::new();
+    stderr.read_to_string(&mut rest).unwrap();
+    assert!(child.wait().unwrap().success(), "{rest}");
+    assert!(!overlay.is_file(), "the model is not in the new selection");
+    assert_eq!(state(&dir)["compose_project"], "chapx-changed");
+}
+
+/// A backup or a restore holds services still for their data, so a `restart`
+/// waits for it before it reads what runs.
+#[test]
+fn a_restart_waits_for_the_command_that_holds_the_lock() {
+    use std::io::{BufRead, BufReader};
+    let sandbox = Sandbox::new();
+    sandbox.init(&["--only", "ogs"]).assert().success();
+    let lock = std::fs::File::create(sandbox.project().join(".chap-devops").join("lock")).unwrap();
+    lock.lock().unwrap();
+    let mut child = spawn(&sandbox, &["restart"]);
+    let mut said = String::new();
+    BufReader::new(child.stderr.take().unwrap())
+        .read_line(&mut said)
+        .unwrap();
+    assert!(said.contains("waiting"), "{said}");
+    assert!(child.try_wait().unwrap().is_none(), "it still waits");
+    drop(lock);
+    child.wait().unwrap();
+}

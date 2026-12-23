@@ -29,6 +29,11 @@ pub(super) fn backtest_level(
     timeout: Duration,
 ) -> Run {
     let mut run = Run::new(id, &enabled.service_id, Level::Backtest);
+    let see_the_answer = || {
+        Some(format!(
+            "run `chap-devops models test {id} --backtest -d` to see the answer"
+        ))
+    };
     let until = Instant::now() + timeout;
 
     let Some(info) = service_info(ctx, api, &enabled.service_id) else {
@@ -155,7 +160,7 @@ pub(super) fn backtest_level(
             return run.end(
                 Verdict::Skip,
                 "its sample data carries no frame",
-                Some("run `chap-devops models test --backtest -v` to see the answer".to_string()),
+                see_the_answer(),
             );
         }
     };
@@ -209,14 +214,14 @@ pub(super) fn backtest_level(
         return run.end(
             Verdict::Fail,
             "chap-core imported no org units from the sample data",
-            Some("run `chap-devops models test --backtest -v` to see what was sent".to_string()),
+            see_the_answer(),
         );
     }
     let Some(dataset_job) = made.get("id").and_then(|id| id.as_str()) else {
         return run.end(
             Verdict::Skip,
             "chap-core answered make-dataset without a job id",
-            Some("run `chap-devops models test --backtest -v` to see the answer".to_string()),
+            see_the_answer(),
         );
     };
     run.job_id = Some(dataset_job.to_string());
@@ -285,7 +290,7 @@ pub(super) fn backtest_level(
         return run.with_cleanup(cleanup).end(
             Verdict::Skip,
             "chap-core answered create-backtest without a job id",
-            Some("run `chap-devops models test --backtest -v` to see the answer".to_string()),
+            see_the_answer(),
         );
     };
     run.job_id = Some(backtest_job.clone());
@@ -329,28 +334,40 @@ pub(super) fn backtest_level(
         }
     }
 
-    let backtest = database_result(api, &backtest_job);
-    run.backtest_id = backtest;
-    let metrics = backtest.and_then(|row| {
-        api.get_json(&format!("/v1/crud/backtests/{row}"))
-            .ok()?
-            .get("aggregateMetrics")
-            .cloned()
-    });
-    let summary = match &metrics {
-        Some(metrics) => modeltest::metrics_cell(metrics),
-        None => "it finished, but chap-core reported no scores".to_string(),
+    let Some(backtest) = database_result(api, &backtest_job) else {
+        // The dataset stays with it: the backtest points at it.
+        return run.end(
+            Verdict::Skip,
+            "chap-core finished the backtest without saying which row it is",
+            Some(format!(
+                "run `chap-devops jobs show {backtest_job}`; the backtest `{name}` and dataset \
+                 {dataset} were left behind"
+            )),
+        );
     };
-    run.metrics = metrics;
-    let cleanup = drop_rows(
-        ctx,
-        api,
-        backtest.as_slice(),
-        Some(dataset),
-        dataset_job,
-        args.keep,
-    );
-    run.with_cleanup(cleanup).end(Verdict::Pass, summary, None)
+    run.backtest_id = Some(backtest);
+    let row = api.get_json(&format!("/v1/crud/backtests/{backtest}"));
+    let cleanup = drop_rows(ctx, api, &[backtest], Some(dataset), dataset_job, args.keep);
+    let mut run = run.with_cleanup(cleanup);
+    let row = match row {
+        Ok(row) => row,
+        Err(err) => {
+            return run.end(
+                Verdict::Skip,
+                "its scores could not be read",
+                Some(first_line(&err.to_string())),
+            );
+        }
+    };
+    run.metrics = row.get("aggregateMetrics").cloned();
+    match run.metrics.as_ref().and_then(modeltest::metrics_cell) {
+        Some(scores) => run.end(Verdict::Pass, scores, None),
+        None => run.end(
+            Verdict::Fail,
+            "the backtest finished, and chap-core gave it no scores",
+            Some(format!("run `chap-devops jobs logs {backtest_job}`")),
+        ),
+    }
 }
 
 /// The chapkit release the service says it was built with.

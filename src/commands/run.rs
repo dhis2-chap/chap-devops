@@ -18,10 +18,10 @@ mod ps;
 mod stop;
 
 use group::{ensure_default, lock_file};
-use message::{compose_said, last_line, logs_hint, say, shell_quote, start_failure};
+use message::{compose_said, group_flag, last_line, logs_hint, say, shell_quote, start_failure};
 pub use ps::ps;
 pub use stop::stop;
-pub(crate) use stop::stop_in;
+pub(crate) use stop::{stop_in, stop_line};
 
 use crate::cli::{ModelRunArgs, ModelsAddArgs, ModelsEnableArgs};
 use crate::commands::Ctx;
@@ -155,14 +155,21 @@ struct RunReport {
 /// Enable the model if it is not, start its container, and wait for it;
 /// then, in the foreground, follow its log until Ctrl-C, which stops it.
 pub fn run(ctx: &Ctx, args: &ModelRunArgs) -> Result<()> {
-    // `--attach` under `--json` would print the log between a tool and its
-    // one document, so `--json` always returns.
-    let attached = args.attach && !ctx.out.json;
+    // Not a rule of clap: it does not see a global option that stands before
+    // the subcommand.
+    if args.attach && ctx.out.json {
+        return Err(ChapError::Usage(
+            "`--attach` follows the log until Ctrl-C, and `--json` prints one document and \
+             returns; leave one of them out"
+                .to_string(),
+        )
+        .into());
+    }
     crate::interrupt::install();
     let report = start(ctx, args)?;
     ctx.out
-        .report_ok(&report, |lines| say(&report, attached, lines))?;
-    match attached {
+        .report_ok(&report, |lines| say(&report, args.attach, lines))?;
+    match args.attach {
         true => foreground::follow(ctx, &report, args.rm),
         false => Ok(()),
     }
@@ -260,12 +267,15 @@ fn start(ctx: &Ctx, args: &ModelRunArgs) -> Result<RunReport> {
         ctx,
         &format!("starting {service} ({} in {})", id, dir.display()),
     );
-    let args_up = vec![
+    let mut args_up = vec![
         "up".to_string(),
         "-d".to_string(),
         "--remove-orphans".to_string(),
-        service.clone(),
     ];
+    if ctx.registry.offline {
+        args_up.extend(docker::NEVER_PULL.map(str::to_string));
+    }
+    args_up.push(service.clone());
     // Two runs of one model would both create its container; the second
     // waits here and finds it running.
     let was_running = docker::running_services(&project).contains(&service);
@@ -278,6 +288,7 @@ fn start(ctx: &Ctx, args: &ModelRunArgs) -> Result<RunReport> {
         return Err(foreground::take_back(
             ctx,
             &project,
+            group.as_deref(),
             &id,
             &service,
             enabled,
@@ -295,10 +306,11 @@ fn start(ctx: &Ctx, args: &ModelRunArgs) -> Result<RunReport> {
         if enabled && let Err(undo) = stop_in(ctx, &dir, &id, false) {
             crate::output::warn(&format!("{id} stays enabled: {undo:#}"));
         }
-        let again = match group.as_deref() {
-            Some(g) if g != DEFAULT_GROUP => format!("chap-devops run {} --group {g}", args.source),
-            _ => format!("chap-devops run {}", args.source),
-        };
+        let again = format!(
+            "chap-devops run {}{}",
+            args.source,
+            group_flag(group.as_deref())
+        );
         let image = model.image_ref();
         return Err(err.context(start_failure(&service, &image, said.as_deref(), &again)));
     }
@@ -316,6 +328,7 @@ fn start(ctx: &Ctx, args: &ModelRunArgs) -> Result<RunReport> {
         return Err(foreground::take_back(
             ctx,
             &project,
+            group.as_deref(),
             &id,
             &service,
             enabled,
@@ -481,7 +494,7 @@ fn note(ctx: &Ctx, line: &str) {
     if ctx.out.json {
         eprintln!("{line}");
     } else {
-        println!("{line}");
+        crate::output::print_line(line);
     }
 }
 

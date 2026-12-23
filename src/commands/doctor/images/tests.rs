@@ -1,10 +1,11 @@
 use super::super::test_support::*;
 use super::*;
-use crate::status::{ApiVersion, ModelStatus};
-use std::collections::BTreeMap;
 
 /// The tag the `user` checks are asked about in these tests.
 const IMAGE_REF: &str = "ghcr.io/chap-models/chapkit_ewars_model:sha-fa880a1";
+
+/// The platform every other model image has.
+const AMD64: &str = "linux/amd64";
 
 /// The `user <service>` line: what the overlay runs the model as, against
 /// what the pulled image says it runs as.
@@ -15,7 +16,7 @@ fn a_models_user_is_checked_against_the_image_it_pins() {
     let ok = user_check(
         "chapkit_ewars_model",
         "chapkit-ewars-model",
-        Some(IMAGE_REF),
+        Some((IMAGE_REF, AMD64)),
         "1000:1000",
         Some("chapkit"),
     );
@@ -29,7 +30,7 @@ fn a_models_user_is_checked_against_the_image_it_pins() {
     // of those spellings: the parser has already ruled out the empty
     // config that only looks like root.
     for declared in ["root", "", "0:0"] {
-        let check = user_check("m", "m", Some(IMAGE_REF), "root", Some(declared));
+        let check = user_check("m", "m", Some((IMAGE_REF, AMD64)), "root", Some(declared));
         assert_eq!(check.status, Status::Ok, "{declared:?} {check:?}");
     }
 
@@ -38,7 +39,7 @@ fn a_models_user_is_checked_against_the_image_it_pins() {
     let wrong = user_check(
         "auto_arima_chapkit",
         "auto-arima-chapkit",
-        Some(IMAGE_REF),
+        Some((IMAGE_REF, AMD64)),
         "1000:1000",
         Some("root"),
     );
@@ -57,14 +58,15 @@ fn a_models_user_is_checked_against_the_image_it_pins() {
         )
     );
 
-    // Nothing to ask: the amd64 variant is not in the image store, which
-    // is also what an arm64 host that has pulled nothing yet looks like.
-    let absent = user_check("m", "m", Some(IMAGE_REF), "1000:1000", None);
+    // Nothing to ask: the image is not in the image store for the platform of
+    // the overlay, which is also what a host that has pulled nothing yet
+    // looks like.
+    let absent = user_check("m", "m", Some((IMAGE_REF, AMD64)), "1000:1000", None);
     assert_eq!(absent.status, Status::Skip);
     assert!(
-        absent
-            .detail
-            .contains(&format!("the amd64 variant of {IMAGE_REF} is not in the")),
+        absent.detail.contains(&format!(
+            "{IMAGE_REF} is not in the local image store for linux/amd64"
+        )),
         "{absent:?}"
     );
     assert_eq!(
@@ -83,7 +85,13 @@ fn a_models_user_is_checked_against_the_image_it_pins() {
 
     // And an account name only the image can resolve proves nothing about
     // the numbers recorded beside it.
-    let opaque = user_check("m", "m", Some(IMAGE_REF), "10001:10001", Some("app"));
+    let opaque = user_check(
+        "m",
+        "m",
+        Some((IMAGE_REF, AMD64)),
+        "10001:10001",
+        Some("app"),
+    );
     assert_eq!(opaque.status, Status::Skip);
     assert!(opaque.detail.contains("`app`"), "{opaque:?}");
 }
@@ -104,9 +112,10 @@ fn the_user_checks_cover_every_enabled_model() {
         host_port: None,
         bind: None,
         data_dir: "/app/data".into(),
+        data_dir_given: false,
         user: "1000:1000".into(),
         user_from: Default::default(),
-        platform: None,
+        platform: Some(AMD64.into()),
         multi_arch: false,
         compose_file: "compose.chapkit-ewars-model.yml".into(),
     };
@@ -117,7 +126,8 @@ fn the_user_checks_cover_every_enabled_model() {
             ..crate::project::ProjectState::default()
         },
     };
-    let checks = user_checks_with(&project, true, &|reference| {
+    let checks = user_checks_with(&project, true, &|reference, platform| {
+        assert_eq!(platform, AMD64);
         reference
             .contains("ewars")
             .then(|| ("root".to_string(), "/app".to_string()))
@@ -127,7 +137,7 @@ fn the_user_checks_cover_every_enabled_model() {
     assert_eq!(checks[0].status, Status::Warn);
 
     // Without a daemon nothing is asked, but the line is still there.
-    let skipped = user_checks_with(&project, false, &|_| panic!("no daemon, no question"));
+    let skipped = user_checks_with(&project, false, &|_, _| panic!("no daemon, no question"));
     assert_eq!(skipped[0].status, Status::Skip);
     assert!(
         skipped[0].detail.contains("no docker daemon"),
@@ -137,12 +147,12 @@ fn the_user_checks_cover_every_enabled_model() {
     // A daemon that cannot answer for the amd64 variant - an arm64 host
     // that has pulled nothing, or has pulled only its own architecture -
     // names the pull that would let the line be answered.
-    let unknown = user_checks_with(&project, true, &|_| None);
+    let unknown = user_checks_with(&project, true, &|_, _| None);
     assert_eq!(unknown[0].status, Status::Skip);
     assert!(
         unknown[0]
             .detail
-            .contains("the amd64 variant of ghcr.io/chap-models/chapkit_ewars_model:sha-fa880a1"),
+            .contains("chapkit_ewars_model:sha-fa880a1 is not in the local image store for"),
         "{unknown:?}"
     );
     assert!(
@@ -153,9 +163,35 @@ fn the_user_checks_cover_every_enabled_model() {
         "{unknown:?}"
     );
 
+    // An image that is multi-arch runs as this machine's own platform, so
+    // that is the one asked about and the one to pull.
+    let model = project.state.models.get_mut("chapkit_ewars_model").unwrap();
+    model.multi_arch = true;
+    let native = host_platform();
+    let multi = user_checks_with(&project, true, &|_, platform| {
+        assert_eq!(platform, native);
+        None
+    });
+    let pull = format!("docker pull --platform {native} ");
+    assert!(
+        multi[0].fix.as_deref().unwrap().contains(&pull),
+        "{multi:?}"
+    );
+
+    // A local image is built, not pulled.
+    let model = project.state.models.get_mut("chapkit_ewars_model").unwrap();
+    model.image = "my-model".into();
+    model.image_tag = "dev".into();
+    let local = user_checks_with(&project, true, &|_, _| None);
+    let fix = local[0].fix.as_deref().unwrap();
+    assert!(
+        fix.contains("docker build") && !fix.contains("pull"),
+        "{fix}"
+    );
+
     // A deployment with no models has no such lines.
     project.state.models.clear();
-    assert!(user_checks_with(&project, true, &|_| None).is_empty());
+    assert!(user_checks_with(&project, true, &|_, _| None).is_empty());
 }
 
 #[test]
@@ -225,84 +261,12 @@ fn a_component_image_is_checked_for_existence_not_for_amd64() {
 }
 
 #[test]
-fn the_stack_line_judges_a_deployment_without_chap_core_by_its_components() {
-    use crate::status::{ComponentState, ComponentStatus};
-
-    let component = |name: &str, state: ComponentState| ComponentStatus {
-        name: name.to_string(),
-        state,
-        reach: "http://localhost:9000".to_string(),
-        health_url: None,
-        read_only: false,
-        datasets: None,
-        data_bytes: None,
-    };
-    let mut report = status_report(ApiHealth::Off, &[], &[]);
-    report.components = vec![component("ogs", ComponentState::Up)];
-    let (status, detail, fix) = stack_verdict(&report);
-    assert_eq!(status, Status::Ok);
-    assert_eq!(detail, "no chap-core here; up: ogs");
-    assert_eq!(fix, None);
-
-    report.components = vec![
-        component("ogs", ComponentState::Starting),
-        component("s3", ComponentState::Up),
-    ];
-    let (status, detail, fix) = stack_verdict(&report);
-    assert_eq!(status, Status::Warn);
-    assert_eq!(detail, "no chap-core here; not up: ogs");
-    assert!(fix.unwrap().contains("chap-devops status"));
-}
-
-#[test]
-fn the_nothing_running_fix_names_chap_only_with_a_chap_core_of_its_own() {
-    assert_eq!(start_fix(true), "run `chap-devops up` to start Chap");
-    assert_eq!(
-        start_fix(false),
-        "run `chap-devops up` to start the deployment"
-    );
-}
-
-#[test]
-fn the_stack_line_says_when_the_container_itself_is_unhealthy() {
-    let mut report = status_report(
-        ApiHealth::Down {
-            error: "connection refused".to_string(),
-        },
-        &[],
-        &[],
-    );
-    // Without a container to blame it is the port that is not answering.
-    let (status, detail, fix) = stack_verdict(&report);
-    assert_eq!(status, Status::Fail);
-    assert!(detail.contains("is down: connection refused"), "{detail}");
-    assert!(fix.unwrap().contains("chap-devops logs chap"));
-
-    // With one, the check says which half is wrong and what its log said.
-    report.unhealthy = vec![crate::diagnose::Unhealthy::of(
-        API_SERVICE,
-        "FATAL:  password authentication failed for user \"chap\"\n",
-    )];
-    let (status, detail, fix) = stack_verdict(&report);
-    assert_eq!(status, Status::Fail);
-    assert!(
-        detail.starts_with("the chap container is up and unhealthy:"),
-        "{detail}"
-    );
-    assert!(
-        detail.contains("password authentication failed"),
-        "{detail}"
-    );
-    assert_eq!(detail.lines().count(), 1, "one line per check: {detail}");
-    assert!(fix.unwrap().contains("chap-devops down --volumes"));
-}
-
-#[test]
 fn an_image_that_is_not_there_names_the_model_to_re_resolve() {
     let check = image_verdict(
         "chapkit_ewars_model",
         "chapkit-ewars-model",
         "ghcr.io/chap-models/chapkit_ewars_model:sha-fa880a1",
+        AMD64,
         &done(false, "", "manifest unknown"),
     );
     assert_eq!(check.status, Status::Fail);
@@ -318,14 +282,25 @@ fn an_image_that_is_not_there_names_the_model_to_re_resolve() {
     );
 
     let list = r#"{"manifests":[{"platform":{"architecture":"amd64","os":"linux"}}]}"#;
-    let check = image_verdict("m", "svc", "ghcr.io/x:1", &done(true, list, ""));
+    let check = image_verdict("m", "svc", "ghcr.io/x:1", AMD64, &done(true, list, ""));
     assert_eq!(check.status, Status::Ok);
     assert!(check.detail.contains("linux/amd64"));
 
     let arm = r#"{"manifests":[{"platform":{"architecture":"arm64","os":"linux"}}]}"#;
-    let check = image_verdict("m", "svc", "ghcr.io/x:1", &done(true, arm, ""));
+    let check = image_verdict("m", "svc", "ghcr.io/x:1", AMD64, &done(true, arm, ""));
     assert_eq!(check.status, Status::Warn);
     assert!(check.fix.unwrap().contains("chap-devops models enable m"));
+
+    // The overlay of a multi-arch model runs the arm64 image.
+    let check = image_verdict(
+        "m",
+        "svc",
+        "ghcr.io/x:1",
+        "linux/arm64",
+        &done(true, arm, ""),
+    );
+    assert_eq!(check.status, Status::Ok);
+    assert_eq!(check.detail, "ghcr.io/x:1 (linux/arm64)");
 
     // An old CLI that hides `docker manifest` cannot answer, which is not
     // the same as the tag being gone.
@@ -333,6 +308,7 @@ fn an_image_that_is_not_there_names_the_model_to_re_resolve() {
         "m",
         "svc",
         "ghcr.io/x:1",
+        AMD64,
         &done(
             false,
             "",
@@ -342,82 +318,13 @@ fn an_image_that_is_not_there_names_the_model_to_re_resolve() {
     );
     assert_eq!(check.status, Status::Skip);
     assert_eq!(
-        image_verdict("m", "svc", "r", &Outcome::TimedOut).status,
+        image_verdict("m", "svc", "r", AMD64, &Outcome::TimedOut).status,
         Status::Skip
     );
     assert_eq!(
-        image_verdict("m", "svc", "r", &Outcome::Missing).status,
+        image_verdict("m", "svc", "r", AMD64, &Outcome::Missing).status,
         Status::Skip
     );
-}
-
-/// A `StatusReport` with the fields the stack check reads.
-fn status_report(api: ApiHealth, expected: &[&str], missing: &[&str]) -> StatusReport {
-    StatusReport {
-        project: Some("mychap-1ab2c3".to_string()),
-        api_url: "http://localhost:8000".to_string(),
-        api_port: 8000,
-        api_port_source: ApiPortSource::Project,
-        api,
-        version: ApiVersion {
-            value: "v2.3.1".to_string(),
-            pinned: false,
-            revision: None,
-        },
-        chap_tag: "v2.3.1".to_string(),
-        chap_tag_moving: false,
-        chap_build: None,
-        registered: Vec::new(),
-        expected: expected.iter().map(|s| s.to_string()).collect(),
-        missing: missing.iter().map(|s| s.to_string()).collect(),
-        reach: BTreeMap::new(),
-        models: Vec::<ModelStatus>::new(),
-        unmanaged: Vec::new(),
-        revision_warnings: Vec::new(),
-        auth: false,
-        components: Vec::new(),
-        dhis2_needs_connecting: false,
-        chap_core_elsewhere: false,
-        api_starting: false,
-        dhis2_external: None,
-        api_elsewhere: None,
-        unhealthy: Vec::new(),
-    }
-}
-
-#[test]
-fn the_stack_check_follows_what_status_found() {
-    let up = || ApiHealth::Up {
-        status: "ok".to_string(),
-        message: String::new(),
-    };
-
-    let (status, detail, fix) = stack_verdict(&status_report(up(), &["a", "b"], &[]));
-    assert_eq!(status, Status::Ok);
-    assert_eq!(
-        detail,
-        "chap-core up at http://localhost:8000, 2 of 2 models registered"
-    );
-    // Green, and still with something to do: registration is a heartbeat.
-    assert_eq!(fix.as_deref(), Some(crate::status::TEST_HINT));
-
-    // A deployment with no models has nothing to test.
-    let (status, _, fix) = stack_verdict(&status_report(up(), &[], &[]));
-    assert_eq!(status, Status::Ok);
-    assert_eq!(fix, None);
-
-    let (status, detail, fix) = stack_verdict(&status_report(up(), &["a", "b"], &["b"]));
-    assert_eq!(status, Status::Warn, "a missing model is not a dead stack");
-    assert!(detail.ends_with("not registered: b"), "{detail}");
-    assert!(fix.unwrap().contains("chap-devops status"));
-
-    let down = ApiHealth::Down {
-        error: "connection refused".to_string(),
-    };
-    let (status, detail, fix) = stack_verdict(&status_report(down, &["a"], &["a"]));
-    assert_eq!(status, Status::Fail);
-    assert!(detail.contains("connection refused"), "{detail}");
-    assert!(fix.unwrap().contains("chap-devops logs chap"));
 }
 
 /// A registry that refuses or fails says nothing about the tag: a warning
@@ -428,6 +335,7 @@ fn only_a_missing_manifest_fails_an_image_line() {
         "chapkit_ewars_model",
         "chapkit-ewars-model",
         "ghcr.io/chap-models/chapkit_ewars_model:sha-1",
+        AMD64,
         &done(false, "", "toomanyrequests: retry later"),
     );
     assert_eq!(limited.status, Status::Warn, "{limited:?}");
@@ -437,6 +345,7 @@ fn only_a_missing_manifest_fails_an_image_line() {
         "chapkit_ewars_model",
         "chapkit-ewars-model",
         "ghcr.io/chap-models/chapkit_ewars_model:sha-1",
+        AMD64,
         &done(false, "", "manifest unknown: manifest unknown"),
     );
     assert_eq!(missing.status, Status::Fail, "{missing:?}");
@@ -444,6 +353,28 @@ fn only_a_missing_manifest_fails_an_image_line() {
     let hub = component_image_verdict("dhis2", "dhis2/core:2.42", &done(false, "", "unauthorized"));
     assert_eq!(hub.status, Status::Warn, "{hub:?}");
     assert!(manifest_missing("no such manifest: docker.io/x:y"));
+}
+
+/// An image with no registry is in the local image store or nowhere: a build
+/// is the way out, and no registry outage explains it.
+#[test]
+fn a_local_image_is_looked_up_in_the_local_store() {
+    let held = local_image_verdict("m", "my-model:dev", AMD64, Some(true));
+    assert_eq!(held.status, Status::Ok);
+    assert_eq!(held.id, "image-m");
+    let gone = local_image_verdict("m", "my-model:dev", AMD64, Some(false));
+    assert_eq!(gone.status, Status::Fail);
+    assert_eq!(
+        gone.fix.as_deref(),
+        Some(
+            "build it with `docker build --platform linux/amd64 -t my-model:dev .` in the \
+             model's checkout"
+        )
+    );
+    assert_eq!(
+        local_image_verdict("m", "my-model:dev", AMD64, None).status,
+        Status::Skip
+    );
 }
 
 /// The tag compose pulls is the one `.env` overrides it with, so that is the
@@ -470,9 +401,10 @@ fn an_env_tag_override_is_the_reference_checked() {
         host_port: None,
         bind: None,
         data_dir: "/app/data".into(),
+        data_dir_given: false,
         user: "1000:1000".into(),
         user_from: Default::default(),
-        platform: None,
+        platform: Some(AMD64.into()),
         multi_arch: false,
         compose_file: "compose.m.yml".into(),
     };

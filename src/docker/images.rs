@@ -1,7 +1,9 @@
 //! What the images on this machine are: the build a container runs, the
 //! digest it was pulled at, and how an image says it runs.
 
-use super::{Container, RunFn, docker_capture, docker_run, trace_command, verbose_exit};
+use super::{
+    Container, RunFn, docker_capture, docker_query, docker_run_capture, trace_command, verbose_exit,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::{Command, Stdio};
 
@@ -187,7 +189,7 @@ const IMAGE_CONFIG_FORMAT: &str = "{{.Config.User}}\t{{.Config.WorkingDir}}\t\
 
 /// What one image on this machine says about how it runs: `(user, working
 /// directory)`, or `None` when this machine's image store cannot answer for
-/// it as `linux/amd64`.
+/// it as `linux/amd64`. [`image_config_on`] asks for another platform.
 ///
 /// The same two fields the registry's config blob carries, which is what
 /// makes this the fallback for `chap-devops models add` when ghcr cannot be
@@ -195,24 +197,29 @@ const IMAGE_CONFIG_FORMAT: &str = "{{.Config.User}}\t{{.Config.WorkingDir}}\t\
 /// an empty field.
 ///
 /// The platform is pinned to [`crate::compose::AMD64_PLATFORM`], the one
-/// every overlay runs the model images as. Without it, a daemon on the
+/// that every model image has. Without it, a daemon on the
 /// containerd image store answers for the host's own architecture, and an
 /// arm64 host that has pulled only the amd64 variant is handed an empty
 /// config - which used to read as "runs as root". A docker that will not take
 /// the flag at all is asked again without it, because that answer is still
 /// better than none: [`is_flag_unsupported`].
 pub fn image_config(reference: &str) -> Option<(String, String)> {
-    image_config_with(reference, &docker_run)
+    image_config_on(reference, crate::compose::AMD64_PLATFORM)
 }
 
-/// [`image_config`] with the docker run injected, so the platform pin and its
+/// [`image_config`] for `platform`: the one that the overlay of a model runs.
+pub fn image_config_on(reference: &str, platform: &str) -> Option<(String, String)> {
+    image_config_with(reference, platform, &docker_query)
+}
+
+/// [`image_config_on`] with the docker run injected, so the platform pin and its
 /// fallback can be tested without a daemon.
-pub fn image_config_with(reference: &str, run: RunFn) -> Option<(String, String)> {
+pub fn image_config_with(reference: &str, platform: &str, run: RunFn) -> Option<(String, String)> {
     let mut args = vec![
         "image".to_string(),
         "inspect".to_string(),
         "--platform".to_string(),
-        crate::compose::AMD64_PLATFORM.to_string(),
+        platform.to_string(),
         "--format".to_string(),
         IMAGE_CONFIG_FORMAT.to_string(),
         reference.to_string(),
@@ -383,7 +390,7 @@ pub fn uid_gid_in_image(reference: &str, name: &str) -> Option<(u32, u32)> {
         "-c".to_string(),
         format!("id -u {name}; id -g {name}"),
     ];
-    let text = docker_capture(&args)?;
+    let text = docker_run_capture(&args)?;
     parse_uid_gid(&text)
 }
 

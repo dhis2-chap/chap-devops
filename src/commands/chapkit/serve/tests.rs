@@ -14,6 +14,8 @@ fn serve() -> Serve {
         registration: None,
         tty: false,
         pass: Vec::new(),
+        user: None,
+        offline: false,
         revision: None,
     }
 }
@@ -225,4 +227,22 @@ fn the_revision_is_the_commit_and_says_when_there_are_changes() {
     assert!(!clean.dirty);
     std::fs::write(dir.join("MLproject"), "name: changed\n").unwrap();
     assert!(git_revision(dir).expect("a revision").dirty);
+}
+
+/// The image has no user of its own to write a `--database` file as, and the
+/// host user has no home in it.
+#[test]
+fn the_service_runs_as_the_host_user_with_a_writable_home() {
+    let mut serve = serve();
+    assert!(!docker_args(&serve).contains(&"--user".to_string()));
+    serve.user = Some((1000, 100));
+    serve.offline = true;
+    let joined = docker_args(&serve).join(" ");
+    assert!(
+        joined.contains(
+            "--pull never --user 1000:100 -e HOME=/tmp -e MPLCONFIGDIR=/tmp \
+             -e XDG_CACHE_HOME=/tmp/.cache "
+        ),
+        "{joined}"
+    );
 }

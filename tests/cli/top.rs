@@ -67,10 +67,11 @@ fn top_off_a_terminal_prints_one_snapshot_of_the_tree() {
         .stdout
         .clone();
     let text = String::from_utf8(out).expect("text");
-    assert!(text.contains("chapx  init  1/2 running"), "{text}");
+    assert!(text.contains("chapx  init  1/6 running"), "{text}");
     assert!(text.contains("running (healthy)"), "{text}");
     assert!(text.contains("2.00%"), "{text}");
-    assert!(text.contains("exited"), "{text}");
+    assert!(text.contains("exited (1)"), "{text}");
+    assert!(text.contains("not created"), "{text}");
     // That it is a snapshot is background, shown with `-v`.
     assert!(!text.contains("a snapshot"), "{text}");
     let out = chap_with_docker(&sandbox, cwd, &bin, &["-v", "top"])
@@ -93,7 +94,15 @@ fn top_off_a_terminal_prints_one_snapshot_of_the_tree() {
     assert_eq!(node["kind"], "init");
     assert_eq!(node["services"][0]["service"], "chap");
     assert_eq!(node["services"][0]["role"], "chap-core");
-    assert_eq!(node["services"][1]["role"], "dhis2");
+    let dhis2 = &node["services"][4];
+    assert_eq!(
+        (&dhis2["service"], &dhis2["role"]),
+        (&"dhis2".into(), &"dhis2".into())
+    );
+    assert_eq!(
+        (&dhis2["state"], &dhis2["exit_code"]),
+        (&"exited".into(), &1.into())
+    );
 }
 
 /// `--interval` is bounded, so the collector's wait cannot overflow.
@@ -170,4 +179,68 @@ fn top_duration_needs_record() {
         .assert()
         .failure()
         .stderr(predicates::str::contains("--record"));
+}
+
+/// Docker that does not answer is not "no container": `top` says which one it
+/// is, off a terminal and in a recording.
+#[test]
+fn top_reports_a_docker_that_does_not_answer() {
+    let sandbox = Sandbox::new();
+    let temp = tempfile::tempdir().expect("a directory for the fake docker");
+    let docker = temp.path().join("docker");
+    std::fs::write(
+        &docker,
+        "#!/bin/sh\necho 'Cannot connect to the Docker daemon' >&2\nexit 1\n",
+    )
+    .expect("the fake docker");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&docker, std::fs::Permissions::from_mode(0o755))
+            .expect("an executable fake docker");
+    }
+    let file = sandbox.home.path().join("usage.jsonl");
+    let file_arg = file.to_string_lossy().to_string();
+    let record = ["top", "--record", &file_arg, "--duration", "60"];
+    for args in [&["top"][..], &record[..]] {
+        chap_with_docker(&sandbox, sandbox.home.path(), temp.path(), args)
+            .assert()
+            .code(1)
+            .stdout("")
+            .stderr(predicates::str::contains(
+                "could not ask docker: Cannot connect to the Docker daemon",
+            ));
+    }
+}
+
+/// A deployment that was never started lists all that `up` would start.
+#[test]
+fn top_lists_the_services_of_a_deployment_that_was_never_started() {
+    let sandbox = Sandbox::new();
+    sandbox
+        .init(&["--models", "none", "--with", "dhis2"])
+        .assert()
+        .success();
+    let (_fake, bin, _log) = quiet_docker();
+    let out = chap_with_docker(&sandbox, &sandbox.project(), &bin, &["--json", "top"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let doc: serde_json::Value = serde_json::from_slice(&out).expect("one JSON document");
+    let services = doc["deployments"][0]["services"]
+        .as_array()
+        .expect("services");
+    let names: Vec<&str> = services
+        .iter()
+        .filter_map(|s| s["service"].as_str())
+        .collect();
+    assert_eq!(
+        names,
+        ["chap", "postgres", "redis", "worker", "dhis2", "dhis2-db"]
+    );
+    assert!(
+        services.iter().all(|s| s["state"] == "not created"),
+        "{doc}"
+    );
 }

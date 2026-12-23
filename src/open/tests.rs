@@ -155,6 +155,31 @@ fn a_component_that_is_off_is_refused() {
     );
 }
 
+/// A chap-core or a DHIS2 that runs elsewhere is opened there, although the
+/// component is off.
+#[test]
+fn an_external_chap_core_or_dhis2_opens_where_it_runs() {
+    let mut components = Components {
+        chap_core_external: Some(
+            crate::components::external_chap_core("https://chap.example.org/").unwrap(),
+        ),
+        dhis2_external: Some(crate::components::ExternalDhis2 {
+            url: "https://dhis2.example.org".to_string(),
+            ..Default::default()
+        }),
+        ..Components::default()
+    };
+    components.chap_core.enabled = false;
+    let url = |component| match resolve(component, &components, "http://localhost:8000") {
+        Openable::Url {
+            url, proxied: true, ..
+        } => url,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(url(Component::ChapCore), "https://chap.example.org/docs");
+    assert_eq!(url(Component::Dhis2), "https://dhis2.example.org");
+}
+
 /// The object store has no web interface, so it says so whether it is on,
 /// off, or publishing a port: enabling it would not make it openable.
 #[test]

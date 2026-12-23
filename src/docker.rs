@@ -5,6 +5,8 @@
 //! discovery.
 
 mod captured;
+mod deadline;
+mod failure;
 mod images;
 mod labels;
 mod leftovers;
@@ -17,22 +19,27 @@ mod version;
 mod volumes;
 
 pub use captured::compose_captured;
+pub use deadline::{Outcome, run_bounded};
+pub use failure::QueryFailure;
 pub use images::{
-    ContainerBuild, container_builds, image_command, image_config, image_ids, pull_image,
-    pull_image_for, running_build, short_digest, uid_gid_in_image,
+    ContainerBuild, container_builds, image_command, image_config, image_config_on, image_ids,
+    pull_image, pull_image_for, running_build, short_digest, uid_gid_in_image,
 };
 pub use labels::{
     COMPOSE_DIR_LABEL, COMPOSE_PROJECT_LABEL, COMPOSE_SERVICE_LABEL, GROUP_LABEL, KIND_LABEL,
     Labeled, MODEL_LABEL, ROLE_LABEL, chap_devops_containers,
 };
-pub use leftovers::{default_network_exists, project_has_containers, volume_in_use};
+pub use leftovers::{
+    default_network_exists, project_has_containers, project_is_running, volume_in_use,
+};
 pub use oneshot::{
-    DOCKER_SOCKET, chapkit_answers, image_is_local, local_tags, run_plain, socket_gid,
+    DOCKER_SOCKET, NEVER_PULL, chapkit_answers, image_is_local, local_tags, run_plain,
+    run_stoppable, socket_gid, wait_or_stop,
 };
 pub use plain::{run_compose_plain, strip_ansi};
 pub use ps::{
-    Container, all_containers, all_containers_or_why, diff_containers, ps_entries,
-    running_containers, running_containers_or_why, running_of, running_services,
+    Container, all_containers, all_containers_or_why, diff_containers, is_stop, paused_of,
+    ps_entries, running_containers, running_containers_or_why, running_of, running_services,
     service_is_healthy, service_names,
 };
 pub use query::{
@@ -42,8 +49,9 @@ pub use query::{
 pub use stats::{Usage, container_usage, engine_resources};
 pub use version::{check_compose_version, compose_version};
 pub use volumes::{
-    Removal, copy_volume, ogs_data_bytes, remove_volume, volume_exists, volume_names_of_project,
-    volume_names_with_prefix, volume_size_bytes, volumes_with_prefix,
+    Removal, copy_volume, ogs_data_bytes, remove_volume, volume_exists, volume_found,
+    volume_names_of_project, volume_names_with_prefix, volume_size_bytes, volumes_of_project,
+    volumes_with_prefix,
 };
 
 use crate::error::{ChapError, Result};
@@ -94,6 +102,16 @@ pub fn compose_args(project: &Project) -> Vec<String> {
     args
 }
 
+/// The compose project name of this deployment, for the environment of each
+/// `docker compose`. A `COMPOSE_PROJECT_NAME` in the shell or in `.env` wins over
+/// the `name:` of the compose file, and then the containers have other volumes
+/// than the ones that a backup or a `--purge` names.
+fn name_env(project: &Project) -> Option<(&'static str, &str)> {
+    project
+        .compose_project()
+        .map(|name| ("COMPOSE_PROJECT_NAME", name))
+}
+
 /// Whether compose is told to print no progress: when the output is not a
 /// terminal and `-vv` was not given.
 pub(crate) fn quiet_progress(terminal: bool, verbose: bool) -> bool {
@@ -126,6 +144,7 @@ pub fn run_compose(project: &Project, extra: &[String]) -> Result<i32> {
     let status = Command::new("docker")
         .args(&args)
         .current_dir(&project.dir)
+        .envs(name_env(project))
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
@@ -176,6 +195,7 @@ pub fn run_compose_teed_with(
     let mut child = Command::new("docker")
         .args(&args)
         .current_dir(&project.dir)
+        .envs(name_env(project))
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())
         .stderr(Stdio::piped())
@@ -217,81 +237,6 @@ pub(crate) fn teed_progress(stderr_terminal: bool) -> &'static [&'static str] {
     }
 }
 
-/// Why a short `docker compose` query went unanswered.
-///
-/// "exited with status 1" is no use on its own: a daemon that is not running,
-/// a daemon in Windows-containers mode and a stack file compose will not read
-/// all look the same from the exit code. Docker says which it is on stderr,
-/// and its first line is what this carries.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct QueryFailure {
-    /// The query as it was typed after `docker compose`, such as `ps -a`.
-    pub query: String,
-    /// The status docker exited with, or `None` when it could not be run.
-    pub code: Option<i32>,
-    /// Docker's own first words: the first line of its stderr with anything
-    /// on it, or the reason it could not be started.
-    pub detail: String,
-}
-
-impl QueryFailure {
-    /// Docker ran and refused to answer.
-    fn refused(query: &str, code: i32, stderr: &str) -> QueryFailure {
-        QueryFailure {
-            query: query.to_string(),
-            code: Some(code),
-            detail: first_stderr_line(stderr).unwrap_or_default(),
-        }
-    }
-
-    /// Docker could not be started at all.
-    fn unusable(query: &str, err: &std::io::Error) -> QueryFailure {
-        QueryFailure {
-            query: query.to_string(),
-            code: None,
-            detail: err.to_string(),
-        }
-    }
-
-    /// Whether docker ran at all, as opposed to not being there to run.
-    ///
-    /// A missing `docker` is not worth a word from a command that only asked
-    /// it in passing; a docker that answered and refused is.
-    pub fn ran(&self) -> bool {
-        self.code.is_some()
-    }
-}
-
-impl std::fmt::Display for QueryFailure {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let detail = if self.detail.is_empty() {
-            String::new()
-        } else {
-            format!(": {}", self.detail)
-        };
-        match self.code {
-            Some(code) => write!(
-                f,
-                "`docker compose {}` exited with status {code}{detail}",
-                self.query
-            ),
-            None => write!(f, "`docker` could not be run{detail}"),
-        }
-    }
-}
-
-/// The first line of docker's stderr with anything on it.
-///
-/// Compose pads its diagnostics with blank lines and with progress it has
-/// already erased; the first line with words on it names the problem.
-fn first_stderr_line(stderr: &str) -> Option<String> {
-    stderr
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .map(str::to_string)
-}
-
 /// Run a short `docker compose` query and return its stdout, or why it went
 /// unanswered.
 ///
@@ -303,17 +248,28 @@ fn compose_query(project: &Project, extra: &[&str]) -> std::result::Result<Strin
     args.extend(extra.iter().map(|a| a.to_string()));
     trace_command(&args);
     let query = extra.join(" ");
-    let out = Command::new("docker")
+    let limit = deadline::query_limit();
+    let mut command = Command::new("docker");
+    command
         .args(&args)
         .current_dir(&project.dir)
-        .stdin(Stdio::null())
-        .output()
+        .envs(name_env(project));
+    let answer = deadline::output_within(&mut command, limit)
         .map_err(|e| QueryFailure::unusable(&query, &e))?;
+    let refused = |failure: QueryFailure| {
+        crate::output::verbose(&format!("  {failure}"));
+        Err(failure)
+    };
+    let Some(out) = answer else {
+        return refused(QueryFailure::silent(&query, limit));
+    };
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
-        let failure = QueryFailure::refused(&query, exit_code(out.status), &stderr);
-        crate::output::verbose(&format!("  {failure}"));
-        return Err(failure);
+        return refused(QueryFailure::refused(
+            &query,
+            exit_code(out.status),
+            &stderr,
+        ));
     }
     let body = String::from_utf8_lossy(&out.stdout).into_owned();
     crate::output::debug(&traced_answer(extra, &body));
@@ -375,6 +331,7 @@ pub fn compose_output_with(
     let out = Command::new("docker")
         .args(&args)
         .current_dir(&project.dir)
+        .envs(name_env(project))
         .stdin(Stdio::null())
         .output()
         .map_err(|e| spawn_error(&e))?;
@@ -412,7 +369,9 @@ pub fn run_compose_piped(
 
     trace_command(&args);
     let mut cmd = Command::new("docker");
-    cmd.args(&args).current_dir(&project.dir);
+    cmd.args(&args)
+        .current_dir(&project.dir)
+        .envs(name_env(project));
     match stdin {
         Some(path) => {
             let file = std::fs::File::open(path)
@@ -460,9 +419,25 @@ pub fn remove_default_network(project_name: &str) {
 /// stdout, or `None` when it could not be run or answered non-zero.
 ///
 /// Best-effort like [`compose_capture`]: every caller is sharpening an answer
-/// it can give without docker's help.
+/// it can give without docker's help. For a question only: a docker that does
+/// not answer in time gives `None`.
 fn docker_capture(args: &[String]) -> Option<String> {
-    let out = docker_run(args)?;
+    answer_of(args, docker_query(args)?)
+}
+
+/// [`docker_capture`] for a `docker run`, which can pull its image first and
+/// so has no time limit.
+fn docker_run_capture(args: &[String]) -> Option<String> {
+    trace_command(args);
+    let out = Command::new("docker")
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    answer_of(args, out.into())
+}
+
+fn answer_of(args: &[String], out: DockerRun) -> Option<String> {
     if !out.ok {
         verbose_exit(args, out.code);
         return None;
@@ -484,27 +459,37 @@ pub struct DockerRun {
     pub stderr: String,
 }
 
+impl From<std::process::Output> for DockerRun {
+    fn from(out: std::process::Output) -> DockerRun {
+        DockerRun {
+            ok: out.status.success(),
+            code: Some(exit_code(out.status)),
+            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        }
+    }
+}
+
 /// How [`image_config_with`] runs docker: the arguments as they would be
 /// typed, and `None` when the binary could not be run at all.
 ///
 /// [`image_config_with`]: images::image_config_with
 pub type RunFn<'a> = &'a dyn Fn(&[String]) -> Option<DockerRun>;
 
-/// Run a plain `docker` command and return both its streams, whatever it
-/// exited with. `None` is "the binary could not be run".
-fn docker_run(args: &[String]) -> Option<DockerRun> {
+/// Ask a plain `docker` command a question and return both its streams,
+/// whatever it exited with. `None` is "the binary could not be run", or it did
+/// not answer in time.
+fn docker_query(args: &[String]) -> Option<DockerRun> {
     trace_command(args);
-    let out = Command::new("docker")
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .ok()?;
-    Some(DockerRun {
-        ok: out.status.success(),
-        code: Some(exit_code(out.status)),
-        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
-    })
+    let limit = deadline::query_limit();
+    let answer = deadline::output_within(Command::new("docker").args(args), limit).ok()?;
+    if answer.is_none() {
+        crate::output::verbose(&format!(
+            "  docker did not answer within {} seconds",
+            limit.as_secs()
+        ));
+    }
+    answer.map(DockerRun::from)
 }
 
 /// The `-v` line for a `docker` run that answered non-zero.

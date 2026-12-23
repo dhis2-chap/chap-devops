@@ -43,7 +43,12 @@ pub fn info(ctx: &Ctx, args: &ModelsInfoArgs) -> Result<()> {
     let detail = ModelDetail {
         model,
         enabled,
-        manual: project.as_ref().and_then(|p| p.state.manual.get(&model.id)),
+        // Not for an entry of the marketplace that an older definition shares
+        // its id with: the facts here are those of the entry.
+        manual: project
+            .as_ref()
+            .filter(|_| model.manual)
+            .and_then(|p| p.state.manual.get(&model.id)),
         in_project: project.is_some(),
         reach: enabled
             .zip(project.as_ref())
@@ -54,11 +59,11 @@ pub fn info(ctx: &Ctx, args: &ModelsInfoArgs) -> Result<()> {
     };
 
     if !ctx.out.json {
-        print!("{}", render_info(&ctx.out, &detail));
+        crate::output::print_text(&render_info(&ctx.out, &detail))?;
         // The line that says the model is not enabled stands apart from the
         // page, as the project block would.
         if detail.enabled.is_none() && detail.in_project {
-            println!();
+            crate::output::print_line("");
         }
     }
     ctx.out.report(&detail, |lines| info_lines(&detail, lines))

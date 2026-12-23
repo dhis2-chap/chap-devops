@@ -71,5 +71,5 @@ enable` / `disable`. See [Growing a deployment](./use-cases/growing.md).
 | `update` | no | pulls the images; `--chap-tag` and `--pin-chap-core` refuse |
 | `backup create` / `restore` | no | back up the files and the volumes, and a `pg_dump` of the DHIS2 database when DHIS2 is a component; there is no chap-core database to dump |
 | `open` | no | opens whatever is enabled |
-| `models test --backtest`, `jobs`, `api` | yes | refuse, naming `chap-devops components enable chap-core` (`api --url` still works) |
+| `models test --backtest`, `jobs`, `api`, `auth enable`, `auth rotate` | yes | refuse, naming `chap-devops components enable chap-core` (`api --url` still works) |
 | `dhis2 connect` | yes | refuses: there is no chap-core to connect DHIS2 to |

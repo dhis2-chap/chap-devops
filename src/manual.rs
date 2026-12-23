@@ -57,6 +57,9 @@ pub struct Endpoints {
     /// and the `id -u` probe that pulls and runs one. Off in the tests, whose
     /// answers must not depend on what this machine has pulled.
     pub docker_probe: bool,
+    /// Whether the `id -u` probe may pull the image it asks. Off in a dry
+    /// run, which then keeps the account name the image declares.
+    pub pull: bool,
     pub timeout: Duration,
 }
 
@@ -68,6 +71,7 @@ impl Default for Endpoints {
             oci_url: None,
             offline: false,
             docker_probe: true,
+            pull: true,
             timeout: DEFAULT_TIMEOUT,
         }
     }
@@ -91,6 +95,7 @@ impl Endpoints {
                 std::env::var("CHAP_DEVOPS_NO_DOCKER_PROBE").as_deref(),
                 Ok("1") | Ok("true")
             ),
+            pull: true,
             timeout: DEFAULT_TIMEOUT,
         }
     }
@@ -258,7 +263,7 @@ pub fn resolve(req: &AddRequest, endpoints: &Endpoints) -> Result<Resolved> {
         (None, Some(dir)) => (dir, Origin::Image),
         (None, None) => (overrides::DEFAULT_DATA_DIR.to_string(), Origin::Default),
     };
-    let declared = config.as_ref().map(|c| c.user.as_str()).unwrap_or("");
+    let declared = config.as_ref().map(|c| c.user.as_str());
     let (user, user_from) = match &source {
         // Already in the local store, and pulling it would fail: there is no
         // registry behind it.
@@ -322,6 +327,20 @@ fn default_display_name(source: &Source) -> String {
 /// value rather than an error, because a 404 from ghcr is the answer to "is
 /// this tag published" and not a failure.
 pub(crate) fn get(url: &str, timeout: Duration, headers: &[(&str, &str)]) -> Result<(u16, String)> {
+    let (status, body) = get_untraced(url, timeout, headers)?;
+    if !body.is_empty() {
+        crate::output::debug(&format!("  {}", crate::output::trace_body(&body)));
+    }
+    Ok((status, body))
+}
+
+/// [`get`] for a body that is a secret: the trace has the request and the
+/// status, and not the body.
+pub(crate) fn get_untraced(
+    url: &str,
+    timeout: Duration,
+    headers: &[(&str, &str)],
+) -> Result<(u16, String)> {
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
             .timeout_global(Some(timeout))
@@ -359,7 +378,6 @@ pub(crate) fn get(url: &str, timeout: Duration, headers: &[(&str, &str)]) -> Res
         .body_mut()
         .read_to_string()
         .map_err(|e| anyhow::anyhow!("reading the response body from {url}: {e}"))?;
-    crate::output::debug(&format!("  {}", crate::output::trace_body(&body)));
     Ok((status, body))
 }
 

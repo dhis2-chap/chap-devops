@@ -94,9 +94,9 @@ pub fn show(ctx: &Ctx, args: &Dhis2ShowArgs) -> Result<()> {
         // see the tables to tell. What it can say is that the timestamp beside
         // it proves nothing, and that one command settles the question.
         dhis2::AnalyticsEvidence::Unconfirmed => missing.push(
-            "analytics may never have run on this deployment: a seeded database can carry the \
-             dump's timestamp, and no run has finished since DHIS2 started; run \
-             `chap-devops dhis2 analytics` to settle it"
+            "analytics may never have run on this deployment: the time can come from a seed dump, \
+             and no run has finished since DHIS2 started; run `chap-devops dhis2 analytics` to \
+             settle it"
                 .to_string(),
         ),
         dhis2::AnalyticsEvidence::RanHere | dhis2::AnalyticsEvidence::Recorded => {}
@@ -127,7 +127,7 @@ pub fn show(ctx: &Ctx, args: &Dhis2ShowArgs) -> Result<()> {
         missing,
     };
     if !ctx.out.json {
-        print!("{}", show_table(&report, &ctx.out));
+        crate::output::print_text(&show_table(&report, &ctx.out))?;
     }
     ctx.out
         .report(&report, |lines| show_summary(&report, lines))
@@ -275,12 +275,10 @@ fn analytics_evidence(ctx: &Ctx, session: &Session) -> dhis2::AnalyticsEvidence 
     };
     // A seed dump is something chap-devops restores into its own `dhis2_db`; an
     // external DHIS2 came with nothing of chap-devops', so its timestamp is its own.
-    let seeded = session.external().is_none()
-        && session
-            .project
-            .state
-            .components
-            .dhis2_seed_source()
-            .is_some();
+    let database = &session.project.state.components.dhis2.database;
+    let seeded = match session.external() {
+        Some(_) => Some(false),
+        None => database.as_ref().map(|database| database.seeded),
+    };
     dhis2::analytics_evidence(&session.ready.last_analytics, ran_here, seeded)
 }

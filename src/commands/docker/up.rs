@@ -14,7 +14,7 @@ use crate::project::Project;
 ///
 /// Under `--json` the document carries what runs now, what this run started,
 /// and every model with where it answers. A wait that runs out fails, naming
-/// what never answered; a person sees the lines first.
+/// what never answered, and still says all of that.
 pub(super) fn finish_up(
     ctx: &Ctx,
     project: &mut Project,
@@ -72,22 +72,28 @@ pub(super) fn finish_up(
             lines.warning(line.as_str());
         }
     };
-    match &readiness {
-        Some(readiness) if !readiness.ready => {
-            if !ctx.out.json {
-                ctx.out.report(&(), build)?;
-            }
-            Err(anyhow::anyhow!(
-                "not ready after {timeout}s: {}; `chap-devops status` shows each one, and \
-                 `chap-devops logs <service>` says why",
-                wait::pending(readiness).join(", ")
-            ))
-        }
-        _ => {
-            let value = up_value(project, before, readiness.clone());
-            ctx.out.report_ok(&value, build)
-        }
+    let mut value = up_value(project, before, readiness.clone());
+    let Some(late) = readiness.as_ref().filter(|readiness| !readiness.ready) else {
+        return ctx.out.report_ok(&value, build);
+    };
+    let err = anyhow::anyhow!(
+        "not ready after {timeout}s: {}; `chap-devops status` shows each one, and \
+         `chap-devops logs <service>` says why",
+        wait::pending(late).join(", ")
+    );
+    if !ctx.out.json {
+        ctx.out.report(&value, build)?;
+        return Err(err);
     }
+    // One document: the error, and what the run found. `main` would print the
+    // error alone.
+    if let (Some(value), serde_json::Value::Object(error)) =
+        (value.as_object_mut(), crate::output::error_value(&err))
+    {
+        value.extend(error);
+    }
+    ctx.out.report(&value, build)?;
+    std::process::exit(1)
 }
 
 /// `up --json`: what runs now, what this run started, and every model with
@@ -143,12 +149,10 @@ fn ready_lines(readiness: &wait::Readiness, lines: &mut Report) {
     if let Some(url) = &readiness.api_url {
         rows.push(("chap-core", api_state, url));
     }
-    rows.extend(
-        readiness
-            .models
-            .iter()
-            .map(|m| (m.service_id.as_str(), m.state, m.url.as_str())),
-    );
+    rows.extend(readiness.models.iter().map(|m| {
+        let url = m.url.as_deref().unwrap_or("no host port");
+        (m.service_id.as_str(), m.state, url)
+    }));
     rows.extend(
         readiness
             .components

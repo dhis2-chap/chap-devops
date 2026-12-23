@@ -79,7 +79,7 @@ pub(super) fn info_title<'a>(app: &App, row: &Row, width: usize, theme: &Theme) 
         Some(recorded) => (
             match recorded.host_port {
                 Some(port) => format!("enabled on port {port}"),
-                None => "enabled, via chap-core".to_string(),
+                None => format!("enabled, {}", app.no_port_text()),
             },
             theme.ok_style(),
         ),
@@ -474,7 +474,10 @@ pub(super) fn info_lines<'a>(app: &App, row: &Row, width: usize, theme: &Theme) 
 
     let reach = match app.recorded(row).and_then(|r| r.host_port) {
         Some(port) => format!("http://localhost:{port}"),
-        None => "via chap-core (through chap-core's /run/ proxy)".to_string(),
+        None if app.components.has_chap_core_api() => {
+            "via chap-core (through chap-core's /run/ proxy)".to_string()
+        }
+        None => "inside the deployment only (no host port)".to_string(),
     };
     lines.push(field(theme, "reach", &reach));
 

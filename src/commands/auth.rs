@@ -15,6 +15,7 @@ use crate::auth::{
 };
 use crate::cli::{AuthDisableArgs, AuthEnableArgs, AuthRotateArgs, AuthShowArgs};
 use crate::commands::Ctx;
+use crate::components::require_chap_core;
 use crate::compose::sync::sync;
 use crate::error::Result;
 use crate::output::{self, Out, Report};
@@ -26,8 +27,12 @@ use std::path::Path;
 /// container exists.
 ///
 /// A chap-core elsewhere is not one `chap-devops up` restarts, so the line names
-/// only the models, and a second line says what that chap-core needs.
+/// only the models, and a second line says what that chap-core needs. With no
+/// chap-core at all, nothing reads the two secrets and nothing has to restart.
 fn restart_lines(project: &Project, with: bool, lines: &mut Report) {
+    if !project.state.components.has_chap_core_api() {
+        return;
+    }
     let how = if with { "with" } else { "without" };
     let Some(external) = &project.state.components.chap_core_external else {
         lines.info(format!(
@@ -84,19 +89,17 @@ pub fn show(ctx: &Ctx, args: &AuthShowArgs) -> Result<()> {
             .collect::<Vec<_>>(),
     });
     if !ctx.out.json {
-        print!(
-            "{}",
-            show_tables(
-                &ctx.out,
-                &effective,
-                token.as_deref(),
-                args.reveal,
-                &data_sources
-            )
-        );
+        crate::output::print_text(&show_tables(
+            &ctx.out,
+            &effective,
+            token.as_deref(),
+            args.reveal,
+            &data_sources,
+        ))?;
     }
     ctx.out.report(&value, |lines| {
-        show_summary(&effective, recorded, &data_sources, lines)
+        let has_api = project.state.components.has_chap_core_api();
+        show_summary(&effective, recorded, has_api, &data_sources, lines)
     })
 }
 
@@ -121,6 +124,9 @@ pub fn token(ctx: &Ctx, _args: &crate::cli::AuthTokenArgs) -> Result<()> {
     // `init --no-env` has no file, which is the same answer as a deployment
     // with the line commented out.
     let token = auth::token_in(&project.dir);
+    if token.is_none() && ctx.out.json {
+        return Err(anyhow::anyhow!("{NO_TOKEN}"));
+    }
     let value = serde_json::json!({ "token": token });
     ctx.out.emit(&value, || token.clone().unwrap_or_default())?;
     if token.is_none() {
@@ -151,8 +157,13 @@ const TOKEN_NOT_USED: &str = "--token was not used: API authentication is alread
      another token; run `chap-devops auth disable`, then `chap-devops auth enable --token TOKEN`";
 
 /// `chap-devops auth enable`: put both secrets in `.env` and render the overlays.
+///
+/// Refused without a chap-core: only its API reads the secrets, so OGS and
+/// DHIS2 would stay as open as before while this said that authentication is
+/// on.
 pub fn enable(ctx: &Ctx, args: &AuthEnableArgs) -> Result<()> {
     let (mut project, _lock) = ctx.project_mut()?;
+    require_chap_core(&project.state.components, "`chap-devops auth enable`")?;
     let body = read_env(&project)?;
     let effective = auth::state_of(&body);
 
@@ -261,24 +272,22 @@ pub fn disable(ctx: &Ctx, _args: &AuthDisableArgs) -> Result<()> {
     })
 }
 
-/// `chap-devops auth rotate`: replace both secrets with new ones.
+/// `chap-devops auth rotate`: replace both secrets with new ones. With
+/// authentication off this turns it on, and says that.
 pub fn rotate(ctx: &Ctx, _args: &AuthRotateArgs) -> Result<()> {
     let (mut project, _lock) = ctx.project_mut()?;
+    require_chap_core(&project.state.components, "`chap-devops auth rotate`")?;
     let body = read_env(&project)?;
+    let change = match auth::state_of(&body).is_on() {
+        true => Change::Rotated,
+        false => Change::Enabled,
+    };
     let token = auth::random_secret()?;
     let key = auth::random_secret()?;
-    apply(
-        ctx,
-        &mut project,
-        &body,
-        &token,
-        &key,
-        Change::Rotated,
-        Vec::new(),
-    )
+    apply(ctx, &mut project, &body, &token, &key, change, Vec::new())
 }
 
-/// Which verb wrote the secrets, so the closing lines can say the right thing.
+/// What writing the secrets did, so the closing lines can say the right thing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Change {
     Enabled,
@@ -442,26 +451,29 @@ fn show_tables(
 fn show_summary(
     effective: &AuthState,
     recorded: AuthState,
+    has_api: bool,
     data_sources: &[(&str, Option<String>)],
     lines: &mut Report,
 ) {
-    if !effective.is_on() {
+    if !has_api {
+        lines.info("this deployment has no chap-core, so there is no Chap API to protect");
+    } else if !effective.is_on() {
         lines
             .info("nothing protects this API: anyone who can reach the port can use it")
             .hint("`chap-devops auth enable` turns authentication on");
     }
-    if effective.api_token {
+    if has_api && effective.api_token {
         lines.hint(format!(
             "clients send the token as `Authorization: Bearer <token>`; {MODELING_APP_HINT}"
         ));
     }
-    if effective.registration_key {
+    if has_api && effective.registration_key {
         lines
             .hint("model services send the registration key as `X-Service-Key` when they register");
     }
     // `.env` is what the deployment does; the booleans in `.chap-devops/` are only a
     // record of it, and a mismatch means one of them was edited by hand.
-    if effective.is_on() && recorded != *effective {
+    if has_api && effective.is_on() && recorded != *effective {
         lines.warning(format!(
             "`.chap-devops/project.yaml` records api_token: {}, registration_key: {}, which is not \
              what `{ENV_FILE}` sets; `chap-devops auth enable` or `chap-devops auth disable` lines them up \

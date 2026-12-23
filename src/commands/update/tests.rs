@@ -17,6 +17,8 @@ use crate::registry::{Channel, load_embedded};
 use crate::registry::{Registry, VersionSelector};
 use std::collections::BTreeMap;
 
+mod kept;
+
 fn project_with(ids: &[&str]) -> (tempfile::TempDir, Project, Registry) {
     let dir = tempfile::tempdir().unwrap();
     let registry = load_embedded().unwrap();
@@ -48,7 +50,7 @@ fn no_lookup(id: &str, _: &ManualModel) -> Option<(String, String)> {
 #[test]
 fn plan_reports_unchanged_when_the_channel_still_points_at_the_pin() {
     let (_dir, project, registry) = project_with(&["chapkit_ewars_model"]);
-    let plan = plan(&project, &registry, &no_lookup).unwrap();
+    let plan = plan(&project, &registry, &no_lookup, &mut Vec::new());
     assert_eq!(plan.len(), 1);
     assert!(!plan[0].changed && !plan[0].pinned);
     assert_eq!(plan[0].old_tag, plan[0].new_tag);
@@ -76,7 +78,7 @@ fn plan_moves_a_channel_pin_and_skips_an_exact_one() {
         .unwrap();
     arima.versions[0].image_tag = "sha-2222222".into();
 
-    let plan = plan(&project, &registry, &no_lookup).unwrap();
+    let plan = plan(&project, &registry, &no_lookup, &mut Vec::new());
     // Where stable points in the snapshot, whatever a marketplace
     // refresh last made it.
     let stable = registry
@@ -116,7 +118,7 @@ fn plan_moves_a_pin_whose_digest_changed() {
     assert_eq!(version.image_tag, entry.image_tag);
     version.image_digest = Some(digest.clone());
 
-    let plan = plan(&project, &registry, &no_lookup).unwrap();
+    let plan = plan(&project, &registry, &no_lookup, &mut Vec::new());
     assert!(plan[0].changed);
     assert_eq!(plan[0].old_tag, plan[0].new_tag);
     assert_eq!(plan[0].old_digest, entry.image_digest);
@@ -181,12 +183,16 @@ fn project_with_manual(follow: Option<&str>) -> (tempfile::TempDir, Project, Reg
 #[test]
 fn a_following_manual_model_moves_when_its_branch_has_a_newer_build() {
     let (_dir, project, registry) = project_with_manual(Some("main"));
-    let plan = plan(&project, &registry, &|id, entry| {
-        assert_eq!(id, "chapkit_example_manual_model");
-        assert_eq!(entry.follow.as_deref(), Some("main"));
-        Some(("b1d6c31deadbeef".to_string(), "sha-b1d6c31".to_string()))
-    })
-    .unwrap();
+    let plan = plan(
+        &project,
+        &registry,
+        &|id, entry| {
+            assert_eq!(id, "chapkit_example_manual_model");
+            assert_eq!(entry.follow.as_deref(), Some("main"));
+            Some(("b1d6c31deadbeef".to_string(), "sha-b1d6c31".to_string()))
+        },
+        &mut Vec::new(),
+    );
     assert_eq!(plan.len(), 1);
     let row = &plan[0];
     assert!(row.manual && row.changed && row.checked && !row.pinned);
@@ -224,10 +230,12 @@ fn a_following_manual_model_moves_when_its_branch_has_a_newer_build() {
 #[test]
 fn a_following_manual_model_that_has_not_moved_is_unchanged() {
     let (_dir, project, registry) = project_with_manual(Some("main"));
-    let plan = plan(&project, &registry, &|_, _| {
-        Some(("1eb8cf1".to_string(), "sha-1eb8cf1".to_string()))
-    })
-    .unwrap();
+    let plan = plan(
+        &project,
+        &registry,
+        &|_, _| Some(("1eb8cf1".to_string(), "sha-1eb8cf1".to_string())),
+        &mut Vec::new(),
+    );
     assert!(plan[0].manual && !plan[0].changed && plan[0].checked);
     assert_eq!(state_of(&plan[0]), "unchanged");
 }
@@ -237,7 +245,7 @@ fn a_following_manual_model_that_has_not_moved_is_unchanged() {
 #[test]
 fn a_manual_model_whose_lookup_failed_says_it_could_not_check() {
     let (_dir, project, registry) = project_with_manual(Some("main"));
-    let plan = plan(&project, &registry, &|_, _| None).unwrap();
+    let plan = plan(&project, &registry, &|_, _| None, &mut Vec::new());
     assert!(plan[0].manual && !plan[0].changed && !plan[0].checked);
     assert_eq!(state_of(&plan[0]), "unchanged (could not check)");
     assert_eq!(plan[0].new_tag, "sha-1eb8cf1");
@@ -246,10 +254,12 @@ fn a_manual_model_whose_lookup_failed_says_it_could_not_check() {
 #[test]
 fn a_pinned_manual_model_is_never_looked_up() {
     let (_dir, project, registry) = project_with_manual(None);
-    let plan = plan(&project, &registry, &|id, _| {
-        panic!("{id} is pinned and must not be checked")
-    })
-    .unwrap();
+    let plan = plan(
+        &project,
+        &registry,
+        &|id, _| panic!("{id} is pinned and must not be checked"),
+        &mut Vec::new(),
+    );
     assert!(plan[0].manual && plan[0].pinned && !plan[0].changed);
     assert_eq!(state_of(&plan[0]), "pinned, skipped");
     assert_eq!(
@@ -267,21 +277,9 @@ fn a_manual_model_the_marketplace_never_had_is_not_an_unknown_model() {
     // registry refresh hands back before `with_manual` runs.
     let registry = load_embedded().unwrap();
     assert!(registry.get("chapkit_example_manual_model").is_none());
-    let plan = plan(&project, &registry, &|_, _| None).unwrap();
+    let plan = plan(&project, &registry, &|_, _| None, &mut Vec::new());
     assert_eq!(plan.len(), 1);
     assert!(plan[0].manual);
-}
-
-#[test]
-fn plan_fails_when_a_channel_model_left_the_registry() {
-    let (_dir, mut project, registry) = project_with(&["chapkit_ewars_model"]);
-    let entry = project.state.models.remove("chapkit_ewars_model").unwrap();
-    project.state.models.insert("vanished".into(), entry);
-    let err = plan(&project, &registry, &no_lookup).expect_err("unknown model");
-    assert!(matches!(
-        err.downcast_ref::<ChapError>(),
-        Some(ChapError::UnknownModel(id)) if id == "vanished"
-    ));
 }
 
 #[test]
@@ -436,6 +434,7 @@ fn row(id: &str) -> ModelUpdate {
             host_port: None,
             bind: None,
             data_dir: "/work/data".into(),
+            data_dir_given: false,
             user: "chapkit:chapkit".into(),
             user_from: Default::default(),
             platform: None,
@@ -673,7 +672,7 @@ fn a_moving_tag_only_moves_when_asked_to() {
         assert_eq!(plan.new_tag, "v2.3.1");
         assert!(plan.moving, "the tag it came from was a moving one");
         // `latest` is the newest release, so pinning it is the same image;
-        // `dev` and `master` are ahead of every release.
+        // `master` is ahead of every release.
         assert_eq!(plan.backwards, tag != "latest", "{tag}");
     }
 
@@ -805,7 +804,7 @@ fn a_switch_reports_the_way_the_rest_of_the_update_does() {
         "chap-core  v2.3.1 -> dev  (compose.ghcr.yml too)"
     );
     assert_eq!(
-        updated_phrase(0, Some(("v2.3.1", "dev")), &[]).as_deref(),
+        updated_phrase(0, Some(("v2.3.1", "dev")), None, &[]).as_deref(),
         Some("chap-core v2.3.1 -> dev")
     );
     assert_eq!(
@@ -813,6 +812,7 @@ fn a_switch_reports_the_way_the_rest_of_the_update_does() {
             updated_phrase(
                 0,
                 Some(("v2.3.1", "dev")),
+                None,
                 &["chap".into(), "worker".into()]
             )
             .as_deref(),
@@ -824,7 +824,7 @@ fn a_switch_reports_the_way_the_rest_of_the_update_does() {
     );
     // A dry run says the same thing in the conditional, and nothing about
     // restarting: nothing was written for anything to be behind.
-    let text = dry_run_text(updated_phrase(0, Some(("v2.3.1", "dev")), &[]).as_deref());
+    let text = dry_run_text(updated_phrase(0, Some(("v2.3.1", "dev")), None, &[]).as_deref());
     assert_eq!(
         text,
         "would update chap-core v2.3.1 -> dev\nhint: `chap-devops update` does it\n"
@@ -905,6 +905,15 @@ fn the_component_rows_cover_every_enabled_component() {
         "dhis2  2.41  moving tag, re-pulled"
     );
 
+    // A tag with a build time never moves, so it is a pin of this deployment.
+    let mut built = rows[2].clone();
+    built.tag = "42.7.1-20261211T150435Z".to_string();
+    assert_eq!(
+        component_line(&built),
+        "dhis2  42.7.1-20261211T150435Z  pinned in .chap-devops/components.yaml, re-pulled at \
+         that tag"
+    );
+
     // An active `.env` line is the operator's own pin, and is reported as
     // such rather than quietly overridden - exactly as OGS's is.
     std::fs::write(
@@ -969,10 +978,10 @@ fn releases() -> Vec<chapcore::Release> {
 #[test]
 fn the_tag_listing_marks_the_pin_and_the_newest_release() {
     let mut published = BTreeMap::new();
-    published.insert("dev".to_string(), "2026-09-24".to_string());
+    published.insert("master".to_string(), "2026-09-24".to_string());
     published.insert("latest".to_string(), "2026-09-21".to_string());
 
-    let rows = tag_rows("dev", &releases(), &published, Some("7f3a1c2e9b4d"));
+    let rows = tag_rows("master", &releases(), &published, Some("7f3a1c2e9b4d"));
     let cells: Vec<(&str, &str, &str, String)> = rows
         .iter()
         .map(|row| {
@@ -988,12 +997,11 @@ fn the_tag_listing_marks_the_pin_and_the_newest_release() {
         cells,
         vec![
             (
-                "dev",
+                "master",
                 "moving",
                 "2026-09-24",
                 "pinned (moving, running 7f3a1c2e9b4d)".to_string()
             ),
-            ("master", "moving", "-", "-".to_string()),
             ("latest", "moving", "2026-09-21", "-".to_string()),
             ("v2.3.1", "release", "2026-09-21", "newest".to_string()),
             ("v2.3.0", "release", "2026-09-11", "-".to_string()),
@@ -1017,7 +1025,7 @@ fn the_tag_listing_marks_the_pin_and_the_newest_release() {
 
     // The newest release wins on version, not on the order of the list.
     let listed = vec![releases()[1].clone(), releases()[0].clone()];
-    let rows = tag_rows("dev", &listed, &BTreeMap::new(), None);
+    let rows = tag_rows("master", &listed, &BTreeMap::new(), None);
     let releases_only: Vec<&str> = rows
         .iter()
         .filter(|row| row.kind == "release")
@@ -1043,7 +1051,7 @@ fn a_pin_the_listing_does_not_hold_gets_a_row_of_its_own() {
     assert_eq!(tag_note(rows.last().unwrap()), "pinned");
 
     let list = TagList {
-        pin: "dev".to_string(),
+        pin: "master".to_string(),
         releases_listed: false,
         tags: rows,
     };
@@ -1051,7 +1059,7 @@ fn a_pin_the_listing_does_not_hold_gets_a_row_of_its_own() {
     tag_closing(&list, &mut lines);
     assert_eq!(
         lines.text(),
-        "chap-core is pinned to dev\nhint: `chap-devops update --chap-tag <TAG>` moves it\n"
+        "chap-core is pinned to master\nhint: `chap-devops update --chap-tag <TAG>` moves it\n"
     );
 }
 
@@ -1090,24 +1098,28 @@ fn the_chap_core_line_says_what_happened() {
 
 #[test]
 fn the_updated_phrase_names_only_what_actually_moved() {
-    assert_eq!(updated_phrase(0, None, &[]), None);
-    assert_eq!(updated_phrase(1, None, &[]).as_deref(), Some("1 model pin"));
+    assert_eq!(updated_phrase(0, None, None, &[]), None);
     assert_eq!(
-        updated_phrase(3, None, &[]).as_deref(),
+        updated_phrase(1, None, None, &[]).as_deref(),
+        Some("1 model pin")
+    );
+    assert_eq!(
+        updated_phrase(3, None, None, &[]).as_deref(),
         Some("3 model pins")
     );
     assert_eq!(
-        updated_phrase(0, Some(("v2.3.0", "v2.3.1")), &[]).as_deref(),
+        updated_phrase(0, Some(("v2.3.0", "v2.3.1")), None, &[]).as_deref(),
         Some("chap-core v2.3.0 -> v2.3.1")
     );
     assert_eq!(
-        updated_phrase(0, None, &["ogs".to_string()]).as_deref(),
+        updated_phrase(0, None, None, &["ogs".to_string()]).as_deref(),
         Some("pulled a new image for ogs")
     );
     assert_eq!(
         updated_phrase(
             2,
             Some(("v2.3.0", "v2.3.1")),
+            None,
             &["chap".to_string(), "worker".to_string()]
         )
         .as_deref(),
@@ -1156,7 +1168,7 @@ fn the_closing_lines_are_one_of_four_things() {
     assert_eq!(
         closing_text(Some("chap-core v2.3.0 -> v2.3.1"), &[], Some(false)),
         "updated chap-core v2.3.0 -> v2.3.1\n\
-         hint: Chap is not running; `chap-devops up` starts the new versions\n"
+         hint: nothing is running; `chap-devops up` starts the new versions\n"
     );
     // Something moved, the deployment is up, and none of it was affected.
     assert_eq!(
@@ -1167,7 +1179,7 @@ fn the_closing_lines_are_one_of_four_things() {
     // as `ogs:main` is in whenever upstream has published since.
     assert_eq!(
         closing_text(
-            updated_phrase(0, None, &["ogs".to_string()]).as_deref(),
+            updated_phrase(0, None, None, &["ogs".to_string()]).as_deref(),
             &["ogs".to_string()],
             Some(true)
         ),
@@ -1233,6 +1245,7 @@ fn a_moved_pin_keeps_the_one_before_it() {
         host_port: None,
         bind: None,
         data_dir: "/work/data".into(),
+        data_dir_given: false,
         user: "chapkit:chapkit".into(),
         user_from: Default::default(),
         platform: None,
@@ -1303,7 +1316,13 @@ fn only_the_setups_of_the_live_version_are_counted() {
 
 #[test]
 fn the_setups_warning_gives_the_way_to_keep_them() {
-    let mut row = moved_row();
+    let mut row = setups::Move {
+        id: "chapkit_ewars_model",
+        service: "chapkit-ewars-model",
+        old: "1.0.0",
+        new: "1.1.0",
+        manual: false,
+    };
     assert_eq!(setups::warning(&row, 0), None);
     let one = setups::warning(&row, 1).unwrap();
     assert!(

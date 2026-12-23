@@ -159,17 +159,51 @@ pub fn compose_check(have_cli: bool, found: Option<(u32, u32, u32)>) -> Check {
     Check::from_verdict("compose", "docker compose", compose_verdict(found))
 }
 
-/// Whether this host runs the published images natively.
+/// The services of a deployment whose compose file pins `linux/amd64`, in the
+/// order of the files. A one-shot is left out: it runs once, beside the
+/// service that needs it.
+pub(super) fn amd64_services(project: &Project) -> Vec<String> {
+    let state = &project.state;
+    let overlays = state
+        .rendered_files
+        .iter()
+        .filter(|name| !state.compose_files.contains(name));
+    let mut pinned: Vec<String> = Vec::new();
+    for name in state.compose_files.iter().chain(overlays) {
+        let services = std::fs::read_to_string(project.dir.join(name))
+            .ok()
+            .and_then(|text| yaml_serde::from_str::<yaml_serde::Value>(&text).ok())
+            .and_then(|file| file.get("services")?.as_mapping().cloned())
+            .unwrap_or_default();
+        for (service, body) in &services {
+            let (Some(service), Some(platform)) = (
+                service.as_str(),
+                body.get("platform").and_then(|p| p.as_str()),
+            ) else {
+                continue;
+            };
+            // A later file wins, as it does for compose.
+            pinned.retain(|name| name != service);
+            let once = body.get("restart").and_then(|r| r.as_str()) == Some("no");
+            if platform == crate::compose::AMD64_PLATFORM && !once {
+                pinned.push(service.to_string());
+            }
+        }
+    }
+    pinned
+}
+
+/// Whether this host runs the images of the deployment natively.
 ///
 /// Not a probe: whether emulation is configured can only be learned by
 /// running an amd64 container, which is far too slow for a checklist. The
-/// line says what the host is and what that implies, and leaves the reader to
-/// act on it.
-pub fn arch_check(os: &str, arch: &str) -> Check {
+/// line says what the host is and which services (`amd64`) are pinned to
+/// another platform, and leaves the reader to act on it.
+pub fn arch_check(os: &str, arch: &str, amd64: &[String]) -> Check {
     const ID: &str = "arch";
     const NAME: &str = "os and arch";
     let detail = format!("{os}/{arch}");
-    if !matches!(arch, "aarch64" | "arm64") {
+    if !matches!(arch, "aarch64" | "arm64") || amd64.is_empty() {
         return Check::ok(ID, NAME, detail);
     }
     let fix = if os == "macos" {
@@ -181,7 +215,10 @@ pub fn arch_check(os: &str, arch: &str) -> Check {
     Check::warn(
         ID,
         NAME,
-        format!("{detail}; Chap images are linux/amd64 only, so they run under emulation"),
+        format!(
+            "{detail}; pinned to linux/amd64, so emulated: {}",
+            amd64.join(", ")
+        ),
         fix,
     )
 }

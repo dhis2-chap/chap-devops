@@ -1,5 +1,5 @@
-//! `chap-devops ui` — the browser: marketplace models on one page, the components
-//! this deployment is made of on the other.
+//! `chap-devops models` with no subcommand — the browser: marketplace models on
+//! one page, the components this deployment is made of on the other.
 //!
 //! The browser returns a [`Selection`](crate::compose::Selection); applying
 //! it goes through [`crate::compose::apply()`] outside the terminal, and the
@@ -7,37 +7,37 @@
 //! component the save switches off are stopped in between, while the compose
 //! files that name them are still there.
 
-use crate::cli::UiArgs;
+use crate::cli::ModelsListArgs;
 use crate::commands::Ctx;
 use crate::components::Components;
 use crate::compose::ApplyReport;
 use crate::error::Result;
 use crate::output::Report;
+use crate::project::Project;
 use crate::tui::run_tui;
+use std::io::IsTerminal;
 
-/// Open the browser against the current project and catalogue.
+/// Open the browser against the current project and catalogue, or print the
+/// list the browser shows where it cannot open.
 ///
-/// `--json` is rejected before this is reached.
-pub fn run(ctx: &Ctx, _args: &UiArgs) -> Result<()> {
-    // The browser edits a deployment, so there has to be one; the error already
-    // tells the user to run `chap-devops init`.
+/// The browser needs a screen, and it edits a deployment. In a pipe, with
+/// `--json` and outside a deployment the marketplace is still what was asked
+/// for, so the answer is `chap-devops models list`.
+pub fn run(ctx: &Ctx) -> Result<()> {
+    let screen = !ctx.out.json && ctx.out.tty && std::io::stdin().is_terminal();
+    if !screen || Project::find_root(&ctx.project_dir).is_none() {
+        return super::models::list(ctx, &ModelsListArgs::default());
+    }
     let project = ctx.project()?;
     let registry = super::registry_for(ctx, Some(&project))?;
 
     let Some(selection) = run_tui(ctx, &project, &registry)? else {
         return ctx.out.report(&serde_json::json!({}), |lines| {
             lines
-                .info("closed `chap-devops ui`; nothing was saved")
-                .hint("`chap-devops ui` opens it again");
+                .info("closed the terminal UI; nothing was saved")
+                .hint("`chap-devops models` opens it again");
         });
     };
-    if selection.is_empty() {
-        return ctx.out.report(&serde_json::json!({}), |lines| {
-            lines
-                .info("no changes to save")
-                .hint("`chap-devops ui` opens it again");
-        });
-    }
 
     // The browser may have been open for minutes, and another chap-devops may have
     // changed the deployment meanwhile: the selection is applied to the state

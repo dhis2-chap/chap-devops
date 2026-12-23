@@ -22,11 +22,6 @@ pub struct ImageOverride {
 /// the SQLite file lands in `/work/data`.
 pub const DEFAULT_DATA_DIR: &str = "/work/data";
 
-/// Marketplace models whose image starts its server on 8000 whatever `PORT`
-/// says. Such a model cannot register with a chap-core elsewhere, where the
-/// app has to listen on its host port (see `docs/components.md`, "A chap-core
-/// elsewhere"). Checked against each image's own start command.
-pub const FIXED_PORT_MODELS: &[&str] = &["chapkit_ewars_model"];
 /// User most chapkit images run as.
 ///
 /// uid/gid 1000, created in `chapkit-py.Dockerfile` and inherited by
@@ -44,10 +39,10 @@ pub const FALLBACK_UID_GID: &str = "1000:1000";
 /// "unknown user"; only numbers travel between images. Verified with
 /// `id <name>` inside each published image.
 ///
-/// Only the names the chapkit base images create are listed. `app`, which
-/// GHRmodel's image declares, is deliberately left out: it is nobody's
+/// Only the names the chapkit base images create are listed. `app`, which two
+/// marketplace images declare, is deliberately left out: it is nobody's
 /// convention - an image that says `USER app` has to be asked what uid that
-/// is rather than assumed to match GHRmodel's 10001.
+/// is. [`KNOWN`] has the numbers for those two.
 const KNOWN_IDS: &[(&str, u32)] = &[
     // chapkit-py.Dockerfile creates chapkit as uid/gid 1000; every image built
     // on chapkit-py (and the chapkit-r* family) inherits it. Checked against
@@ -153,16 +148,15 @@ pub fn chown_pair(user: &str) -> String {
 /// them.
 ///
 /// Every marketplace entry is listed, including the ones that match the
-/// defaults, so that the table doubles as the record of what was checked.
-/// CHAP-EWARS stays: the marketplace dropped it on 2026-10-08, but its image
+/// defaults, so that the table doubles as the record of what was checked. A
+/// test compares the ids with `vendor/marketplace/`. CHAP-EWARS stays: the
+/// marketplace dropped it on 2026-10-08, but its image
 /// is still published, and `chap-devops models add` takes it by URL. The
 /// values are `config.User` and `config.WorkingDir`+`/data` of the image the
 /// `stable` channel pins, read anonymously off ghcr - the same two fields
 /// [`crate::compose::resolve`] reads at enable time, so a run that falls back
 /// to this table lands where a run that could reach the registry would have.
-/// Three of the seven images end their Dockerfile on `USER root`; EWARS, the
-/// simple multistep model, the Rwanda BYM model and GHRmodel drop to an
-/// account of their own.
+/// An account name that is not in [`KNOWN_IDS`] is written as its numbers.
 const KNOWN: &[(&str, ImageOverride)] = &[
     // User=chapkit, WorkingDir=/app at sha-24d58c0.
     // chapkit_ewars_model/Dockerfile:14 `WORKDIR /app`,
@@ -214,17 +208,40 @@ const KNOWN: &[(&str, ImageOverride)] = &[
             user: "root",
         },
     ),
-    // User=app, WorkingDir=/work at sha-a9532c7. The chapkit-r-inla base
+    // User=app, WorkingDir=/work at sha-bb661b0. The chapkit-r-inla base
     // leaves chapkit's relative default database URL alone, so /work/data,
-    // which the model file's own notes repeat. `app` is the image's own
-    // account, uid/gid 10001 (`id app` inside sha-a9532c7), and is the one
-    // user in this table that [`numeric_pair`] cannot turn into numbers: see
-    // KNOWN_IDS for why it stays out of there.
+    // which the model file's own notes repeat. The Dockerfile makes `app` with
+    // `useradd --uid 10001 --gid 10001`.
     (
         "chapkit_ghr_model",
         ImageOverride {
             data_dir: "/work/data",
-            user: "app",
+            user: "10001:10001",
+        },
+    ),
+    // User=chapkit, WorkingDir=/work at sha-a8198eb.
+    (
+        "chap_mstl_arima",
+        ImageOverride {
+            data_dir: "/work/data",
+            user: "chapkit",
+        },
+    ),
+    // User=chapkit, WorkingDir=/work at sha-4a51fed.
+    (
+        "chapkit_timestral_tsfm",
+        ImageOverride {
+            data_dir: "/work/data",
+            user: "chapkit",
+        },
+    ),
+    // User=app, WorkingDir=/work at sha-89fe6a9, with `app` made as in
+    // chapkit_ghr_model.
+    (
+        "deep_auto_regressive",
+        ImageOverride {
+            data_dir: "/work/data",
+            user: "10001:10001",
         },
     ),
     // User=root, WorkingDir=/work at sha-73557ef.

@@ -2,6 +2,7 @@
 //! their list, the default for a train command, and the pull.
 
 use crate::commands::Ctx;
+use crate::commands::chap::refuse_offline;
 use crate::docker;
 use crate::error::{ChapError, Result};
 use crate::output;
@@ -98,13 +99,10 @@ pub(in crate::commands::chapkit) fn list(ctx: &Ctx) -> Result<()> {
                 ]
             })
             .collect();
-        print!(
-            "{}",
-            ctx.out.table(
-                &["NAME", "IMAGE", "PLATFORMS", "LOCAL", "WHAT IT HAS"],
-                &rows
-            )
-        );
+        crate::output::print_text(&ctx.out.table(
+            &["NAME", "IMAGE", "PLATFORMS", "LOCAL", "WHAT IT HAS"],
+            &rows,
+        ))?;
     }
     let list = ImageList { images };
     ctx.out.report(&list, |r| {
@@ -151,8 +149,10 @@ pub(super) fn amd64_only(image: &str) -> bool {
     image.contains("chapkit-r-inla")
 }
 
-/// Pull the image when this docker does not have it.
-pub(super) fn ensure_image(image: &str) -> Result<()> {
+/// Pull the image when this docker does not have it, and `--offline` allows
+/// that.
+pub(super) fn ensure_image(ctx: &Ctx, image: &str) -> Result<()> {
+    refuse_offline(ctx, image)?;
     if docker::image_is_local(image) {
         return Ok(());
     }

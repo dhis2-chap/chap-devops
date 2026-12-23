@@ -376,29 +376,26 @@ fn the_object_store_reaches_the_ogs_file_as_well() {
 }
 
 /// A `storage` value of the operator's own is theirs: a bucket they chose,
-/// or a block, stays as they wrote it when the store goes away.
+/// or a block, stays as they wrote it with the store on and with it off.
 #[test]
 fn an_operator_storage_value_is_left_alone() {
     let mut components = Components::default();
     components.ogs.enabled = true;
     let (_dir, mut project, registry) = project_with_components(components);
     let path = project.ogs_config_path();
-    for mine in [
-        "id: mine\nstorage: {backend: s3, bucket: theirs}\n",
-        "id: mine\nstorage:\n  backend: s3\n  bucket: theirs\n",
-    ] {
-        std::fs::write(&path, mine).unwrap();
-        assert!(!sync(&mut project, &registry, true).unwrap().drift);
+    for store in [false, true] {
+        project.state.components.s3.enabled = store;
         sync(&mut project, &registry, false).unwrap();
-        assert_eq!(read(&path), mine);
+        for mine in [
+            "id: mine\nstorage: {backend: s3, bucket: theirs}\n",
+            "id: mine\nstorage:\n  backend: s3\n  bucket: theirs\n",
+        ] {
+            std::fs::write(&path, mine).unwrap();
+            assert!(!sync(&mut project, &registry, true).unwrap().drift);
+            sync(&mut project, &registry, false).unwrap();
+            assert_eq!(read(&path), mine);
+        }
     }
-    // And with the store on, a block is still not replaced by one line.
-    project.state.components.s3.enabled = true;
-    sync(&mut project, &registry, false).unwrap();
-    assert_eq!(
-        read(&path),
-        "id: mine\nstorage:\n  backend: s3\n  bucket: theirs\n"
-    );
 }
 
 #[test]
@@ -982,26 +979,71 @@ fn the_read_only_switch_edits_one_key_and_leaves_the_file_alone() {
     );
     assert_eq!(read(&path), flipped);
 
-    // An authentication block with the operator's tokens in it is theirs.
-    let block = "id: mine\nauthentication:\n  tokens:\n    - id: caps\n";
-    std::fs::write(&path, block).unwrap();
+    // An authentication with the operator's tokens in it is theirs, as a block
+    // and on one line.
+    for own in [
+        "id: mine\nauthentication:\n  tokens:\n    - id: caps\n",
+        "id: mine\nauthentication: {enabled: true, tokens: [{id: caps}]}\n",
+    ] {
+        std::fs::write(&path, own).unwrap();
+        for read_only in [true, false] {
+            assert_eq!(
+                set_read_only(dir.path(), read_only).unwrap(),
+                Some(KeyEdit::Kept)
+            );
+            assert_eq!(read(&path), own);
+        }
+    }
+
+    // Our own value with other spacing is still ours.
+    std::fs::write(&path, "authentication: { enabled: true }\n").unwrap();
     assert_eq!(
         set_read_only(dir.path(), true).unwrap(),
-        Some(KeyEdit::Kept)
+        Some(KeyEdit::Unchanged)
     );
-    assert_eq!(read(&path), block);
+    assert_eq!(
+        set_read_only(dir.path(), false).unwrap(),
+        Some(KeyEdit::Rewritten)
+    );
+    assert_eq!(read(&path), "authentication: {enabled: false}\n");
+}
+
+/// Read-only is what the file makes OGS do: authentication on, and no token
+/// that can change anything.
+#[test]
+fn a_config_is_read_only_when_authentication_is_on_without_tokens() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(!is_read_only(dir.path()), "no file yet");
+    std::fs::create_dir_all(dir.path().join(OGS_DIR)).unwrap();
+    for (body, wanted) in [
+        ("id: mine\n", false),
+        ("authentication: {enabled: true}\n", true),
+        ("authentication: {enabled: false}\n", false),
+        ("authentication:\n  enabled: true\n", true),
+        ("authentication:\n  enabled: true\n  tokens: []\n", true),
+        (
+            "authentication:\n  enabled: true\n  tokens:\n    - id: caps\n",
+            false,
+        ),
+        ("authentication: [not: valid\n", false),
+    ] {
+        std::fs::write(dir.path().join(OGS_DIR).join(OGS_CONFIG_FILE), body).unwrap();
+        assert_eq!(is_read_only(dir.path()), wanted, "{body}");
+    }
 }
 
 /// A trailing comment says why the value is what it is, so it survives.
 #[test]
 fn setting_a_key_keeps_its_trailing_comment_and_finds_the_first_one() {
-    let (out, edit) = set_config_key("read_only: false  # public demo\n", "read_only", "true");
+    let ours = ["true", "false"];
+    let set = |body: &str| set_config_key(body, "read_only", "true", &ours);
+    let (out, edit) = set("read_only: false  # public demo\n");
     assert_eq!(edit, KeyEdit::Rewritten);
     assert_eq!(out, "read_only: true  # public demo\n");
 
     // Two active assignments is not valid YAML, but the first is the one
     // a parser would report, so it is the one that is edited.
-    let (out, _) = set_config_key("read_only: false\nread_only: false\n", "read_only", "true");
+    let (out, _) = set("read_only: false\nread_only: false\n");
     assert_eq!(out, "read_only: true\nread_only: false\n");
 
     // A key that is a prefix of another is not that other key.
@@ -1194,12 +1236,12 @@ fn an_edited_cached_copy_is_followed_but_reported() {
     assert!(!names(&report.written).contains(&"compose.yml".to_string()));
     assert!(!names(&report.unchanged).contains(&"compose.yml".to_string()));
     assert_eq!(read(&dir.path().join(BASE_COMPOSE)), before);
-    assert!(
-        !project
-            .state
-            .rendered_files
-            .contains(&BASE_COMPOSE.to_string())
-    );
+
+    // It is still a file of chap-devops, so it goes when chap-core does.
+    project.state.components.chap_core.enabled = false;
+    let report = sync(&mut project, &registry, false).unwrap();
+    assert!(names(&report.removed).contains(&BASE_COMPOSE.to_string()));
+    assert!(!dir.path().join(BASE_COMPOSE).exists());
 }
 
 #[test]
@@ -1366,4 +1408,50 @@ fn sync_refuses_a_model_on_a_reserved_service_id() {
         read(&dir.path().join("compose.chap-devops.yml")),
         chap_devops_before
     );
+}
+
+#[test]
+fn only_ogs_releases_up_to_0_2_have_no_authentication() {
+    use super::old_ogs::is_old;
+    for tag in ["0.2.0", "0.2", "0.1.4", "0.2.0@sha256:0e06"] {
+        assert!(is_old(tag), "{tag}");
+    }
+    for tag in [
+        "main",
+        "latest",
+        "0.3.0",
+        "0.20.1",
+        "1.0.0",
+        "main@sha256:0e06",
+        "2",
+    ] {
+        assert!(!is_old(tag), "{tag}");
+    }
+}
+
+/// The instance config can hold the operator's tokens: a change keeps the file
+/// mode and a symbolic link, and leaves no temporary file.
+#[cfg(unix)]
+#[test]
+fn a_changed_ogs_config_keeps_its_mode_and_its_link() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join(OGS_DIR);
+    std::fs::create_dir(&dir).unwrap();
+    let real = temp.path().join("shared.yaml");
+    std::fs::write(&real, "name: mine\n").unwrap();
+    std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o640)).unwrap();
+    let link = dir.join(OGS_CONFIG_FILE);
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+
+    super::config::set_read_only(temp.path(), true).unwrap();
+    assert!(link.is_symlink());
+    let body = std::fs::read_to_string(&real).unwrap();
+    assert!(
+        body.contains("name: mine") && body.contains("authentication"),
+        "{body}"
+    );
+    let mode = std::fs::metadata(&real).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o640);
+    assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 2);
 }

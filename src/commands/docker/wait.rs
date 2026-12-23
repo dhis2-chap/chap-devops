@@ -68,8 +68,9 @@ pub struct ModelReadiness {
     /// The `chap-devops status` STATE word.
     pub state: &'static str,
     pub ready: bool,
-    /// Where the model answers from this machine.
-    pub url: String,
+    /// Where the model answers from this machine; `null` when only the
+    /// compose network reaches it.
+    pub url: Option<String>,
 }
 
 /// Probe until chap-core answers and every model this project enables is
@@ -136,10 +137,7 @@ fn readiness_of(
                     state,
                     ModelState::Registered | ModelState::Up | ModelState::NotConfigured
                 ),
-                url: match model.host_port {
-                    Some(port) => format!("http://localhost:{port}"),
-                    None => project.proxy_url(&model.service_id),
-                },
+                url: project.model_url(&model.service_id, model.host_port),
             }
         })
         .collect();

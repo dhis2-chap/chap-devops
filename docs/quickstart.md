@@ -12,24 +12,23 @@ chap-devops doctor
 ok    docker cli           docker 29.8.2
 ok    docker daemon        Docker Engine 29.8.2
 ok    docker compose       v5.5.1
-warn  os and arch          macos/aarch64; Chap images are linux/amd64 only, so they run under emulation
-      nothing to do: Rosetta runs the amd64 images, they are only slower
+ok    os and arch          macos/aarch64
 ok    disk space           583.7 GB free on /srv
 ok    leftovers            no volumes left by removed deployments
 ok    network ghcr.io      reachable (HTTP 401)
 ok    network marketplace  reachable (HTTP 200)
-ok    network releases     reachable, newest chap-core is v2.4.0
+ok    network releases     reachable, newest chap-core is v2.9.0
 ok    github api           reachable, 60 of 60 requests left this hour (no token; set GITHUB_TOKEN for 5000)
-ok    chap-devops                v0.100.1, aarch64-apple-darwin, release archive
+ok    chap-devops          v0.128.0, aarch64-apple-darwin, release archive
 
-11 checks: 10 ok, 1 warn, 0 fail
+11 checks: 11 ok, 0 warn, 0 fail
 ```
 
 There is one line per check: Docker, Compose, the CPU architecture, free disk,
 and the hosts Chap pulls from. A check that is not `ok` has a second line that
-tells you what to do. The run above is on a Mac, so the architecture check is
-a `warn`. Inside a deployment directory, `doctor` also checks the deployment.
-See [Doctor](./doctor.md).
+tells you what to do. Inside a deployment directory, `doctor` also checks the
+deployment. On an Apple silicon Mac, the architecture check is then a `warn`:
+it names the services that run under emulation. See [Doctor](./doctor.md).
 
 ## 1. Write the deployment directory
 
@@ -40,8 +39,8 @@ chap-devops init mychap --models chapkit_simple_multistep_model
 ```text
 created a deployment in /srv/mychap
 components: chap-core
-chap-core: v2.4.0, API on http://localhost:8700
-enabled chapkit_simple_multistep_model v0.1.2 at http://localhost:8700/v2/services/chapkit-simple-multistep-model/run/
+chap-core: v2.9.0, API on http://localhost:8700
+enabled chapkit_simple_multistep_model v0.1.5 at http://localhost:8700/v2/services/chapkit-simple-multistep-model/run/
 run `cd /srv/mychap && chap-devops up` to start the deployment
 ```
 
@@ -70,7 +69,7 @@ A model the marketplace does not list yet is added from its repository or
 image: `chap-devops models add https://github.com/my-org/chapkit_dengue_model` (see
 [Models outside the marketplace](./models.md#models-outside-the-marketplace)).
 
-chap-core itself is pinned to the newest release, `v2.4.0` in the run above,
+chap-core itself is pinned to the newest release, `v2.9.0` in the run above,
 and `init` takes the `compose.ghcr.yml` that release publishes as the base
 of the deployment. `--chap-tag` picks another tag; see [Updating](./updating.md).
 
@@ -91,6 +90,7 @@ chap-devops up
  Container mychap-dabd2e-chapkit-simple-multistep-model-1 Started
 started chap, chapkit-simple-multistep-model, postgres, redis, worker
   chap-core  http://localhost:8700/docs
+when the models are registered, run `chap-devops models configs sync` to give chap-core configured models; `chap-devops up --wait` does this itself
 ```
 
 The first `up` on a machine pulls the images: about 6 GB to download and
@@ -101,7 +101,7 @@ starts in seconds.
 
 `up` renders the compose files from `.chap-devops/` first, then checks that every
 host port Chap is about to publish is free, then calls
-`docker compose up -d`. The last lines name the services it started and
+`docker compose up -d`. The lines after that name the services it started and
 give a link to each page a browser can open. A recreated container counts as
 started. A page loads only when its service answers. With `-v`, a hint also names the
 services it left alone.
@@ -121,7 +121,7 @@ chap-devops status
 ```
 
 ```text
-chap-core   up   http://localhost:8700   2.4.0   auth: off
+chap-core   up   http://localhost:8700   2.9.0   auth: off
 
 MODEL                           STATE                       REACH          LAST PING
 chapkit-simple-multistep-model  registered, not configured  via chap-core  1s ago
@@ -131,8 +131,8 @@ chapkit-simple-multistep-model: chap-core has no configured model for it, so not
 ```
 
 `registered, not configured` is the normal state after a plain `chap-devops up`.
-chap-core v2.4.0 makes no configured model when a model registers. A backtest
-and the Modeling App need one. Make them:
+chap-core v2.4.0 and later makes no configured model when a model registers. A
+backtest and the Modeling App need one. Make them:
 
 ```sh
 chap-devops models configs sync
@@ -148,7 +148,7 @@ chapkit_simple_multistep_model: created configured model monthly_selfhistory
 the model as `registered`:
 
 ```text
-chap-core   up   http://localhost:8700   2.4.0   auth: off
+chap-core   up   http://localhost:8700   2.9.0   auth: off
 
 MODEL                           STATE       REACH          LAST PING
 chapkit-simple-multistep-model  registered  via chap-core  7s ago
@@ -180,11 +180,11 @@ Chap is not running; start it with `chap-devops up`
 ## 4. Add a model
 
 ```sh
-chap-devops ui
+chap-devops models
 ```
 
-The terminal UI shows the catalogue as one table, with a one-line summary of the
-selected row under it. `space` enables or disables, `p` publishes a host port,
+At a terminal, this opens the terminal UI. It shows the catalogue as one table,
+with a one-line summary of the selected row under it. `space` enables or disables, `p` publishes a host port,
 `v` switches channel, and `s` saves. `Enter` or `i` shows the full entry, and
 `q` quits. Nothing is written until you save. See
 [The terminal UI](./models.md#the-terminal-ui).
@@ -200,7 +200,7 @@ chap-devops models enable auto_arima_chapkit --channel stable
 `enable` changes only the files:
 
 ```text
-enabled auto_arima_chapkit v1.0.2 at http://localhost:8700/v2/services/auto-arima-chapkit/run/
+enabled auto_arima_chapkit v1.0.4 at http://localhost:8700/v2/services/auto-arima-chapkit/run/
 run `chap-devops up` to apply
 ```
 
@@ -220,7 +220,7 @@ chap-devops status
 model is not registered yet, and `status` exits with 1:
 
 ```text
-chap-core   up   http://localhost:8700   2.4.0   auth: off
+chap-core   up   http://localhost:8700   2.9.0   auth: off
 
 MODEL                           STATE                    REACH          LAST PING
 auto-arima-chapkit              running, not registered  via chap-core  -
@@ -245,7 +245,7 @@ chapkit_simple_multistep_model: chap-core has a configured model of it already
 `chap-devops status` now shows both models as `registered`:
 
 ```text
-chap-core   up   http://localhost:8700   2.4.0   auth: off
+chap-core   up   http://localhost:8700   2.9.0   auth: off
 
 MODEL                           STATE       REACH          LAST PING
 auto-arima-chapkit              registered  via chap-core  4s ago
@@ -261,13 +261,16 @@ and tells you to run it again later.
 enabled:
 
 ```text
-ID                                SERVICE                           NAME                STATUS        REVIEW    STABLE  LATEST  PORT
-chapkit_simple_multistep_model    chapkit-simple-multistep-model    Simple Multistep    limited data  verified  0.1.2   0.1.2   via chap-core
-auto_arima_chapkit                auto-arima-chapkit                Auto-ARIMA          experimental  verified  1.0.2   1.0.2   via chap-core
-chapkit_ghr_model                 chapkit-ghr-model                 GHRmodel            experimental  verified  0.1.3   0.1.3   -
-chapkit_rwanda_malaria_bym_model  chapkit-rwanda-malaria-bym-model  Rwanda Malaria BYM  not for use   verified  0.1.3   0.1.3   -
+ID                                SERVICE                           NAME                  STATUS        REVIEW    STABLE  LATEST  PORT
+chap_mstl_arima                   chap-mstl-arima                   MSTL + AutoARIMA      testing       verified  0.2.0   0.2.0   -
+chapkit_simple_multistep_model    chapkit-simple-multistep-model    Simple Multistep      limited data  verified  0.1.5   0.1.5   via chap-core
+chapkit_timestral_tsfm            chapkit-timestral-tsfm            Timestral             limited data  verified  0.1.0   0.1.0   -
+auto_arima_chapkit                auto-arima-chapkit                Auto-ARIMA            experimental  verified  1.0.4   1.0.4   via chap-core
+deep_auto_regressive              deep-auto-regressive              Deep Auto Regressive  experimental  verified  0.1.0   0.1.0   -
+chapkit_ghr_model                 chapkit-ghr-model                 GHRmodel              experimental  verified  0.1.9   0.1.9   -
+chapkit_rwanda_malaria_bym_model  chapkit-rwanda-malaria-bym-model  Rwanda Malaria BYM    not for use   verified  0.1.6   0.1.6   -
 
-4 listed, 2 enabled in this deployment
+7 listed, 2 enabled in this deployment
 ```
 
 ## 5. Reach a model from your own machine
@@ -332,9 +335,9 @@ chap-devops restart             # apply them to the services that are running
 When nothing is newer, `update` gives one row per pin and one closing line:
 
 ```text
-  auto_arima_chapkit              v1.0.2 (sha-e9047d4)  unchanged
-  chapkit_simple_multistep_model  v0.1.2 (sha-10b2bc7)  unchanged
-  chap-core                       v2.4.0  unchanged, the newest release
+  auto_arima_chapkit              v1.0.4 (sha-49ee939)  unchanged
+  chapkit_simple_multistep_model  v0.1.5 (sha-409ec80)  unchanged
+  chap-core                       v2.9.0  unchanged, the newest release
 already up to date
 ```
 

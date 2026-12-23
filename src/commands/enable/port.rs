@@ -1,13 +1,13 @@
 //! `chap-devops models expose|unexpose`: give an enabled model a host port,
 //! or take it away.
 
-use super::{enabled_id, relative};
+use super::{enabled_id, not_enabled, relative};
 use crate::cli::{ModelsExposeArgs, ModelsUnexposeArgs};
 use crate::commands::Ctx;
 use crate::compose::PortRequest;
 use crate::compose::ports::{PortAllocator, allocator_for};
 use crate::compose::sync::sync;
-use crate::error::{ChapError, Result};
+use crate::error::Result;
 use crate::output::Report;
 use crate::ports::OwnPorts;
 use crate::project::Project;
@@ -98,7 +98,13 @@ fn set_host_port(
 ) -> Result<()> {
     let (mut project, _lock) = ctx.project_mut()?;
     let registry = crate::commands::registry_for(ctx, Some(&project))?;
-    let id = enabled_id(&project, wanted).ok_or_else(|| ChapError::UnknownModel(wanted.into()))?;
+    let id = enabled_id(&project, wanted).ok_or_else(|| not_enabled(&registry, wanted))?;
+    if matches!(request, PortRequest::None) && !project.state.components.has_chap_core_api() {
+        return Err(anyhow::anyhow!(
+            "this deployment has no chap-core, so nothing outside it reaches {id} without a host \
+             port; to change the port, run `chap-devops models expose {id} --port auto`"
+        ));
+    }
     let previous = project.state.models[&id].host_port;
     let previous_bind = project.state.models[&id].bind;
     let service_id = project.state.models[&id].service_id.clone();

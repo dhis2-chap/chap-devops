@@ -13,8 +13,8 @@ pub fn dhis2_tag_arg(tag: &str, flag: &str) -> Result<String> {
     }
     // A tag that is not a version, such as `master`, is a build chap-devops cannot
     // judge, and passes.
-    let given = crate::dhis2::version_parts(dhis2_minor(tag));
-    if !given.is_empty() && given < crate::dhis2::version_parts(DHIS2_OLDEST_MINOR) {
+    let given = dhis2_version_number(tag);
+    if given.is_some() && given < dhis2_version_number(DHIS2_OLDEST_MINOR) {
         return Err(anyhow::anyhow!(
             "{flag} {tag} is older than DHIS2 {DHIS2_OLDEST_MINOR}, the oldest version chap-devops \
              supports; use `{flag} {DHIS2_OLDEST_MINOR}` or newer"

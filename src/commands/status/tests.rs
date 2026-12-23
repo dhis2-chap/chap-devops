@@ -1,3 +1,4 @@
+use super::down::down_message;
 use super::*;
 use crate::status::{
     ApiVersion, ComponentStatus, ModelState, ModelStatus, RegisteredService, model_rows,
@@ -82,6 +83,7 @@ fn up(
         dhis2_needs_connecting: false,
         chap_core_elsewhere: false,
         api_starting: false,
+        api_absent: false,
         dhis2_external: None,
         unhealthy: Vec::new(),
         api_elsewhere: None,
@@ -92,19 +94,22 @@ fn up(
 /// still starting, and read in its log when nothing else says why.
 #[test]
 fn a_chap_core_that_is_not_answering_names_the_way_out() {
-    let report = up(Vec::new(), &[], &[]);
-    let starting = down_message(&report, "io: Connection reset by peer", true, false);
+    let mut report = up(Vec::new(), &[], &[]);
+    report.api_starting = true;
+    let starting = down_message(&report, "io: Connection reset by peer");
     assert!(
         starting.contains("still starting, so run `chap-devops status` again in a moment"),
         "{starting}"
     );
-    let down = down_message(&report, "io: Connection refused", false, false);
+    report.api_starting = false;
+    let down = down_message(&report, "io: Connection refused");
     assert!(
         down.ends_with("; `chap-devops logs chap` says why"),
         "{down}"
     );
     // A chap that never started has no log to read.
-    let absent = down_message(&report, "io: Connection refused", false, true);
+    report.api_absent = true;
+    let absent = down_message(&report, "io: Connection refused");
     assert!(
         absent.ends_with(
             "; this deployment has no `chap` container yet, so start it with `chap-devops up`"
@@ -119,7 +124,7 @@ fn a_chap_core_that_is_not_answering_names_the_way_out() {
 fn a_chap_core_elsewhere_that_is_not_answering_names_no_service() {
     let mut report = up(Vec::new(), &[], &[]);
     report.chap_core_elsewhere = true;
-    let down = down_message(&report, "io: Connection refused", false, false);
+    let down = down_message(&report, "io: Connection refused");
     assert!(!down.contains("chap-devops logs"), "{down}");
     assert!(
         down.ends_with(
@@ -146,6 +151,7 @@ fn a_component_line_says_read_only_and_names_the_proxy() {
         read_only: true,
         datasets: None,
         data_bytes: None,
+        broken: None,
     }];
     let text = human(&report, &Out::default());
     assert_eq!(
@@ -183,6 +189,7 @@ fn the_verdict_names_the_connect_a_running_dhis2_still_needs() {
         read_only: false,
         datasets: None,
         data_bytes: None,
+        broken: None,
     };
     let mut report = up(Vec::new(), &[], &["chap", "dhis2"]);
     report.dhis2_needs_connecting = true;
@@ -237,6 +244,7 @@ fn the_ogs_line_carries_the_dataset_count_and_the_data_size_when_there_are_any()
         read_only: false,
         datasets: Some(3),
         data_bytes: Some(212 * 1024 * 1024),
+        broken: None,
     }];
     let text = human(&report, &Out::default());
     assert!(
@@ -455,6 +463,7 @@ fn component(name: &str, state: crate::status::ComponentState, reach: &str) -> C
         read_only: false,
         datasets: None,
         data_bytes: None,
+        broken: None,
     }
 }
 

@@ -25,12 +25,21 @@ fn the_newest_unknown_migration_is_read_as_numbers() {
     assert_eq!(unknown_migration("Server startup in [21000] ms"), None);
 }
 
+/// DHIS2 builds a version again under the same tag, one of four numbers too.
 #[test]
-fn only_a_full_version_is_a_fixed_tag() {
-    for tag in ["2.42", "2.42.7", "master"] {
+fn only_a_tag_with_a_build_time_is_a_fixed_tag() {
+    for tag in [
+        "2.42",
+        "2.42.7",
+        "2.42.7.1",
+        "42.7.1",
+        "master",
+        "2.42.0-rc1",
+        "2.42-20261211",
+    ] {
         assert!(is_moving_tag(tag), "{tag}");
     }
-    assert!(!is_moving_tag("2.42.7.1"));
+    assert!(!is_moving_tag("42.7.1-20261211T150435Z"));
 }
 
 #[test]
@@ -42,8 +51,12 @@ fn an_image_older_than_the_database_names_the_way_out() {
          2.42.52, so DHIS2 does not start; run `chap-devops up --pull` to get the newest build of \
          `2.42`"
     );
+    // The same version without the `2.`.
+    let (_temp, short) = project("42", "");
+    let line = older_than_database(&short, "2.42.52");
+    assert!(line.ends_with("the newest build of `42`"), "{line}");
     // A pull does not change a full version or another minor version.
-    for tag in ["2.42.4.0", "2.41"] {
+    for tag in ["2.42.4.0", "2.41", "41", "42.7.1-20261211T150435Z"] {
         let (_temp, fixed) = project(tag, "");
         let line = older_than_database(&fixed, "2.42.52");
         assert!(

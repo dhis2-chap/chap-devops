@@ -727,3 +727,45 @@ fn the_model_only_keys_are_inert_on_the_components_page() {
     app.reduce(Action::Info);
     assert_eq!(app.mode, Mode::Info);
 }
+
+/// A DHIS2 version is a change like any other: the strip lists it, the header
+/// counts it, and the row is marked. It used to be saved without a word.
+#[test]
+fn a_dhis2_version_is_a_pending_change() {
+    let registry = registry();
+    let mut state = ProjectState::default();
+    state.components.dhis2.enabled = true;
+    state.components.dhis2.image_tag = "2.42".to_string();
+    let mut app = App::new(&registry, &state);
+    app.set_dhis2_version("2.43".to_string());
+
+    let changes = app.changes();
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    assert_eq!(changes[0].kind, ChangeKind::Update);
+    assert_eq!(changes[0].detail, "version 2.42 to 2.43");
+    assert_eq!(app.counts().pending, 1);
+    let line = app
+        .component_lines()
+        .into_iter()
+        .find(|line| line.component == Component::Dhis2)
+        .expect("a dhis2 row");
+    assert!(line.changed);
+    assert!(app.selection().components.is_some());
+
+    app.set_dhis2_version("2.42".to_string());
+    assert!(!app.has_changes());
+}
+
+/// What the browser asks about before it quits is what it lists: a component
+/// switched on, given a port and switched off again leaves nothing to save.
+#[test]
+fn a_component_that_is_off_again_is_not_a_change() {
+    let registry = registry();
+    let mut app = App::new(&registry, &ProjectState::default());
+    app.toggle_component(Component::S3);
+    app.components.s3.port = Some(9100);
+    assert!(app.has_changes());
+    app.toggle_component(Component::S3);
+    assert!(!app.has_changes() && !app.dirty);
+    assert!(app.selection().components.is_none());
+}

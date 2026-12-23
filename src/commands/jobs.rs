@@ -6,12 +6,11 @@
 //! no way to ask what it was doing. These five verbs are that way.
 //!
 //! The one thing the API makes awkward, and that this module exists to hide:
-//! a job description carries a status and nothing else, so a `FAILURE` says
-//! only that something went wrong. The message is in
-//! `GET /v1/jobs/{id}/logs`, mixed into the model's own output, which is why
-//! `chap-devops jobs logs` is the command the failure line points at and why it
-//! digs the last error line out of the `--- stderr ---` section for a job that
-//! failed.
+//! the `error` of a job is only the message of chap-core's exception. What the
+//! model said is in `GET /v1/jobs/{id}/logs`, mixed into its other output,
+//! which is why `chap-devops jobs logs` is the command the failure line points
+//! at and why it digs the last error line out of the `--- stderr ---` section
+//! for a job that failed.
 //!
 //! Everything printed here goes through [`crate::jobs`], which holds no
 //! requests at all; this module holds the requests and nothing else.
@@ -38,6 +37,8 @@ pub fn list(ctx: &Ctx, args: &JobsListArgs) -> Result<()> {
     }
     let (jobs, raw) = fetch(&api, &crate::api::with_query(jobs::JOBS_PATH, &query))?;
 
+    let filtered = !query.is_empty() || args.limit == Some(0);
+
     // The order is the table's; the limit is applied after it, so `--limit 5`
     // is the five newest and not five arbitrary ones.
     let keep = args.limit.unwrap_or(jobs.len()).min(jobs.len());
@@ -46,9 +47,10 @@ pub fn list(ctx: &Ctx, args: &JobsListArgs) -> Result<()> {
 
     let now = crate::backup::now();
     if !ctx.out.json {
-        print!("{}", human_list(&jobs, now, &ctx.out));
+        crate::output::print_text(&human_list(&jobs, now, &ctx.out))?;
     }
-    ctx.out.report(&raw, |lines| say_list(&jobs, lines))
+    ctx.out
+        .report(&raw, |lines| say_list(&jobs, filtered, lines))
 }
 
 /// The table, with a blank line under it; nothing for an empty list.
@@ -61,10 +63,14 @@ fn human_list(jobs: &[Job], now: u64, out: &Out) -> String {
     text
 }
 
-/// The line the table adds up to, and what to do about a failure.
-fn say_list(jobs: &[Job], lines: &mut output::Report) {
+/// The line the table adds up to, and what to do about a failure. `filtered`
+/// is whether an option can have left jobs out.
+fn say_list(jobs: &[Job], filtered: bool, lines: &mut output::Report) {
     if jobs.is_empty() {
-        lines.info(jobs::NO_JOBS);
+        lines.info(match filtered {
+            true => jobs::NO_MATCH,
+            false => jobs::NO_JOBS,
+        });
         return;
     }
     lines.info(jobs::summary(jobs));
@@ -76,14 +82,8 @@ fn say_list(jobs: &[Job], lines: &mut output::Report) {
 /// `chap-devops jobs show ID`.
 pub fn show(ctx: &Ctx, args: &JobsShowArgs) -> Result<()> {
     let (_project, api) = connect(ctx)?;
-    let (id, jobs) = find(ctx, &api, &args.id)?;
-    let job = jobs
-        .into_iter()
-        .find(|j| j.id == id)
-        .unwrap_or_else(|| Job {
-            id: id.clone(),
-            ..Job::default()
-        });
+    let Found { job, raw } = find(ctx, &api, &args.id)?;
+    let id = job.id.clone();
 
     // The list is a snapshot and the job may have moved on since; the status
     // endpoint is the current answer, and it is one request.
@@ -93,24 +93,14 @@ pub fn show(ctx: &Ctx, args: &JobsShowArgs) -> Result<()> {
     // is a 400 rather than an answer.
     let database_result = database_result(&api, &id, &status);
 
-    let value = serde_json::json!({
-        "id": job.id,
-        "type": job.kind,
-        "name": job.name,
-        "status": status,
-        "start_time": job.start_time,
-        "end_time": job.end_time,
-        "duration_seconds": job.duration().map(|d| d.as_secs()),
-        "result": job.result,
-        "prediction_setup_id": job.prediction_setup_id,
-        "database_result_id": database_result,
-    });
+    // Everything chap-core sent, a field this CLI does not know included.
+    let mut value = raw;
+    value["status"] = status.clone().into();
+    value["duration_seconds"] = job.duration().map(|d| d.as_secs()).into();
+    value["database_result_id"] = database_result.into();
     let now = crate::backup::now();
     if !ctx.out.json {
-        print!(
-            "{}",
-            human_show(&job, &status, database_result, now, &ctx.out)
-        );
+        crate::output::print_text(&human_show(&job, &status, database_result, now, &ctx.out))?;
     }
     ctx.out.report(&value, |lines| {
         next_step(&job, &status, database_result, lines)
@@ -125,36 +115,49 @@ fn human_show(
     now: u64,
     out: &Out,
 ) -> String {
-    let started = match (job.start_time.as_deref(), job.started_at()) {
-        (Some(stamp), Some(at)) => format!(
-            "{stamp} ({})",
+    let queued = job.queued_at().map(|at| {
+        format!(
+            "{} ({})",
+            crate::output::local_date_time(at),
             crate::output::ago(Duration::from_secs(now.saturating_sub(at)))
-        ),
-        (Some(stamp), None) => stamp.to_string(),
-        (None, _) => String::new(),
+        )
+    });
+    let ended = job.ended_at().map(crate::output::local_date_time);
+    let number = |id: Option<i64>| id.map(|id| id.to_string()).unwrap_or_default();
+    let model = match (job.model_id, job.model_version.as_deref()) {
+        (Some(id), Some(version)) => format!("{id} (version {version})"),
+        (id, _) => number(id),
     };
+    let parameters: Vec<String> = job
+        .parameters
+        .as_ref()
+        .and_then(|p| p.as_object())
+        .into_iter()
+        .flatten()
+        .map(|(name, value)| match value.as_str() {
+            Some(text) => format!("{name}={text}"),
+            None => format!("{name}={value}"),
+        })
+        .collect();
     let rows = vec![
         ("Job", out.value(&job.id)),
         ("Type", job.kind.clone()),
         ("Name", job.name.clone()),
         ("Status", status_cell(out, status)),
-        ("Started", started),
-        ("Ended", job.end_time.clone().unwrap_or_default()),
+        ("Error", job.error.clone().unwrap_or_default()),
+        ("Queued", queued.unwrap_or_default()),
+        ("Ended", ended.unwrap_or_default()),
         (
             "Duration",
             job.duration().map(jobs::took_text).unwrap_or_default(),
         ),
+        ("Created by", job.created_by.clone().unwrap_or_default()),
+        ("Dataset", number(job.dataset_id)),
+        ("Configured model", model),
+        ("Parameters", parameters.join(", ")),
+        ("Prediction setup", number(job.prediction_setup_id)),
         ("Result", job.result.clone().unwrap_or_default()),
-        (
-            "Prediction setup",
-            job.prediction_setup_id
-                .map(|id| id.to_string())
-                .unwrap_or_default(),
-        ),
-        (
-            "Database result",
-            database_result.map(|id| id.to_string()).unwrap_or_default(),
-        ),
+        ("Database result", number(database_result)),
     ];
     crate::output::fields_with(0, &rows, &|label| out.key(label))
 }
@@ -216,16 +219,9 @@ fn status_cell(out: &Out, status: &str) -> String {
 /// stderr.
 pub fn logs(ctx: &Ctx, args: &JobsLogsArgs) -> Result<()> {
     let (_project, api) = connect(ctx)?;
-    let (id, jobs) = find(ctx, &api, &args.id)?;
-    let job = jobs
-        .into_iter()
-        .find(|j| j.id == id)
-        .unwrap_or_else(|| Job {
-            id: id.clone(),
-            ..Job::default()
-        });
+    let Found { job, .. } = find(ctx, &api, &args.id)?;
 
-    let path = format!("{}/{}/logs", jobs::JOBS_PATH, crate::api::encode(&id));
+    let path = format!("{}/{}/logs", jobs::JOBS_PATH, crate::api::encode(&job.id));
     let answer = api.send("GET", &path, None)?;
     if !answer.is_success() {
         return Err(api.status_error(&path, &answer));
@@ -271,7 +267,7 @@ pub fn logs(ctx: &Ctx, args: &JobsLogsArgs) -> Result<()> {
 /// `chap-devops jobs cancel ID`.
 pub fn cancel(ctx: &Ctx, args: &JobsCancelArgs) -> Result<()> {
     let (_project, api) = connect(ctx)?;
-    let (id, _) = find(ctx, &api, &args.id)?;
+    let id = find(ctx, &api, &args.id)?.job.id;
     let path = format!("{}/{}/cancel", jobs::JOBS_PATH, crate::api::encode(&id));
     let answer = api.send("POST", &path, None)?;
     if !answer.is_success() {
@@ -289,7 +285,7 @@ pub fn cancel(ctx: &Ctx, args: &JobsCancelArgs) -> Result<()> {
 /// `chap-devops jobs delete ID`.
 pub fn delete(ctx: &Ctx, args: &JobsDeleteArgs) -> Result<()> {
     let (_project, api) = connect(ctx)?;
-    let (id, _) = find(ctx, &api, &args.id)?;
+    let id = find(ctx, &api, &args.id)?.job.id;
     let path = format!("{}/{}", jobs::JOBS_PATH, crate::api::encode(&id));
     let answer = api.send("DELETE", &path, None)?;
     // chap-core refuses to forget a job it is still working on, and says so
@@ -370,27 +366,41 @@ fn kind_of(value: &serde_json::Value) -> &'static str {
     }
 }
 
-/// The full id `given` names, and the list it was found in.
+/// One job, and the document chap-core sent for it.
+struct Found {
+    job: Job,
+    raw: serde_json::Value,
+}
+
+/// The job that `given` names.
 ///
 /// An id is matched exactly first and then as a prefix, so the eight
 /// characters the table prints are enough to type. A prefix that came out of a
 /// table is announced under `-v`: which job a command acted on is the thing to
 /// check when it acted on the wrong one.
-fn find(ctx: &Ctx, api: &Api, given: &str) -> Result<(String, Vec<Job>)> {
-    let (jobs, _) = fetch(api, jobs::JOBS_PATH)?;
+fn find(ctx: &Ctx, api: &Api, given: &str) -> Result<Found> {
+    let (jobs, raw) = fetch(api, jobs::JOBS_PATH)?;
     let matched = jobs::resolve(&jobs, given);
     if let Matched::One(id) = &matched {
         if !id.eq_ignore_ascii_case(given.trim()) {
             ctx.out.verbose(&format!("matched {id}"));
         }
-        return Ok((id.clone(), jobs));
+        if let Some((job, raw)) = jobs.into_iter().zip(raw).find(|(j, _)| j.id == *id) {
+            return Ok(Found { job, raw });
+        }
+        return Err(jobs::no_such_job(given, &Matched::None));
     }
     // A job chap-core knows and does not list is not a case the API has, but
     // asking costs one request and is the difference between "not found" and
     // a wrong answer if it ever gains one.
     let given = given.trim().to_string();
     if matches!(matched, Matched::None) && current_status(api, &given)?.is_some() {
-        return Ok((given, jobs));
+        let raw = serde_json::json!({ "id": given });
+        let job = Job {
+            id: given,
+            ..Job::default()
+        };
+        return Ok(Found { job, raw });
     }
     Err(jobs::no_such_job(&given, &matched))
 }

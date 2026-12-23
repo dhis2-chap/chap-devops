@@ -199,7 +199,9 @@ pub fn parse_version(body: &str) -> Option<String> {
         }
     }
     for outer in NESTED {
-        let inner = value.get(outer)?;
+        let Some(inner) = value.get(outer) else {
+            continue;
+        };
         for key in KEYS {
             if let Some(found) = string_at(inner, key) {
                 return Some(found);

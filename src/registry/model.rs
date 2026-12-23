@@ -316,7 +316,6 @@ impl Model {
         self.kind == Kind::Starter
     }
 
-    /// Look up a version by its `version` string.
     /// The version `channel` points at; `None` for the stable channel of a
     /// model with no verified version yet.
     pub fn channel_version(&self, channel: Channel) -> Option<&str> {
@@ -345,6 +344,7 @@ impl Model {
             .unwrap_or(&self.channels.latest)
     }
 
+    /// Look up a version by its `version` string.
     pub fn version(&self, v: &str) -> Option<&Version> {
         self.versions
             .iter()
@@ -438,8 +438,6 @@ impl Model {
         crate::compose::image_ref(&self.source.image, &v.pinned_tag())
     }
 
-    /// Whether the service needs `platform: linux/amd64`, i.e. whether it is
-    /// built on the R-INLA runtime.
     /// How the catalogue is listed: starters after models, then by
     /// maturity, then by name, because a tie on maturity is not a reason to
     /// fall back on the order a directory listing happened to have.
@@ -454,6 +452,8 @@ impl Model {
         )
     }
 
+    /// Whether the service needs `platform: linux/amd64`, i.e. whether it is
+    /// built on the R-INLA runtime.
     pub fn needs_amd64(&self) -> bool {
         runtime_base(&self.source.runtime_image) == R_INLA_RUNTIME
     }

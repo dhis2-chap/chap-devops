@@ -212,17 +212,17 @@ pub fn from_image_with(
     let (user, user_from) = match (flag(req.user_flag), &declared) {
         (Some(user), _) => (user, UserSource::Flag),
         (None, Some((config, from))) => {
-            // An image config with no `User` at all is an image that runs as
-            // root; saying "nothing declared" here would hand it the chapkit
-            // default, which is exactly the bug this module exists for.
-            let user = match config.user.trim() {
-                "" => "root",
-                user => user,
-            };
-            // The name-to-numbers half is the same one `chap-devops models add`
-            // runs, `id -u` inside the image included.
-            let (user, origin) =
-                resolve_user_with(None, user, &reference, endpoints, &mut notes, pull, probe);
+            // The same reading of `User` as `chap-devops models add`, `id -u`
+            // inside the image included.
+            let (user, origin) = resolve_user_with(
+                None,
+                Some(&config.user),
+                &reference,
+                endpoints,
+                &mut notes,
+                pull,
+                probe,
+            );
             let from = match origin {
                 Origin::Probe => UserSource::DockerProbe,
                 _ => *from,

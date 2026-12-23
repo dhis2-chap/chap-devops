@@ -99,7 +99,7 @@ See [The route is there but nothing answers through
 it](../troubleshooting.md#the-route-is-there-but-nothing-answers-through-it).
 
 Until `connect` gets an answer from chap-core through the route, `chap-devops up`
-ends with this line:
+prints this line:
 
 ```text
 chap-devops has not connected this DHIS2 to Chap; run `chap-devops dhis2 connect` once DHIS2 answers
@@ -117,7 +117,9 @@ installed for this.
 - A DHIS2 on another server needs the name or IP address of this machine.
 - `localhost` works only for a DHIS2 that runs directly on this machine.
   `chap-devops dhis2 use` warns about it.
-- A DHIS2 in Docker on this machine uses `http://host.docker.internal:8700`.
+- A DHIS2 in Docker on this machine uses `http://host.docker.internal:8700`. On
+  Linux, first give its service `extra_hosts: ["host.docker.internal:host-gateway"]`
+  in its own compose file. A DHIS2 that chap-devops starts has that line.
 
 chap-devops serves chap-core over http on port 8700. An `https://` address needs a
 reverse proxy in front of it. If you use `http://SERVER:8700`, the DHIS2 admin

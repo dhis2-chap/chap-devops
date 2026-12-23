@@ -55,6 +55,11 @@ fn every_spelling_of_a_repository_url_is_the_same_repository() {
         "git@github.com:chap-models/chapkit_ghr_model.git",
         // A URL copied out of a browser, tree view and all.
         "https://github.com/chap-models/chapkit_ghr_model/tree/main",
+        "https://github.com/chap-models/chapkit_ghr_model?tab=readme-ov-file",
+        "https://github.com/chap-models/chapkit_ghr_model#install",
+        // A host has no case.
+        "https://GitHub.com/chap-models/chapkit_ghr_model",
+        "WWW.GitHub.com/chap-models/chapkit_ghr_model",
     ] {
         let repo = repo_of(text);
         assert_eq!(repo.owner, "chap-models", "{text}");
@@ -126,6 +131,26 @@ fn a_digest_keeps_its_own_separator() {
     );
 }
 
+/// chap-devops prints a pin as `image:tag@digest`, so it reads one too: the
+/// digest is what docker pulls, and the tag is no part of the image name.
+#[test]
+fn a_reference_with_a_tag_and_a_digest_is_pinned_by_the_digest() {
+    let digest = format!("sha256:{}", "a".repeat(64));
+    let image = image_of(&format!(
+        "ghcr.io/chap-models/chapkit_ghr_model:sha-1eb8cf1@{digest}"
+    ));
+    assert_eq!(image.image, "ghcr.io/chap-models/chapkit_ghr_model");
+    assert_eq!(image.tag, format!("@{digest}"));
+    let image = image_of(&format!(
+        "registry.example.org:5000/team/model:dev@{digest}"
+    ));
+    assert_eq!(image.image, "registry.example.org:5000/team/model");
+
+    let source = Source::parse(&format!("my-model:dev@{digest}")).unwrap();
+    assert!(matches!(&source, Source::Local(image) if image.image == "my-model"));
+    assert_eq!(source.default_id(), "my_model");
+}
+
 #[test]
 fn what_cannot_be_added_says_why() {
     for (text, needle) in [
@@ -154,6 +179,13 @@ fn an_id_and_a_service_id_are_checked_against_what_names_a_volume() {
     }
     for bad in ["", "Chapkit", "chapkit-ghr", "chap kit", "chap.kit"] {
         assert!(check_id(bad).is_err(), "{bad}");
+    }
+
+    // chap-core compares the id of the service, so that name is refused too.
+    let err = check_service_id("persistence").unwrap_err().to_string();
+    assert!(err.contains("--service-id <another>"), "{err}");
+    for newer in ["seasonal_shift_persistence", "recent_mean"] {
+        assert!(check_id(newer).is_err(), "{newer}");
     }
 
     check_service_id("chapkit-ghr-model").unwrap();

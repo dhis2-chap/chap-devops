@@ -562,6 +562,7 @@ fn plan(start: bool, stop: Vec<&str>) -> RestorePlan {
         project_dir: PathBuf::from("/srv/e2e"),
         manifest: manifest(),
         files: vec![".env".into(), ".chap-devops/models.yaml".into()],
+        removes: Vec::new(),
         database: true,
         models: vec![PlannedModel {
             service_id: "chapkit-ewars-model".into(),
@@ -580,6 +581,7 @@ fn plan(start: bool, stop: Vec<&str>) -> RestorePlan {
         files_only: false,
         compose_project: "e2e-ab12cd".into(),
         archived_compose_project: Some("e2e-ab12cd".into()),
+        leaves: None,
         adopt_identity: false,
         shared_with: Vec::new(),
     }
@@ -605,6 +607,20 @@ fn the_plan_says_what_it_overwrites_and_what_it_stops() {
     // to say about its identity.
     assert!(!text.contains("identity"), "{text}");
     assert!(!plan(true, vec![]).is_empty());
+}
+
+/// No copy is kept of a state file that the archive has none of, so the plan
+/// names it before the question.
+#[test]
+fn the_plan_names_the_state_files_it_removes() {
+    let mut restore = plan(true, vec![]);
+    assert!(!plan_text(&restore).contains("removes"));
+    restore.removes = vec![".chap-devops/models-manual.yaml".into()];
+    let text = plan_text(&restore);
+    assert!(
+        text.contains("removes     .chap-devops/models-manual.yaml: the archive has none\n"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -641,6 +657,17 @@ fn the_plan_says_whose_identity_the_deployment_keeps() {
     let text = plan_text(&restore);
     assert!(
         text.contains("identity    compose project chapx-9f01bc, taken over from the archive"),
+        "{text}"
+    );
+
+    // The containers and volumes of the name it gives up stay behind.
+    assert!(!text.contains("leaves "), "{text}");
+    restore.leaves = Some("e2e-ab12cd".into());
+    let text = plan_text(&restore);
+    assert!(
+        text.contains(
+            "leaves      the containers and volumes of e2e-ab12cd, if it has any, stay in Docker"
+        ),
         "{text}"
     );
 
@@ -727,20 +754,19 @@ fn a_new_stage_removes_the_stages_that_no_run_holds() {
     let dir = tempfile::tempdir().unwrap();
     let chap_devops = dir.path().join(".chap-devops");
     let tmp = chap_devops.join(TMP_DIR);
-    // Left by a run that was killed: no lock file, or one nobody holds.
-    for stale in ["backup-1", "backup-2"] {
+    // Left by a run that was killed: no lock file, or one nobody holds. The
+    // stage of a restore holds `.env` and the volumes too.
+    for stale in ["backup-1", "backup-2", "restore-3"] {
         std::fs::create_dir_all(tmp.join(stale)).unwrap();
         std::fs::write(tmp.join(stale).join("db.dump"), "x").unwrap();
     }
     std::fs::write(tmp.join("backup-2.lock"), "").unwrap();
-    // A restore stage is of another kind and stays.
-    std::fs::create_dir_all(tmp.join("restore-3")).unwrap();
 
     let held = Stage::new(&chap_devops, "backup").unwrap();
     assert!(!tmp.join("backup-1").exists());
     assert!(!tmp.join("backup-2").exists());
     assert!(!tmp.join("backup-2.lock").exists());
-    assert!(tmp.join("restore-3").exists());
+    assert!(!tmp.join("restore-3").exists());
 
     // A stage that a live run holds is not removed by the next one.
     let other = tmp.join("backup-999999");
@@ -1043,10 +1069,13 @@ fn a_manifest_path_outside_the_project_is_refused() {
         "/etc/passwd",
         "a//b",
         "./compose.yml",
-        "a\\b",
-        "C:x",
+        "a\0b",
     ] {
         assert!(!is_contained_relative(rel), "{rel:?}");
+    }
+    // A separator and a drive on Windows, plain characters elsewhere.
+    for rel in ["a\\b", "ogs/plugins/2024-01-01T00:00.csv"] {
+        assert_eq!(is_contained_relative(rel), !cfg!(windows), "{rel:?}");
     }
 
     let manifest: Manifest = yaml_serde::from_str(
@@ -1068,6 +1097,12 @@ fn a_manifest_path_outside_the_project_is_refused() {
              size_bytes: 0\n"
         )
     };
+    let component = |volume: &str, path: &str| {
+        format!(
+            "components:\n- name: ogs\n  service: ogs\n  volume: {volume}\n  data_dir: /v\n  \
+             path: {path}\n  size_bytes: 0\n"
+        )
+    };
     let cases = [
         (model("m", "/data", "models/m.tar"), None),
         (model("m", "/data", "../../x"), Some("the member `../../x`")),
@@ -1080,10 +1115,33 @@ fn a_manifest_path_outside_the_project_is_refused() {
             Some("the data directory"),
         ),
         (
-            "components:\n- name: ogs\n  service: ogs\n  volume: v\n  data_dir: /v\n  \
-             path: ../escape.tar\n  size_bytes: 0\n"
-                .to_string(),
+            component("ogs_data", "../escape.tar"),
             Some("the member `../escape.tar`"),
+        ),
+        (component("ogs_data", "components/ogs.tar"), None),
+        (component("dhis2_db", DHIS2_DB_DUMP_MEMBER), None),
+        (
+            component("ogs_data", DHIS2_DB_DUMP_MEMBER),
+            Some("the member"),
+        ),
+        (component("v", "components/ogs.tar"), Some("the member")),
+        // Read by tar as an option that runs a program.
+        (
+            component("ogs_data", "--use-compress-program=marker"),
+            Some("the member `--use-compress-program=marker`"),
+        ),
+        (
+            model("m", "/data", "--checkpoint-action=exec=marker"),
+            Some("the member"),
+        ),
+        // A path to a link that the archive put in the stage.
+        (
+            component("ogs_data", "unpacked/files/evil"),
+            Some("the member `unpacked/files/evil`"),
+        ),
+        (
+            "database:\n  path: -x\n  user: chap\n  name: chap_core\n  size_bytes: 0\n".to_string(),
+            Some("the member `-x`"),
         ),
     ];
     for (tail, want) in cases {
@@ -1107,6 +1165,68 @@ fn a_manifest_path_outside_the_project_is_refused() {
     let err = copy_file(dir.path(), &to, "../escaped").unwrap_err();
     assert!(err.to_string().contains("refusing to copy"), "{err}");
     assert!(!dir.path().join("escaped").exists());
+}
+
+/// The names of the members reach tar behind `--`, and the file a member goes
+/// to is always a new one: an option in a name runs nothing, and a link in the
+/// stage is replaced and not followed.
+#[cfg(unix)]
+#[test]
+fn a_member_is_never_an_option_and_never_goes_through_a_link() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let stage = dir.path().join("stage");
+    std::fs::create_dir_all(&stage).unwrap();
+    std::fs::write(stage.join("manifest.yaml"), "schema_version: 1\n").unwrap();
+    let archive = dir.path().join("out.tar.gz");
+    tar_create(&archive, &stage, &[MANIFEST_MEMBER.to_string()]).unwrap();
+
+    let marker = dir.path().join("ran");
+    let program = dir.path().join("program");
+    std::fs::write(
+        &program,
+        format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let dest = dir.path().join("dest");
+    for option in ["--use-compress-program=", "--checkpoint-action=exec="] {
+        let member = format!("{option}{}", program.display());
+        assert!(tar_extract_member_to(&archive, &member, &dest).is_err());
+        assert!(tar_read_member(&archive, &member).is_err());
+        assert!(tar_extract_into(&archive, &stage, &[member]).is_err());
+        assert!(!marker.exists(), "{option}");
+    }
+
+    let outside = dir.path().join("outside");
+    std::fs::write(&outside, "kept").unwrap();
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&outside, &link).unwrap();
+    tar_extract_member_to(&archive, MANIFEST_MEMBER, &link).unwrap();
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "kept");
+    assert_eq!(
+        std::fs::read_to_string(&link).unwrap(),
+        "schema_version: 1\n"
+    );
+}
+
+/// An archive without a file its manifest lists is not complete, and says
+/// which file it is.
+#[test]
+fn a_listed_file_that_the_archive_lacks_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("compose.yml"), "services: {}\n").unwrap();
+    let archive = Path::new("backup.tar.gz");
+    check_unpacked_file(dir.path(), "compose.yml", archive).unwrap();
+    for rel in [".env", "ogs/geoservice.yaml"] {
+        let err = check_unpacked_file(dir.path(), rel, archive).unwrap_err();
+        assert!(
+            err.to_string().contains(&format!(
+                "backup.tar.gz does not hold `{rel}`, which its manifest lists"
+            )),
+            "{err}"
+        );
+    }
 }
 
 /// The files of running commands are never deployment files: a backup leaves
@@ -1279,4 +1399,12 @@ fn the_archive_and_the_stage_are_for_the_owner_only() {
         tar_read_member(&archive, MANIFEST_MEMBER).unwrap(),
         "schema_version: 1\n"
     );
+    // Nothing follows the end of the gzip data, which the tar of macOS pads
+    // when it writes to a stdout.
+    let tested = std::process::Command::new("gzip")
+        .arg("-t")
+        .arg(&archive)
+        .output()
+        .unwrap();
+    assert!(tested.status.success(), "{tested:?}");
 }

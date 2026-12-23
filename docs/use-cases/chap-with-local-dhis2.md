@@ -22,7 +22,7 @@ returned. Under emulation, this can take 8 to 15 minutes. `chap-devops logs dhis
 shows the progress.
 
 `chap-devops up` does not connect DHIS2 to Chap; `chap-devops dhis2 connect` does. Until
-it has run once, `up` ends with this line, and `status` shows a shorter form:
+it has run once, `up` prints this line, and `status` shows a shorter form:
 
 ```text
 chap-devops has not connected this DHIS2 to Chap; run `chap-devops dhis2 connect` once DHIS2 answers
@@ -36,7 +36,7 @@ about 40 seconds on the demo database:
 ```text
 DHIS2 2.42.6 at http://localhost:8780, as `admin`
 repointed the `chap` route at http://chap:8000/**; chap-core answered through it
-installed Modeling App 7.3.0
+installed Modeling App 7.9.0
 installed DHIS2 Climate App 1.16.2
 analytics finished in 36 seconds (job Xx1SH9cHGCV)
 the Modeling App can reach Chap; open DHIS2 with `chap-devops open dhis2`
@@ -85,7 +85,7 @@ The Laos climate demo database exists for 2.42 only, so these start with an
 empty DHIS2. `init` tells you so:
 
 ```text
-warning: chap-devops knows no DHIS2 demo dump for 2.43, so `dhis2_db` starts empty; name one with `seed:` in `.chap-devops/components.yaml` (a URL or a path) and run `chap-devops sync`
+warning: chap-devops knows no DHIS2 demo dump for 2.43, so a new `dhis2_db` starts empty; name one with `chap-devops components enable dhis2 --seed URL` (a URL or a path)
 ```
 
 An empty DHIS2 still has the `admin` / `district` login, and `dhis2 connect`

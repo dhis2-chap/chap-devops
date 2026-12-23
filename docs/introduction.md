@@ -57,7 +57,7 @@ chap-devops init mychap --models chapkit_simple_multistep_model   # writes the d
 cd mychap
 chap-devops up                             # sync the compose files, docker compose up -d
 chap-devops status                         # chap-core health and registered models
-chap-devops ui                             # select models and components, then save
+chap-devops models                         # select models and components, then save
 chap-devops up                             # start the deployment as it is saved now
 chap-devops update                         # move the pins to what upstream publishes now
 chap-devops restart                        # apply them to the services that are running
@@ -74,6 +74,7 @@ A new model:
 
 ```sh
 chap-devops models new my-model            # a model project, from a template
+cd mychap                                  # models dev runs from a deployment
 chap-devops models dev ../my-model         # run it from its folder with uv, with no image
 ```
 

@@ -15,6 +15,7 @@ fn model(port: Option<u16>) -> EnabledModel {
         host_port: port,
         bind: None,
         data_dir: "/app/data".into(),
+        data_dir_given: false,
         user: "chapkit:chapkit".into(),
         user_from: Default::default(),
         platform: Some("linux/amd64".into()),
@@ -139,7 +140,10 @@ fn what_the_browser_selects_on_the_components_page_applies_too() {
 
     let selection = app.selection();
     assert!(selection.enable.is_empty() && selection.disable.is_empty());
-    assert!(!selection.is_empty(), "the component set is the change");
+    assert!(
+        selection.components.is_some(),
+        "the component set is the change"
+    );
     let report = crate::compose::apply::apply_with(
         &mut project,
         &registry,

@@ -12,8 +12,12 @@ use crate::selfupdate::{self, Channel, GIT_REVISION, TARGET, VERSION};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// How long `self update` waits on the release feed and the download.
+/// How long `self update` waits on the release feed and the checksums.
 const TIMEOUT: Duration = Duration::from_secs(60);
+
+/// How long it waits for the whole archive. The largest one is about 12 MB,
+/// which takes this long on a link of 0.1 Mbit/s.
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
 /// `chap-devops self version`, and the shape of its `--json`.
 #[derive(Debug, serde::Serialize)]
@@ -297,6 +301,19 @@ fn describe_release(release: &selfupdate::Release) -> String {
     }
 }
 
+/// The line for an archive that did not arrive. The installer it names
+/// downloads with `curl`, which has no limit on the time.
+fn not_downloaded(tag: &str, asset: &str, path: &Path) -> String {
+    format!(
+        "{asset} could not be downloaded, and {} is unchanged; try again, or install it with \
+         `curl -fsSL https://raw.githubusercontent.com/{}/main/install.sh | \
+         CHAP_DEVOPS_VERSION={tag} CHAP_DEVOPS_INSTALL_DIR={} sh`",
+        path.display(),
+        selfupdate::REPO,
+        path.parent().unwrap_or(Path::new(".")).display()
+    )
+}
+
 /// Download, verify, unpack and swap. Everything before the swap happens in a
 /// temporary directory under the cache directory, so a failure leaves the
 /// installed binary untouched.
@@ -309,7 +326,8 @@ fn install(ctx: &Ctx, tag: &str, asset: &str, path: &Path) -> Result<()> {
         .map_err(|e| anyhow::anyhow!("creating {}: {e}", work.display()))?;
 
     ctx.out.verbose(&format!("downloading {base}/{asset}"));
-    let archive = selfupdate::download(&format!("{base}/{asset}"), TIMEOUT)?;
+    let archive = selfupdate::download(&format!("{base}/{asset}"), DOWNLOAD_TIMEOUT)
+        .map_err(|e| e.context(not_downloaded(tag, asset, path)))?;
     let sums = selfupdate::download_text(&format!("{base}/{}", selfupdate::SUMS_FILE), TIMEOUT)?;
     selfupdate::verify(&sums, asset, &archive)?;
     ctx.out

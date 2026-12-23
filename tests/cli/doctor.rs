@@ -32,6 +32,73 @@ fn doctor_json_is_a_list_of_checks_and_a_summary() {
     );
 }
 
+/// `init --no-env` writes no `.env`, and compose runs without one, so doctor
+/// does not fail a deployment that is as asked for.
+#[test]
+fn doctor_does_not_fail_a_deployment_without_an_env_file() {
+    let sandbox = Sandbox::new();
+    sandbox
+        .init(&["--models", "none", "--no-env"])
+        .assert()
+        .success();
+    let report = json_of(
+        sandbox
+            .chap()
+            .arg("-C")
+            .arg(sandbox.project())
+            .args(["--json", "doctor"]),
+    );
+    assert_eq!(doctor_status(&report, "project-files"), "ok", "{report}");
+    assert_eq!(doctor_status(&report, "env"), "skip", "{report}");
+}
+
+/// A deployment that lost a state file keeps every compose file: `sync` stops
+/// and names the way back, and so does doctor.
+#[test]
+fn a_lost_state_file_is_never_synced_away() {
+    let sandbox = Sandbox::new();
+    let dir = sandbox.project();
+    sandbox
+        .init(&["--models", "chapkit_ewars_model", "--with", "ogs"])
+        .assert()
+        .success();
+    let files = || {
+        let mut names: Vec<_> = std::fs::read_dir(&dir)
+            .expect("the deployment directory")
+            .map(|entry| entry.expect("an entry").file_name())
+            .collect();
+        names.sort();
+        names
+    };
+    let before = files();
+    for name in ["models.yaml", "components.yaml"] {
+        let path = dir.join(".chap-devops").join(name);
+        let state = read(&path);
+        std::fs::remove_file(&path).unwrap();
+
+        chap_in(&sandbox, &dir, &["sync"])
+            .assert()
+            .failure()
+            .stderr(predicates::str::contains(format!(
+                "`.chap-devops/{name}` is missing"
+            )))
+            .stderr(predicates::str::contains("backup restore ARCHIVE"));
+        assert_eq!(files(), before, "sync removed a file");
+        assert!(!path.exists(), "sync wrote an empty {name}");
+
+        let report = json_of(&mut chap_in(&sandbox, &dir, &["--json", "doctor"]));
+        let check = doctor_check(&report, "project-files");
+        assert_eq!(check["status"], "fail", "{report}");
+        let fix = check["fix"].as_str().unwrap();
+        assert!(fix.contains("backup restore ARCHIVE"), "{fix}");
+        assert!(!fix.contains("init --force"), "{fix}");
+        assert_eq!(doctor_status(&report, "sync"), "skip", "{report}");
+        std::fs::write(&path, state).unwrap();
+    }
+    chap_in(&sandbox, &dir, &["sync"]).assert().success();
+    assert_eq!(files(), before);
+}
+
 /// Inside a freshly written deployment the two checks that are about the
 /// files alone must both pass, and `--offline` must keep every probe that
 /// would touch the network out of the run.
@@ -177,6 +244,31 @@ fn doctor_confirms_a_marketplace_pin_that_is_the_newest_build() {
     assert_eq!(check["fix"], Json::Null, "nothing to do: {report}");
 }
 
+/// A branch whose newest commits have no image answers with that, and the
+/// line does not blame the network.
+#[test]
+fn doctor_says_when_a_manual_branch_has_no_build() {
+    let (sandbox, _dir, port) = added_sandbox(Hub::new());
+    sandbox
+        .online(port)
+        .args([
+            "models",
+            "add",
+            "https://github.com/example/chapkit_example_manual_model",
+            "--yes",
+        ])
+        .assert()
+        .success();
+    let port = Hub::new().never_built(7).start();
+    let report = json_of(sandbox.online(port).args(["--json", "doctor"]));
+    let check = doctor_check(&report, "manual-chapkit_example_manual_model");
+    assert_eq!(check["status"], "skip", "{check}");
+    assert_eq!(
+        check["detail"], "none of the newest 5 commits on main has a published `sha-` build",
+        "{check}"
+    );
+}
+
 /// Every request to GitHub's REST API carries the token when the environment
 /// names one, and carries nothing when it does not - and the `github api`
 /// line says which of the two hourly limits this address is spending.
@@ -317,4 +409,38 @@ fn doctor_sends_the_github_token_and_says_what_is_left_of_the_hour() {
         "{offline}"
     );
     assert!(asked(&seen).is_empty(), "--offline asks nothing");
+}
+
+/// Two services of one deployment on one port can never both start: `init`
+/// warns, and `doctor` fails the port of the one to move, with the same line.
+#[test]
+fn two_services_on_one_port_are_reported_by_init_and_by_doctor() {
+    let sandbox = Sandbox::new();
+    let port = free_port();
+    let line = format!(
+        "port {port} (needed by ogs) is also published by chap in this deployment, so \
+         `chap-devops up` cannot start both; run `chap-devops components enable ogs --port "
+    );
+    sandbox
+        .init(&[
+            "--with",
+            "ogs",
+            "--api-port",
+            &port.to_string(),
+            "--ogs-port",
+            &port.to_string(),
+        ])
+        .assert()
+        .success()
+        .stderr(predicates::str::contains(line.as_str()));
+
+    let mut doctor = sandbox.chap();
+    doctor
+        .arg("-C")
+        .arg(sandbox.project())
+        .args(["--json", "doctor"]);
+    let report = json_of(&mut doctor);
+    assert_eq!(doctor_status(&report, "port-ogs"), "fail", "{report}");
+    let fix = doctor_check(&report, "port-ogs")["fix"].as_str().unwrap();
+    assert!(fix.starts_with(&line), "{fix}");
 }

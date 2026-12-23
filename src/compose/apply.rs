@@ -108,16 +108,6 @@ pub struct Selection {
     pub components: Option<Components>,
 }
 
-impl Selection {
-    /// Whether the selection would change anything at all.
-    ///
-    /// A wanted component set counts: nothing here can see the project, so a
-    /// caller with nothing to say about components leaves it `None`.
-    pub fn is_empty(&self) -> bool {
-        self.enable.is_empty() && self.disable.is_empty() && self.components.is_none()
-    }
-}
-
 /// What [`apply`] changed.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct ApplyReport {
@@ -206,7 +196,7 @@ pub fn write_planned(
 /// Everything [`apply`] decides, made on `project` in memory and nothing
 /// written: the checks, the ports and the users. What fails, fails here,
 /// before [`write_planned`] touches a file - so a caller with something to do
-/// in between (`chap-devops ui` stopping the components it switches off) does it
+/// in between (the terminal UI stopping the components it switches off) does it
 /// only for a selection that will apply.
 pub(crate) fn plan_with(
     project: &mut Project,
@@ -244,6 +234,16 @@ pub(crate) fn plan_with(
         }
     }
     let mut allocator = allocator_for(project, &freed)?;
+    // The ports that stay are taken before the first one is handed out: a new
+    // model earlier in the list must not get the port of a later one.
+    for req in sel.enable.iter().filter(|req| req.port.is_none()) {
+        if let Some(port) = enabled_id(project, &req.id)
+            .and_then(|id| project.state.models.get(&id))
+            .and_then(|existing| existing.host_port)
+        {
+            allocator.reserve(port);
+        }
+    }
     // Without chap-core nothing in the deployment reaches a model over the
     // compose network, so a model left without a host port could not be
     // reached at all: every one gets a published port unless the caller
@@ -276,16 +276,10 @@ pub(crate) fn plan_with(
             // No decision made: keep whatever the model has, which for a new
             // one is no host port at all. A port it already had is kept even
             // if a later --port-base narrowed the range around it.
-            None => {
-                let kept = existing.as_ref().and_then(|e| e.host_port);
-                if let Some(port) = kept {
-                    allocator.reserve(port);
-                }
-                match kept {
-                    None if standalone => Some(allocator.allocate(busy)?),
-                    kept => kept,
-                }
-            }
+            None => match existing.as_ref().and_then(|e| e.host_port) {
+                None if standalone => Some(allocator.allocate(busy)?),
+                kept => kept,
+            },
             Some(PortRequest::None) => None,
             Some(PortRequest::Auto) => Some(allocator.allocate(busy)?),
             Some(PortRequest::Fixed(port)) => {
@@ -300,7 +294,27 @@ pub(crate) fn plan_with(
         // A manually added model carries its own answers: `models add` read
         // them off the image when the entry was written, and the built-in
         // table cannot have an entry for an image this CLI has never seen.
-        let manual = project.state.manual.get(&model.id).cloned();
+        // Not for an id the marketplace lists too: its entry is the one here.
+        let manual = project
+            .state
+            .manual
+            .get(&model.id)
+            .filter(|_| model.manual)
+            .cloned();
+        // What the operator set on an earlier enable stays until another
+        // value replaces it, as the host port does. `models disable` ends it.
+        let kept_user = existing
+            .as_ref()
+            .filter(|e| e.user_from == UserSource::Flag)
+            .map(|e| e.user.clone());
+        let kept_dir = existing
+            .as_ref()
+            .filter(|e| e.data_dir_given)
+            .map(|e| e.data_dir.clone());
+        let user_flag = req.user.clone().or(kept_user);
+        let dir_flag = req.data_dir.clone().or(kept_dir);
+        // `models add` hands over what it resolved, which its definition keeps.
+        let data_dir_given = manual.is_none() && dir_flag.is_some();
         // A marketplace model's user comes from the image itself, re-read on
         // every enable, because an image can change what it runs as between
         // two tags. A port-only change (`keep_version`) asks nothing: it is
@@ -314,8 +328,8 @@ pub(crate) fn plan_with(
                     image: &model.source.image,
                     image_tag: &version.image_tag,
                     image_digest: version.image_digest.as_deref(),
-                    data_dir_flag: req.data_dir.as_deref(),
-                    user_flag: req.user.as_deref(),
+                    data_dir_flag: dir_flag.as_deref(),
+                    user_flag: user_flag.as_deref(),
                 }))
             }
             _ => None,
@@ -367,6 +381,7 @@ pub(crate) fn plan_with(
                 host_port,
                 bind,
                 data_dir,
+                data_dir_given,
                 user,
                 user_from,
                 ..previous
@@ -395,6 +410,7 @@ pub(crate) fn plan_with(
                     host_port,
                     bind,
                     data_dir,
+                    data_dir_given,
                     user,
                     user_from,
                     platform: spec.platform.clone(),
@@ -414,29 +430,9 @@ pub(crate) fn plan_with(
         project.state.models.insert(model.id.clone(), entry);
     }
 
-    // A chap-core elsewhere is reached from a model that listens on its host
-    // port, which an image that hard-codes 8000 cannot do: said now, since the
-    // symptom later is only a model that never registers.
-    let external = sel
-        .components
-        .as_ref()
-        .unwrap_or(&project.state.components)
-        .chap_core_external
-        .is_some();
-    if external {
-        for id in sel.enable.iter().map(|req| req.id.as_str()) {
-            if crate::compose::overrides::FIXED_PORT_MODELS.contains(&id) {
-                report.warnings.push(format!(
-                    "{id} starts on port 8000 whatever PORT says, so it cannot register with \
-                     the chap-core elsewhere this deployment uses; run it with chap-devops's own \
-                     chap-core (`chap-devops components enable chap-core`), or pick another model"
-                ));
-            }
-        }
-    }
-
-    // The same for the models this selection does not mention, when it is the
-    // one that takes chap-core away: they keep running, and need a way in.
+    // A host port also goes to the models this selection does not mention, when
+    // it is the one that takes chap-core away: they keep running, and need a
+    // way in.
     if standalone {
         let asked: BTreeSet<&str> = sel.enable.iter().map(|r| r.id.as_str()).collect();
         let unreachable: Vec<String> = project

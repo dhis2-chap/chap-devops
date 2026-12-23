@@ -94,8 +94,9 @@ This file holds the rules that are not derivable from the code.
 - Upstream's `compose.yml` is kept byte for byte at the pinned chap-core tag;
   chap-devops changes behaviour through `compose.chap-devops.yml` (`!override`, needs
   Compose 2.24.4) and per-model overlays.
-- Most marketplace model images are amd64-only, and so is chap-core, so a
-  model overlay pins `platform: linux/amd64` (`src/compose/spec.rs`). When
+- Most marketplace model images are amd64-only, and upstream's compose file
+  pins chap-core to amd64 (`chap-worker` has no arm64 build), so a model
+  overlay pins `platform: linux/amd64` (`src/compose/spec.rs`). When
   the registry lists a `linux/arm64` image for the tag too, the state records
   `multi_arch` and the overlay pins the host's platform instead
   (`host_platform`); an R-INLA model keeps amd64. The service user comes from the image config
@@ -142,8 +143,11 @@ the full one:
   the Modeling App;
 - the combinations, and the development options in `docs/ai.md`.
 
-Test the newest images: OGS publishes `main` and no releases, so pull it
-first. Write down the versions and the image digests that you tested.
+Test the newest images: chap-devops runs OGS from the moving tag `main`, not
+from a release, so pull it first. Test OGS `main` again every few weeks. Its
+release 0.2.0 has no authentication and no S3 storage. Change the default to a
+release when a stable one has both. Write down the versions and the image digests
+that you tested.
 
 Record each bug in a deployed system in `BUGS.md` as you find it, not at the
 end: the Modeling App, DHIS2 and its demo databases, chap-core, chapkit and
@@ -194,7 +198,7 @@ steps and its "It worked when" lines in the same commit.
 Checkouts on this machine that are the source of truth when something is
 unclear: `~/dev/chap-workspace/chap-core` (compose.ghcr.yml, the REST API),
 `~/dev/chap-workspace/chapkit` (model service framework, `chapkit test`, the
-sample-data route), `~/dev/dhis2/open-geo-service` (OGS, formerly Open Climate Service:
+sample-data route), `~/dev/chap-workspace/open-geo-service` (OGS, formerly Open Climate Service:
 `config.py` for the keys of `geoservice.yaml`, `auth/` for what read-only
 closes, `storage/` for the S3 backend, `shared/urls.py` for
 `GEOSERVICE_BASE_URL`, `plugins/rasters/providers/` for which dataset needs

@@ -67,10 +67,11 @@ pub const OGS_AUTH_KEY: &str = "authentication";
 /// folder, or a bucket of the `s3` component.
 pub const OGS_STORAGE_KEY: &str = "storage";
 
-/// Image OGS is deployed from. No release tags are published yet, so the
-/// default pin is the moving `main` tag.
+/// Image OGS is deployed from.
 pub const OGS_IMAGE: &str = "ghcr.io/dhis2/open-geo-service";
-/// Tag `ogs` follows unless `.env` pins another.
+/// Tag `ogs` follows unless `.env` pins another: the newest build. The
+/// newest release, 0.2.0, has no authentication and no S3 storage, so it cannot
+/// be the default yet.
 pub const OGS_DEFAULT_TAG: &str = "main";
 /// Container port OGS listens on, and the port chap-core reaches it at.
 pub const OGS_CONTAINER_PORT: u16 = 9000;
@@ -392,6 +393,25 @@ impl Components {
             Dhis2Seed::Default => dhis2_seed_dump(&self.dhis2.image_tag),
             Dhis2Seed::None => None,
             Dhis2Seed::From(source) => Some(source.as_str()),
+        }
+    }
+
+    /// The record of a `dhis2_db` that is created now.
+    pub fn new_dhis2_database(&self) -> Dhis2Database {
+        let seeded = self.dhis2_seed_source().is_some();
+        Dhis2Database {
+            seeded,
+            seed_password: seeded && self.dhis2.seed_password,
+        }
+    }
+
+    /// Whether the users of the DHIS2 database have the seed password. Without
+    /// a record of the database, the setting is what there is to go by, and
+    /// not the tag, which can have moved since.
+    pub fn dhis2_has_seed_password(&self) -> bool {
+        match &self.dhis2.database {
+            Some(database) => database.seed_password,
+            None => self.dhis2.seed != Dhis2Seed::None && self.dhis2.seed_password,
         }
     }
 

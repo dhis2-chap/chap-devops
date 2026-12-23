@@ -13,7 +13,7 @@ fn job(id: &str, status: &str) -> Job {
         start_time: Some("2026-09-24T16:00:00".to_string()),
         end_time: Some("2026-09-24T16:00:30".to_string()),
         result: Some("4".to_string()),
-        prediction_setup_id: None,
+        ..Job::default()
     }
 }
 
@@ -33,10 +33,13 @@ fn step(job: &Job, status: &str, row: Option<i64>) -> String {
 #[test]
 fn an_empty_list_says_where_a_job_would_come_from() {
     assert_eq!(human_list(&[], NOW, &out()), "");
-    let text = said(|lines| say_list(&[], lines));
+    let text = said(|lines| say_list(&[], false, lines));
     assert!(text.starts_with("no jobs yet;"), "{text}");
     assert!(text.contains("Modeling App"), "{text}");
     assert!(text.ends_with('\n'));
+    // A filter can have left out the jobs that are there.
+    let text = said(|lines| say_list(&[], true, lines));
+    assert_eq!(text, "no job matches the filters\n");
 }
 
 #[test]
@@ -50,7 +53,7 @@ fn the_table_is_followed_by_the_line_it_adds_up_to() {
     assert!(lines[0].starts_with("ID  "), "{text}");
     assert!(lines[0].contains("DURATION"), "{text}");
     assert!(lines[1].starts_with("aaaaaaaa..."), "{text}");
-    let text = said(|lines| say_list(&jobs, lines));
+    let text = said(|lines| say_list(&jobs, false, lines));
     assert_eq!(
         text,
         "2 jobs: 1 done, 1 failed\nrun `chap-devops jobs logs bbbbbbbb-2222` to see why\n"
@@ -59,20 +62,34 @@ fn the_table_is_followed_by_the_line_it_adds_up_to() {
 
 #[test]
 fn a_clean_list_offers_no_failure_hint() {
-    let text = said(|lines| say_list(&[job("aaaaaaaa-1111", "SUCCESS")], lines));
+    let text = said(|lines| say_list(&[job("aaaaaaaa-1111", "SUCCESS")], false, lines));
     assert_eq!(text, "1 job: 1 done\n");
 }
 
 #[test]
 fn show_prints_every_field() {
-    let job = job("aaaaaaaa-1111", "SUCCESS");
+    let job = Job {
+        error: Some("the model gave no forecast".to_string()),
+        created_by: Some("modeling-app".to_string()),
+        dataset_id: Some(41),
+        model_id: Some(3),
+        model_version: Some("1.2.0".to_string()),
+        parameters: Some(serde_json::json!({"nPeriods": 3, "name": "eval"})),
+        ..job("aaaaaaaa-1111", "SUCCESS")
+    };
     let text = human_show(&job, "SUCCESS", Some(4), NOW, &out());
     for label in [
         "Job",
         "Type",
         "Name",
         "Status",
-        "Started",
+        "Queued",
+        "the model gave no forecast",
+        "modeling-app",
+        "41",
+        "3 (version 1.2.0)",
+        "nPeriods=3",
+        "name=eval",
         "Ended",
         "Duration",
         "Result",
@@ -81,6 +98,10 @@ fn show_prints_every_field() {
         assert!(text.contains(label), "{label} is missing:\n{text}");
     }
     assert!(text.contains("1m ago"), "{text}");
+    // The times are local, not chap-core's own UTC text.
+    let queued = crate::output::local_date_time(job.queued_at().unwrap());
+    assert!(text.contains(&queued), "{text}");
+    assert!(!text.contains("2026-09-24T16:00:00"), "{text}");
     assert!(text.contains("30s"), "{text}");
 
     // An empty field is left out rather than printed as a blank.
@@ -89,6 +110,7 @@ fn show_prints_every_field() {
     bare.result = None;
     let text = human_show(&bare, "STARTED", None, NOW, &out());
     assert!(!text.contains("Ended"), "{text}");
+    assert!(!text.contains("null"), "{text}");
     assert!(!text.contains("Result"), "{text}");
 }
 

@@ -3,8 +3,8 @@
 
 use super::{
     App, CHANNELS, COMPONENT_HAS_NO_AUTO_PORT, CORE_PORT_IS_API_PORT, Mode,
-    PORT_NEEDS_COMPONENT_HINT, PUBLISH_NEEDS_ENABLED_HINT, Page, PortWant, STARTER_HIDDEN_HINT,
-    STARTER_WARNING,
+    PORT_IS_THE_ONLY_WAY_IN, PORT_NEEDS_COMPONENT_HINT, PUBLISH_NEEDS_ENABLED_HINT, Page, PortWant,
+    STARTER_HIDDEN_HINT, STARTER_WARNING,
 };
 use crate::components::Component;
 use crate::registry::Channel;
@@ -58,6 +58,9 @@ impl App<'_> {
             return;
         };
         let is_starter = self.model(&self.rows[row_idx]).is_starter();
+        let recorded_port = self
+            .recorded(&self.rows[row_idx])
+            .and_then(|recorded| recorded.host_port);
         if is_starter && !self.show_starters {
             self.message = Some(STARTER_HIDDEN_HINT.to_string());
             return;
@@ -65,11 +68,12 @@ impl App<'_> {
         let row = &mut self.rows[row_idx];
         row.enabled = !row.enabled;
         let now_enabled = row.enabled;
-        if !now_enabled {
-            // Turning a model off drops its port with it, so turning it back
-            // on in the same session does not silently re-publish.
-            row.want = PortWant::None;
-        }
+        // Off drops the port with the model. On again is the row as the project
+        // has it, as for a component, so two presses of space change nothing.
+        row.want = match (now_enabled, recorded_port) {
+            (true, Some(port)) => PortWant::Exact(port),
+            _ => PortWant::None,
+        };
         if is_starter && now_enabled {
             self.message = Some(STARTER_WARNING.to_string());
         }
@@ -149,6 +153,9 @@ impl App<'_> {
             })
             .collect();
         match parse_port(&self.port_input, self.port_range, self.api_port, &taken) {
+            Ok(PortWant::None) if self.is_only_way_in(row_idx) => {
+                self.port_error = Some(PORT_IS_THE_ONLY_WAY_IN.to_string());
+            }
             Ok(want) => {
                 self.rows[row_idx].want = want;
                 self.port_error = None;
@@ -214,8 +221,21 @@ impl App<'_> {
             self.message = Some(PUBLISH_NEEDS_ENABLED_HINT.to_string());
             return;
         }
+        if self.is_only_way_in(row_idx) {
+            self.message = Some(PORT_IS_THE_ONLY_WAY_IN.to_string());
+            return;
+        }
         self.rows[row_idx].want = PortWant::None;
         self.dirty = self.has_changes();
+    }
+
+    /// Whether the host port of a row is what the deployment has recorded for
+    /// it and nothing else reaches the model, because there is no chap-core.
+    fn is_only_way_in(&self, row_idx: usize) -> bool {
+        !self.components.has_chap_core_api()
+            && self
+                .recorded(&self.rows[row_idx])
+                .is_some_and(|recorded| recorded.host_port.is_some())
     }
 
     /// Open the channel dialog on the row under the cursor, with its cursor

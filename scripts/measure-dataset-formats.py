@@ -12,8 +12,9 @@ The script makes two datasets with random values:
 - facility: 1,500 org units, 366 weeks, 4 features (2.2 M values);
 - national: 2,000 org units, 1,040 weeks, 10 features (20.8 M values).
 
-For each, it writes JSON (one object for each value, and columnar), CSV and
-Parquet (wide and long, zstd) to OUT_DIR, and prints the sizes, with gzip. It
+For each, it prints the size as JSON (one object for each value, only for the
+facility dataset, and columnar) and as CSV, with and without gzip, and as
+Parquet (wide and long, zstd). Only the Parquet files are written to OUT_DIR. It
 then reads two years and three columns from the wide Parquet file with pyarrow,
 sums the cases for each period in that slice with DuckDB, and prints the times.
 

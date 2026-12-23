@@ -33,7 +33,7 @@ mychap/
   compose.marketplace.yml      artifact: include: list, one line per enabled model
   compose.<service_id>.yml     artifact: one overlay per enabled model
   ogs/geoservice.yaml     the OGS instance configuration; scaffolded once by
-                               chap-devops, which changes only two keys in it
+                               chap-devops, which changes only three keys in it
   dhis2/dhis.conf              the DHIS2 instance configuration; likewise, and DHIS2
                                does not start without it
   .env                         written once by init; only pins, the two auth
@@ -51,7 +51,7 @@ mychap/
 | `dhis2/dhis.conf` | The DHIS2 instance configuration, on exactly the same terms - scaffolded once when `dhis2` is first enabled, never rewritten, re-created only if it goes missing. That last part matters more here: DHIS2 does not start without it. See [DHIS2](./dhis2.md#dhis2dhisconf). |
 | `compose.marketplace.yml` | An umbrella file whose `include:` list names one overlay per enabled model. With no models enabled it holds `services: {}` instead of an empty `include`. It carries the project `name:` as well, because it is the one file that is always in the `-f` list. |
 | `compose.<service_id>.yml` | One model service, rendered from its `models.yaml` entry. |
-| `.chap-devops/project.yaml`, `.chap-devops/models.yaml`, `.chap-devops/components.yaml` | The intent, as above. All three open with one line saying `chap-devops` manages them. A deployment created before `components.yaml` existed reads as chap-core alone, which is what it was. |
+| `.chap-devops/project.yaml`, `.chap-devops/models.yaml`, `.chap-devops/components.yaml` | The intent, as above. All three open with one line saying `chap-devops` manages them. When `models.yaml` or `components.yaml` is missing, a command that writes [refuses](./troubleshooting.md#is-missing-so-the-models-of-this-deployment-are-not-known). |
 | `.chap-devops/models-manual.yaml` | The definitions of the models this deployment added itself, one entry per `chap-devops models add`: what a marketplace file would have said about each. It is intent like the rest, and it is a definition rather than an enablement - `models.yaml` still says which models are on. Absent in a deployment that has added none. See [Models outside the marketplace](./models.md#models-outside-the-marketplace). |
 
 ## Intent and artifacts
@@ -205,8 +205,9 @@ and its data behind under the old one.
 `chap-devops status --json`, `chap-devops doctor` and the closing line of `chap-devops down` all
 name the project.
 
-`COMPOSE_PROJECT_NAME` in the environment still wins over the `name:` key, as
-it does for any compose project.
+chap-devops always uses the recorded name, also when `COMPOSE_PROJECT_NAME` is set
+in the shell or in `.env`. A `docker compose` that you run yourself follows
+that variable.
 
 ## Container labels
 
@@ -252,10 +253,10 @@ A deployment is reproducible because everything it runs is pinned.
   `--chap-tag latest` to the release it points at today, `v2.3.1` say, and
   writes that into `.env` and `.chap-devops/project.yaml`, so a deployment is
   reproducible rather than following a tag that changes under it. `--chap-tag
-  master` or `dev` keeps a moving tag on purpose.
+  master` keeps a moving tag on purpose.
 
-- **OGS and the object store** follow a moving tag, because neither publishes a
-  release feed: `${OGS_IMAGE_TAG:-main}` and `${S3_IMAGE_TAG:-latest}`. Set
+- **OGS and the object store** follow a moving tag:
+  `${OGS_IMAGE_TAG:-main}` and `${S3_IMAGE_TAG:-latest}`. Set
   either variable in `.env` to pin a build of your own; `chap-devops update` says which
   of the two is in force. **DHIS2** is pinned to a minor line instead,
   `${DHIS2_IMAGE_TAG:-2.42}`, so a patch release arrives with a pull and moving
@@ -278,7 +279,8 @@ One line is the exception. When `init --force` keeps the file, it moves the
 active `CHAP_IMAGE_TAG` line to the new tag if that line holds the tag that the
 deployment recorded (or `checkout`), as `chap-devops update --chap-tag` does. It says
 `moved CHAP_IMAGE_TAG in the kept .env from checkout to v2.4.0`. A line with
-another value is kept, with a warning that names the line to set.
+another value is kept, with a warning that names the line to set. If the new run
+leaves chap-core out and gives no `--chap-tag`, the line stays as it is.
 
 That is deliberate. The file holds the database password the PostgreSQL volume
 was created with, plus the API token and the registration key, and a rotated
@@ -314,15 +316,19 @@ values the rendered compose file already defaults to. Every generated value ther
 is written once and never rewritten, for the same reason the database password
 is: the volume was created with them.
 
-`init --fresh-env` is the explicit override: it renders a new `.env` with a new
-password, so an existing volume has to be dropped with
+`init --fresh-env` is the explicit override: it renders a new `.env` with new
+credentials for chap-core's database, DHIS2 and the S3 store. Volumes that exist
+open only with the old ones. The old file stays as `.env.before-fresh-env`, so
+copy those lines back, or drop the volumes with
 
 ```sh
 chap-devops down --volumes
 ```
 
 (or the role changed with `ALTER USER`) before Chap will start again.
-`init --no-env` writes no `.env` at all.
+`init --no-env` writes no `.env` at all. The object store then has no
+credentials, so `init` warns and names the two variables to set. A seed password
+needs the file, so `--dhis2-seed-password` cannot be combined with `--no-env`.
 
 ### What `.env` holds
 
@@ -336,7 +342,7 @@ already carry.
 | `CHAP_DATABASE_URL` | A full percent-encoded URL that replaces the one composed from `POSTGRES_*`. The way to use a password that is not URL-safe. |
 | `CHAP_IMAGE_TAG` | Tag for both chap-core images: a release tag such as `v2.3.1` pins one, `latest` is the newest release and `master` the branch. |
 | `CHAP_API_PORT` | Host port chap-core's API is published on, and the only one a deployment of chap-core and models publishes. A component publishes a well-known port of its own beside it. See [Ports](./ports.md). |
-| `CHAP_API_WORKERS` | The number of API worker processes, 1 when not set. With 1, a slow request, such as a plot of a large evaluation, holds up every other request. Each worker is a separate process and needs its own memory: in a load test, one plot request used about 3.3 GB at 500 locations and about 6 GB at 1,500. More than 1 needs chap-core newer than v2.7.0 (or `master`); older versions give the workers shared database connections, and requests fail just after a start. `chap-devops restart --api-workers N` sets it, recreates only the `chap` service, and reports the worker processes that run. After a change by hand, run `chap-devops up`. |
+| `CHAP_API_WORKERS` | The number of API worker processes, 1 when not set. With 1, a slow request, such as a plot of a large evaluation, holds up every other request. Each worker is a separate process and needs its own memory: in a load test, one plot request used about 3.3 GB at 500 locations and about 6 GB at 1,500. More than 1 needs chap-core v2.8.0 or later; older versions give the workers shared database connections, and requests fail just after a start. `chap-devops restart --api-workers N` sets it, recreates only the `chap` service, and reports the worker processes that run. After a change by hand, run `chap-devops up`. |
 | `CHAP_API_TOKEN` | API token. Commented out means no authentication at all. See [Authentication](./auth.md). |
 | `SERVICEKIT_REGISTRATION_KEY` | Shared secret each model sends when it registers, and the one chap-core checks. It travels with the API token. |
 | `CHAP_ROOT_PATH` | Path prefix, for serving the API behind a reverse proxy. Not written by `init`; add it when you need it. |
@@ -378,17 +384,17 @@ only the commands that can work there:
 ```text
 Commands:
   init         Create a deployment directory: compose files, .env and .chap-devops/
+  models       Browse and manage models, in a terminal UI or by command
+  registry     Inspect and refresh the marketplace registry
+  update       Move the pins to what upstream publishes now, and pull
   run          Start one model and print where it answers
   ps           List the models that run, and where each one answers
   stop         Stop a model and remove its compose overlay; its data stays
-  top          Watch every chap-devops deployment on this machine as a live tree
-  models       Browse and manage marketplace models
-  registry     Inspect and refresh the marketplace registry
-  update       Move the pins to what upstream publishes now, and pull
   api          Send one authenticated request to chap-core's API
   chap         Run the chap CLI in a container, with no Python or uv installed
   chapkit      Run the chapkit CLI in the chap-core image, with no Python installed
   doctor       Run a checklist over this machine and this deployment
+  top          Watch every chap-devops deployment on this machine as a live tree
   cleanup      Delete what deployments whose directory is gone left in docker
   self         Update chap-devops itself, and report what this build is
   completions  Print a shell completion script for chap-devops
@@ -396,7 +402,7 @@ Commands:
 ```
 
 Inside one, the deployment commands are listed too: up, down, logs, restart,
-status, sync, ui, components, docker, backup, auth, jobs, open and dhis2. The
+status, sync, components, docker, backup, auth, jobs, bench, open and dhis2. The
 hiding runs both ways, so `init` drops out of that listing: the deployment it
 would create is already here. It still runs there - `chap-devops init --force` is how the API
 port or the components of a deployment are rewritten, see
@@ -408,8 +414,8 @@ project. A group command typed on its own says the same thing rather than
 listing subcommands that cannot run either, so `chap-devops components` outside a
 deployment is the missing-project error, not the components help. `chap-devops
 models` is split the same way: `list`, `search` and `info` browse the
-marketplace and work anywhere, while `add`, `remove`, `enable`, `disable`,
-`expose`, `unexpose` and `test` need a deployment and are hidden outside one. The
+marketplace, `new` makes a model project, and these work anywhere, while `add`, `remove`, `enable`, `disable`,
+`expose`, `unexpose`, `test`, `dev` and `configs` need a deployment and are hidden outside one. The
 [command reference](./reference.md) lists all of them, because it is rendered
 from the static command tree rather than from where you happen to be.
 

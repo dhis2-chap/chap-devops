@@ -150,8 +150,7 @@ you can compare a model with them. None of these are models that `chap-devops`
 started. `chap-devops models test --all` makes each model train and predict.
 
 The app moves to **Jobs**, where the evaluations run. The two took about 20
-seconds each on an Apple Silicon Mac, where the model runs under
-emulation. `chap-devops jobs` in the terminal shows the same work as
+seconds each on an Apple Silicon Mac. `chap-devops jobs` in the terminal shows the same work as
 `create_backtest` jobs, and one `run_baseline` job for each baseline.
 
 ## 4. Read the result

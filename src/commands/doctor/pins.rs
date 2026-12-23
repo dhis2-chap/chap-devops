@@ -14,33 +14,33 @@ pub(super) fn manual_checks(ctx: &Ctx, project: &Project) -> Vec<Check> {
         timeout: NET_TIMEOUT,
         ..crate::manual::Endpoints::from_env(ctx.registry.offline)
     };
-    project
-        .state
-        .manual
-        .iter()
-        .map(|(id, entry)| {
-            // The lookup is only made for an entry that has a branch to
-            // compare against, and only when this run may use the network.
-            let newest = match (&entry.repository, &entry.follow, endpoints.offline) {
-                (Some(repository), Some(branch), false) => {
-                    crate::manual::newest_published(repository, branch, &endpoints)
-                        .ok()
-                        .flatten()
-                        .map(|(_, tag)| tag)
-                }
-                _ => None,
-            };
-            manual_check(id, entry, newest.as_deref(), endpoints.offline)
-        })
-        .collect()
+    let models: Vec<_> = project.state.manual.iter().collect();
+    crate::parallel::map(&models, crate::parallel::AT_ONCE, |(id, entry)| {
+        // The lookup is only made for an entry that has a branch to
+        // compare against, and only when this run may use the network.
+        let newest = match (&entry.repository, &entry.follow, endpoints.offline) {
+            (Some(repository), Some(branch), false) => crate::manual::branch_builds(
+                repository,
+                branch,
+                PIN_COMMITS,
+                PIN_PROBES,
+                &endpoints,
+            )
+            .map(|builds| builds.newest.map(|(_, tag)| tag))
+            .ok(),
+            _ => None,
+        };
+        manual_check(id, entry, newest, endpoints.offline)
+    })
 }
 
 /// The verdict for one manually added model, given what its branch publishes
-/// now.
+/// now: `None` when the repository did not answer, `Some(None)` when it did
+/// and has no build.
 fn manual_check(
     id: &str,
     entry: &crate::project::ManualModel,
-    newest: Option<&str>,
+    newest: Option<Option<String>>,
     offline: bool,
 ) -> Check {
     let check_id = format!("manual-{id}");
@@ -72,12 +72,13 @@ fn manual_check(
             ),
             "run `chap-devops update --dry-run` to see the error in full",
         ),
-        Some(tag) if tag == entry.tag => Check::ok(
+        Some(None) => Check::skip(check_id, name, no_build(branch)),
+        Some(Some(tag)) if tag == entry.tag => Check::ok(
             check_id,
             name,
             format!("{tag}, the newest published build on {branch}"),
         ),
-        Some(tag) => Check::warn(
+        Some(Some(tag)) => Check::warn(
             check_id,
             name,
             format!("running {}, and {branch} has published {tag}", entry.tag),
@@ -95,6 +96,11 @@ pub const PIN_COMMITS: u32 = 20;
 /// asked for, and no model is allowed to turn one line into a page of
 /// registry round trips.
 pub const PIN_PROBES: usize = 5;
+
+/// What a branch with no build among the commits that were asked about says.
+fn no_build(branch: &str) -> String {
+    format!("none of the newest {PIN_PROBES} commits on {branch} has a published `sha-` build")
+}
 
 /// What `--offline` leaves every marketplace pin line saying.
 pub const PIN_OFFLINE: &str =
@@ -205,7 +211,7 @@ pub(super) fn registry_pin_checks(
         .state
         .models
         .iter()
-        .filter(|(id, _)| !project.state.manual.contains_key(*id))
+        .filter(|(id, _)| project.state.manual_definition(id).is_none())
         .map(|(id, entry)| (id.as_str(), entry))
         .collect();
     if models.is_empty() {
@@ -232,23 +238,8 @@ pub(super) fn registry_pin_checks(
     };
     let marketplace = registry.index.marketplace.repository.as_str();
 
-    std::thread::scope(|scope| {
-        let handles: Vec<_> = models
-            .iter()
-            .map(|(id, entry)| {
-                let endpoints = &endpoints;
-                scope.spawn(move || registry_pin_check(id, entry, registry, marketplace, endpoints))
-            })
-            .collect();
-        handles
-            .into_iter()
-            .zip(models.iter())
-            .map(|(handle, (id, _))| {
-                handle.join().unwrap_or_else(|_| {
-                    Check::skip(pin_id(id), pin_name(id), "the lookup did not finish")
-                })
-            })
-            .collect()
+    crate::parallel::map(&models, crate::parallel::AT_ONCE, |(id, entry)| {
+        registry_pin_check(id, entry, registry, marketplace, &endpoints)
     })
 }
 
@@ -329,9 +320,7 @@ fn pin_facts_of(
         return Err("the catalogue entry names no commit".to_string());
     }
     let Some((newest_sha, newest_tag)) = builds.newest.clone() else {
-        return Err(format!(
-            "none of the newest {PIN_PROBES} commits on {branch} has a published `sha-` build"
-        ));
+        return Err(no_build(branch));
     };
     let newest_day = day_in(&builds.log, &newest_sha);
     let pinned_tag = crate::manual::github::sha_tag(pinned_commit);
@@ -402,6 +391,14 @@ fn day_in(log: &[crate::manual::github::Commit], sha: &str) -> String {
 pub(super) fn sync_check(project: &Project, catalogue: &Result<registry::Registry>) -> Check {
     const ID: &str = "sync";
     const NAME: &str = "compose files";
+    // Without the state there is nothing to compare with, and `sync` refuses.
+    if let Some((file, ..)) = crate::project::lost_state(&project.dir) {
+        return Check::skip(
+            ID,
+            NAME,
+            format!("not compared, because `{file}` is missing"),
+        );
+    }
     // The same catalogue `chap-devops sync` would load, with the deployment's own
     // definitions folded in - without them a manually added model would look
     // like one the catalogue dropped. A collision is reported by every
@@ -498,23 +495,24 @@ pub fn pin_check(tag: &str, latest: ReleaseList<'_>, running: Option<&str>) -> C
     )
 }
 
-/// Whether a manifest document offers a linux/amd64 image.
+/// Whether a manifest document offers an image for `platform`, such as
+/// `linux/amd64`.
 ///
 /// `None` when the document says nothing about platforms at all: a single
 /// image manifest carries no list, and "the tag exists" is then the whole
 /// answer this can give.
-pub fn manifest_has_amd64(body: &str) -> Option<bool> {
+pub fn manifest_has(body: &str, platform: &str) -> Option<bool> {
     let doc: serde_json::Value = serde_json::from_str(body).ok()?;
     let manifests = doc.get("manifests")?.as_array()?;
     Some(manifests.iter().any(|entry| {
-        let platform = entry.get("platform");
+        let listed = entry.get("platform");
         let field = |key: &str| {
-            platform
+            listed
                 .and_then(|p| p.get(key))
                 .and_then(|v| v.as_str())
                 .unwrap_or_default()
         };
-        field("os") == "linux" && field("architecture") == "amd64"
+        format!("{}/{}", field("os"), field("architecture")) == platform
     }))
 }
 

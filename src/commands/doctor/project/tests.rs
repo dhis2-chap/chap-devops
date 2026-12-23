@@ -4,12 +4,11 @@ use super::*;
 #[test]
 fn the_file_list_is_what_init_writes() {
     let files = project_files(&Components::default());
-    assert_eq!(files.len(), 7);
+    assert_eq!(files.len(), 6);
     for name in [
         ".chap-devops/project.yaml",
         ".chap-devops/models.yaml",
         ".chap-devops/components.yaml",
-        ".env",
         "compose.yml",
         "compose.chap-devops.yml",
         "compose.marketplace.yml",
@@ -27,7 +26,6 @@ fn the_file_list_is_what_init_writes() {
             ".chap-devops/project.yaml",
             ".chap-devops/models.yaml",
             ".chap-devops/components.yaml",
-            ".env",
             "compose.yml",
             "compose.chap-devops.yml",
             "compose.ogs.yml",
@@ -41,23 +39,51 @@ fn the_file_list_is_what_init_writes() {
             ".chap-devops/project.yaml",
             ".chap-devops/models.yaml",
             ".chap-devops/components.yaml",
-            ".env",
             "compose.ogs.yml",
             "compose.marketplace.yml",
         ]
     );
 
-    let (status, detail, fix) = files_verdict(6, &[], &[]);
+    let (status, detail, fix) = files_verdict(6, &[], None, &[]);
     assert_eq!(status, Status::Ok);
     assert_eq!(detail, "all 6 present");
     assert_eq!(fix, None);
 
-    let (status, detail, fix) =
-        files_verdict(6, &[".env".to_string(), "compose.yml".to_string()], &[]);
+    let (status, detail, fix) = files_verdict(6, &["compose.yml".to_string()], None, &[]);
     assert_eq!(status, Status::Fail);
-    assert_eq!(detail, "missing .env, compose.yml");
-    let fix = fix.unwrap();
-    assert!(fix.contains("chap-devops sync") && fix.contains("chap-devops init --force"));
+    assert_eq!(detail, "missing compose.yml");
+    assert_eq!(
+        fix.as_deref(),
+        Some("run `chap-devops sync` to render the compose files again")
+    );
+}
+
+/// `sync` cannot render a state file, and `init --force` writes a new
+/// deployment over this one, so neither is the fix for a lost one.
+#[test]
+fn the_fix_for_a_lost_state_file_never_loses_the_configuration() {
+    let dir = tempfile::tempdir().unwrap();
+    let components = Components::default();
+    for name in project_files(&components) {
+        let path = dir.path().join(&name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "written\n").unwrap();
+    }
+    for file in [MODELS_FILE, COMPONENTS_FILE] {
+        let name = format!("{CHAP_DEVOPS_DIR}/{file}");
+        std::fs::remove_file(dir.path().join(&name)).unwrap();
+        let check = files_check(dir.path(), &components);
+        assert_eq!(check.status, Status::Fail, "{check:?}");
+        assert_eq!(check.detail, format!("missing {name}"));
+        let fix = check.fix.unwrap();
+        assert!(
+            fix.contains(&name) && fix.contains("backup restore"),
+            "{fix}"
+        );
+        assert!(!fix.contains("init --force"), "{fix}");
+        assert!(!fix.contains("chap-devops sync"), "{fix}");
+        std::fs::write(dir.path().join(&name), "").unwrap();
+    }
 }
 
 /// The count is of the files this check looks for, and the line says so
@@ -66,22 +92,22 @@ fn the_file_list_is_what_init_writes() {
 /// file DHIS2 will not start without.
 #[test]
 fn the_files_line_names_the_component_directories_it_did_not_count() {
-    assert_eq!(files_verdict(8, &[], &[]).1, "all 8 present");
+    assert_eq!(files_verdict(8, &[], None, &[]).1, "all 8 present");
     assert_eq!(
-        files_verdict(8, &[], &["dhis2"]).1,
+        files_verdict(8, &[], None, &["dhis2"]).1,
         "all 8 present; dhis2/ is on the `components` line"
     );
     assert_eq!(
-        files_verdict(9, &[], &["ogs", "dhis2"]).1,
+        files_verdict(9, &[], None, &["ogs", "dhis2"]).1,
         "all 9 present; ogs/ and dhis2/ are on the `components` line"
     );
     assert_eq!(
-        files_verdict(9, &[], &["ogs", "s3", "dhis2"]).1,
+        files_verdict(9, &[], None, &["ogs", "s3", "dhis2"]).1,
         "all 9 present; ogs/, s3/ and dhis2/ are on the `components` line"
     );
     // The fail has no room for it: the fix is the one thing to do.
     assert_eq!(
-        files_verdict(8, &["compose.dhis2.yml".to_string()], &["dhis2"]).1,
+        files_verdict(8, &["compose.dhis2.yml".to_string()], None, &["dhis2"]).1,
         "missing compose.dhis2.yml"
     );
 }
@@ -106,7 +132,7 @@ fn the_files_check_points_at_the_directories_of_the_enabled_components() {
     let check = files_check(root, &components);
     assert_eq!(check.status, Status::Ok);
     assert_eq!(
-        check.detail, "all 8 present; dhis2/ is on the `components` line",
+        check.detail, "all 7 present; dhis2/ is on the `components` line",
         "{check:?}"
     );
 
@@ -124,13 +150,15 @@ fn the_files_check_points_at_the_directories_of_the_enabled_components() {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, "written\n").unwrap();
     }
-    assert_eq!(files_check(root, &plain).detail, "all 7 present");
+    assert_eq!(files_check(root, &plain).detail, "all 6 present");
 }
 
 #[test]
 fn the_env_check_reads_the_two_things_that_bite_later() {
     // Nothing to read is not a fault: `project-files` already said so.
-    assert_eq!(env_verdict(None).0, Status::Skip);
+    let (status, _, fix) = env_verdict(None);
+    assert_eq!(status, Status::Skip);
+    assert!(fix.unwrap().contains("backup restore"));
 
     let good = "POSTGRES_PASSWORD=0123456789abcdef\n\
                     CHAP_API_TOKEN=sekret\n\
@@ -433,7 +461,7 @@ fn a_port_is_only_a_conflict_when_someone_else_holds_it() {
     let check = port_check(&model, &nothing, &taken, None, None);
     assert_eq!(check.id, "port-chapkit-ewars-model");
     assert_eq!(check.name, "port chapkit-ewars-model");
-    assert!(check.fix.unwrap().contains("chap-devops models unexpose"));
+    assert!(check.fix.unwrap().contains("chap-devops models expose"));
 }
 
 /// `.env` moving the API port is the operator's doing, so the line names
@@ -498,49 +526,41 @@ fn a_takeover_is_not_compared_with_the_age_of_the_directory() {
 
 #[test]
 fn the_api_workers_check_warns_only_where_chap_core_cannot_take_them() {
-    // chap-core's compose file at a version that gives each worker its own
-    // database connections, and at one that does not.
-    let new =
-        "services:\n  chap:\n    environment:\n      WEB_CONCURRENCY: ${CHAP_API_WORKERS:-1}\n";
-    let old = "services:\n  chap:\n    environment:\n      REDIS_HOST: redis\n";
+    // A chap-core that gives each worker its own database connections, and
+    // one that does not.
+    let (new, old) = (true, false);
 
     // Not set, or 1, is fine at every version.
-    let (status, detail, _) = api_workers_verdict(Some("# CHAP_API_WORKERS=1\n"), Some(old));
+    let (status, detail, _) = api_workers_verdict(Some("# CHAP_API_WORKERS=1\n"), old);
     assert_eq!(status, Status::Ok);
     assert_eq!(detail, "1 (CHAP_API_WORKERS not set)");
-    assert_eq!(api_workers_verdict(None, Some(old)).0, Status::Ok);
+    assert_eq!(api_workers_verdict(None, old).0, Status::Ok);
     assert_eq!(
-        api_workers_verdict(Some("CHAP_API_WORKERS=1\n"), Some(old)),
+        api_workers_verdict(Some("CHAP_API_WORKERS=1\n"), old),
         (Status::Ok, "1".to_string(), None)
     );
 
     // More than 1 is fine where chap-core supports it.
     assert_eq!(
-        api_workers_verdict(Some("CHAP_API_WORKERS=4\n"), Some(new)),
+        api_workers_verdict(Some("CHAP_API_WORKERS=4\n"), new),
         (Status::Ok, "4".to_string(), None)
     );
 
     // And a warning, with the way out, where it does not.
-    let (status, detail, fix) = api_workers_verdict(Some("CHAP_API_WORKERS=4\n"), Some(old));
+    let (status, detail, fix) = api_workers_verdict(Some("CHAP_API_WORKERS=4\n"), old);
     assert_eq!(status, Status::Warn);
     assert!(detail.contains("v2.7.0 or older"), "{detail}");
     let fix = fix.unwrap();
     assert!(fix.contains("CHAP_API_WORKERS=1"), "{fix}");
     assert!(
-        fix.contains("chap-devops update --chap-tag master"),
+        fix.contains("chap-core v2.8.0 or later with `chap-devops update`"),
         "{fix}"
-    );
-
-    // Without a compose file to read, nothing is claimed.
-    assert_eq!(
-        api_workers_verdict(Some("CHAP_API_WORKERS=4\n"), None).0,
-        Status::Ok
     );
 
     // A value gunicorn cannot use.
     for bad in ["0", "four", "-2"] {
         let (status, detail, fix) =
-            api_workers_verdict(Some(&format!("CHAP_API_WORKERS={bad}\n")), Some(new));
+            api_workers_verdict(Some(&format!("CHAP_API_WORKERS={bad}\n")), new);
         assert_eq!(status, Status::Warn, "{bad}");
         assert!(detail.contains("not a number of 1 or more"), "{detail}");
         assert!(fix.unwrap().contains("chap-devops up"));

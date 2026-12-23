@@ -5,9 +5,9 @@
 use crate::api::Api;
 use crate::cli::DatasetArgs;
 use crate::commands::Ctx;
-use crate::commands::chap_jobs::{self, database_result, job_failure, post_text, wait};
+use crate::commands::chap_jobs::{self, database_result, job_failure, jobs_of, post_text, wait};
 use crate::error::{ChapError, Result};
-use crate::jobs;
+use crate::jobs::{self, Job};
 use crate::synthetic::{self, Dataset, Spec};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -42,11 +42,7 @@ pub fn generate(ctx: &Ctx, args: &DatasetArgs) -> Result<()> {
     };
     let imported = match &target {
         Some(target) => {
-            let api = Api::new(
-                &target.base,
-                target.token.clone(),
-                Duration::from_secs(args.timeout),
-            );
+            let api = target.api(Duration::from_secs(args.timeout));
             Some(import(
                 ctx,
                 &api,
@@ -54,6 +50,7 @@ pub fn generate(ctx: &Ctx, args: &DatasetArgs) -> Result<()> {
                 &name,
                 args.synthetic.format,
                 Duration::from_secs(args.timeout),
+                "--timeout",
             )?)
         }
         None => None,
@@ -95,8 +92,8 @@ pub fn generate(ctx: &Ctx, args: &DatasetArgs) -> Result<()> {
                     imported.took()
                 ));
                 lines.hint(format!(
-                    "`chap-devops bench --write --dataset {} --model MODEL` backtests it",
-                    imported.dataset
+                    "`chap-devops bench --write --dataset {} --model MODEL{}` backtests it",
+                    imported.dataset, imported.url_option
                 ));
             }
             None => {
@@ -154,10 +151,13 @@ fn write_files(dir: &Path, name: &str, data: &Dataset) -> Result<(PathBuf, PathB
 pub(crate) struct Imported {
     pub dataset: i64,
     pub job: String,
+    /// The `--url` that a command about the dataset needs, if any.
+    url_option: String,
     /// From the start of the request to its answer: chap-core reads and
     /// checks the observations, then starts the job.
     pub request_seconds: f64,
-    /// From the start of the request to the end of the job.
+    /// The request and the job together, from the queue to the end of the
+    /// job.
     pub seconds: f64,
 }
 
@@ -175,7 +175,7 @@ impl Imported {
 }
 
 /// Send `data` to `make-dataset` as `name`, and wait until chap-core has
-/// stored it.
+/// stored it, for at most `timeout`, which the option `limit` sets.
 pub(crate) fn import(
     ctx: &Ctx,
     api: &Api,
@@ -183,7 +183,9 @@ pub(crate) fn import(
     name: &str,
     format: synthetic::Format,
     timeout: Duration,
+    limit: &str,
 ) -> Result<Imported> {
+    crate::interrupt::install();
     let started = Instant::now();
     let until = started + timeout;
     crate::output::notice(&format!(
@@ -225,23 +227,39 @@ pub(crate) fn import(
                 "chap-core could not store `{name}`: {why}; {next}"
             ));
         }
+        None if crate::interrupt::requested() => {
+            return Err(ChapError::Interrupted(format!(
+                "the job that stores `{name}` continues in chap-core; when it ends, {} gives the \
+                 ID of the dataset, and {} removes it",
+                api.job_command("show", &job),
+                api.command("DELETE", "/v1/crud/datasets/ID")
+            ))
+            .into());
+        }
         None => {
             return Err(anyhow::anyhow!(
-                "chap-core was still storing `{name}` after {} s; run `chap-devops jobs show {job}` \
-                 to see where it got to, or give a longer --timeout",
-                timeout.as_secs()
+                "chap-core was still storing `{name}` after {} s; run {} to see where it got to, \
+                 or give a longer {limit}",
+                timeout.as_secs(),
+                api.job_command("show", &job)
             ));
         }
     }
     let dataset = database_result(api, &job).ok_or_else(|| {
         anyhow::anyhow!(
-            "chap-core stored `{name}` without saying which dataset it is; run `chap-devops jobs show {job}`"
+            "chap-core stored `{name}` without saying which dataset it is; run {}",
+            api.job_command("show", &job)
         )
     })?;
+    // The poll that saw the end can be 2 s late, so the time is the job's
+    // own when chap-core gives it.
+    let polled = started.elapsed().as_secs_f64();
+    let own = jobs_of(api, &[&job]).first().and_then(Job::seconds);
     Ok(Imported {
         dataset,
         job,
+        url_option: api.url_option(),
         request_seconds,
-        seconds: started.elapsed().as_secs_f64(),
+        seconds: own.map_or(polled, |s| request_seconds + s),
     })
 }

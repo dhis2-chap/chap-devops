@@ -317,15 +317,6 @@ fn models_register_with_a_chap_core_elsewhere() {
         "{overlay}"
     );
 
-    // EWARS hard-codes its port, so enabling it here says it will not register.
-    sandbox
-        .models(&["enable", "chapkit_ewars_model"])
-        .assert()
-        .success()
-        .stderr(predicates::str::contains(
-            "cannot register with the chap-core elsewhere",
-        ));
-
     // --url is refused for anything but chap-core, and while chap-core runs here.
     sandbox
         .components(&["enable", "ogs", "--url", "http://x"])
@@ -388,7 +379,12 @@ fn a_dhis2_here_can_route_to_a_chap_core_elsewhere() {
         .assert()
         .success();
     let compose = read(&plain.project().join("compose.dhis2.yml"));
-    assert!(!compose.contains("host-gateway"), "{compose}");
+    // Also with no chap-core address yet: `dhis2 use` in another deployment can
+    // give it one later, and docker on Linux does not know the name by itself.
+    assert!(
+        compose.contains("host.docker.internal:host-gateway"),
+        "{compose}"
+    );
 }
 
 /// `components disable chap-core` under a model that has no host port
@@ -478,6 +474,10 @@ fn disabling_a_model_names_the_data_volume_it_keeps() {
 /// the state the kept-volume line above leaves the reader in.
 #[test]
 fn purging_a_model_with_no_volume_yet_says_it_found_none() {
+    // Without docker, nobody can say that the volume is not there.
+    if !docker_answers() {
+        return;
+    }
     let sandbox = Sandbox::new();
     let dir = sandbox.project();
     sandbox
@@ -529,6 +529,10 @@ fn purging_a_model_with_no_volume_yet_says_it_found_none() {
 /// `--purge` cannot mean.
 #[test]
 fn disabling_a_component_names_its_volume_and_chap_core_has_none_to_purge() {
+    // Without docker, nobody can say that the volume is not there.
+    if !docker_answers() {
+        return;
+    }
     let sandbox = Sandbox::new();
     let dir = sandbox.project();
     sandbox
@@ -592,4 +596,12 @@ fn disabling_a_component_names_its_volume_and_chap_core_has_none_to_purge() {
         .stderr(predicates::str::contains("chap-devops down --volumes"));
     // Refused before anything was written: chap-core is still on.
     assert!(dir.join("compose.yml").is_file());
+}
+
+/// Whether docker answers here. The macOS runners of GitHub have none.
+fn docker_answers() -> bool {
+    std::process::Command::new("docker")
+        .args(["volume", "ls", "-q"])
+        .output()
+        .is_ok_and(|out| out.status.success())
 }

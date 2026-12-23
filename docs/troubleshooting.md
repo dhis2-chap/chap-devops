@@ -22,7 +22,7 @@ TypeError: got an unexpected keyword argument 'queue_baselines'
 ```
 
 The chap-core API and the worker run images of the same moving tag
-(`master`, `dev`) from different days. The API sends the worker an argument
+(such as `master`) from different days. The API sends the worker an argument
 that the older worker does not know. This happens when the machine had an old
 image of the tag from an earlier deployment. Seen 2026-11-06: the API image
 was from 2026-11-05 and the worker image from 2026-10-30.
@@ -86,7 +86,7 @@ it also removes the chap-core database. See
 ```text
 error: 2 host ports this deployment needs are already in use; nothing was started
   port 8700 is already in use on this machine (needed by chap); free it, or set CHAP_API_PORT=8701 in `.env`
-  port 5001 is already in use on this machine (needed by chapkit-simple-multistep-model); free it, or run `chap-devops models unexpose chapkit-simple-multistep-model` (the model stays reachable through chap-core) / `chap-devops models expose chapkit-simple-multistep-model --port auto`
+  port 5001 is already in use on this machine (needed by chapkit-simple-multistep-model); free it, or run `chap-devops models expose chapkit-simple-multistep-model --port auto`
   or run `chap-devops up --no-preflight` to hand the conflict to Docker
 ```
 
@@ -167,6 +167,15 @@ the ports with `chap-devops up --replace`. `chap-devops status --url` asks whate
 is given and skips this check. See
 [Several deployments on one machine](./use-cases/several-deployments.md).
 
+If the program on the port is not a chap-devops deployment, the message is:
+
+```text
+this deployment's chap-core is not running; something else answers on port 8700, and `chap-devops up` names it
+```
+
+Run `chap-devops up` to see which program it is. Then stop that program, or move
+this deployment to another port with `CHAP_API_PORT` in `.env`.
+
 ## A model is running but not registered
 
 ```text
@@ -208,7 +217,7 @@ chapkit-rwanda-malaria-bym-model    FAIL   14s   predict: Error in file(file, "r
 ```
 
 The row is one clause out of the model's own error stream, which is as much as
-a row has room for. Three places have more, in the order worth reading them:
+a row has room for. Two places have more, in the order worth reading them:
 
 ```sh
 chap-devops models test chapkit_rwanda_malaria_bym_model -vv  # the whole run, as it happens
@@ -341,15 +350,14 @@ Unknown command "init". Available commands: aggregate-eval, causal, ...
 error: chap exited with status 2; its own message is above
 ```
 
-The local image of the moving tag is older than the command. chap-devops
-0.118.0 and earlier ran the `master` image of the day of the first pull.
-Newer versions pull a moving tag first when `--tag` names it.
+The local image of the moving tag is older than the command. chap-devops pulls a
+moving tag first when `--tag` names it, but not with `--offline`. If the pull
+fails, a warning says so, and the run continues with the old image.
 
-- Update chap-devops with `chap-devops self update`.
+- Run the command again with a network and with `--tag master`.
 - Or pull the image yourself:
   `docker pull --platform linux/amd64 ghcr.io/dhis2-chap/chap-core:master`.
-  The image is amd64 only, so without `--platform` an arm64 machine gets
-  `no matching manifest for linux/arm64/v8`.
+  chap-devops runs the amd64 image, so keep `--platform` on an arm64 machine.
 
 ## `chapkit did not accept the arguments, and its usage is above`
 
@@ -499,14 +507,14 @@ model.
 
 ## `Training data must cover at least two whole years`
 
-The prediction of `chap-devops bench --write --predict` failed with this
-line from the job log. chap-core compares the dates of the first and the
-last period, and 104 weeks are 4 days short of two years by that count
-(`BUGS.md`). The backtest on the same data passes.
+A prediction failed with this line in its job log. chap-core compares the
+dates of the first and the last period, and 104 weeks are 4 days short of two
+years by that count (`BUGS.md`). A backtest on the same data passes.
 
-- Give at least 105 periods: `--periods 105`, or `--periods 156` for three
-  years.
-- With `--period-type month`, give at least 24 periods.
+- Predict from a dataset of at least 105 weeks or 24 months.
+- `chap-devops bench --write --predict` refuses a smaller dataset before it
+  writes anything: `--predict needs at least 105 weeks, and the dataset has
+  104`. Give `--periods 105` or more.
 
 ## `it stored N forecasts, and its org units, splits and periods make M`
 
@@ -591,7 +599,7 @@ template chap-core stored for its version.
 ## `could not create its configured models`
 
 ```text
-warning: chapkit_ewars_model: could not create its configured models: ... (after monthly_climate); the template version it stored is retired again, with the configured models made so far; run `chap-devops models configs sync chapkit_ewars_model` again, and `chap-devops logs chap` says why
+warning: chapkit_simple_multistep_model: could not create its configured models: ... (after monthly_climate); the template version it stored is retired again, with the configured models made so far; run `chap-devops models configs sync chapkit_simple_multistep_model` again, and `chap-devops logs chap` says why
 ```
 
 chap-core refused a configured model of the marketplace entry, or stopped
@@ -609,7 +617,7 @@ command in the line, then run `chap-devops models configs sync ID`.
 ## `chap-core refused ID VERSION, so chap-devops started VERSION again`
 
 ```text
-warning: chap-core refused chapkit_ewars_model 1.1.0, so chap-devops started 1.0.3 again; `chap-devops update` moves it again
+warning: chap-core refused chapkit_simple_multistep_model 0.1.5, so chap-devops started 0.1.4 again; `chap-devops update` moves it again
 ```
 
 `chap-devops update` moved the pin of the model, and `chap-devops up --wait`
@@ -789,17 +797,38 @@ and use an id from the `ID` column. Both the marketplace id
 (`chapkit_simple_multistep_model`) and the service id
 (`chapkit-simple-multistep-model`) work.
 
-chap-devops 0.102.0 and older say this for `chapkit_ewars_model` on a plain
-`chap-devops init`. The marketplace no longer lists CHAP-EWARS, and those versions
-enabled it when `--models` was not given. Update chap-devops with `chap-devops self
-update`. Or give the models by name, for example `chap-devops init mychap --models
-chapkit_simple_multistep_model`.
+## `ID is not enabled in this deployment`
+
+```text
+error: auto_arima_chapkit is not enabled in this deployment; enable it with `chap-devops models enable auto_arima_chapkit`
+```
+
+The marketplace has the model, but this deployment does not run it. A command
+such as `chap-devops models expose` needs an enabled model. For `chap-devops
+models disable`, the line says `so there is nothing to disable` instead. Run
+`chap-devops status` to see the models of the deployment.
+
+## `ID is in .chap-devops/models-manual.yaml and in the marketplace`
+
+```text
+warning: my_model is in `.chap-devops/models-manual.yaml` and in the marketplace (My Model); to use the marketplace entry, run `chap-devops models remove my_model`, then `chap-devops models enable my_model`
+```
+
+You added a model with `chap-devops models add`, and the marketplace listed a
+model with the same id after that. A model that is enabled keeps the source it
+was enabled from. Run the two commands in the message to change to the
+marketplace entry. The first one removes the local definition. It also disables
+the model if the model runs from that definition. The data volume stays.
 
 ## 401 from the Modeling App
 
 ```text
-{"detail": "Missing or invalid API token"}
+{"id": "authentication", "code": "TokenInvalid", "message": "The credential is not valid for this Chap.", "detail": "The credential is not valid for this Chap."}
 ```
+
+If the route sends no token, the code is `AuthenticationRequired` and the
+message is `` `GET /v1/...` needs a token. ``. chap-core v2.8.0 and older answer
+`{"detail": "Missing or invalid API token"}` in both cases.
 
 The token DHIS2's `chap` route is sending is not the one chap-core is
 enforcing, or the route sends none. `chap-devops dhis2 connect` finds out by asking
@@ -828,7 +857,7 @@ container log is printed under it and no model table: the registry is behind
 the same token, so whether a model registered cannot be read - and
 
 ```text
-chap-core   up   http://localhost:8700   v2.3.1   auth: on
+chap-core   up   http://localhost:8700   2.3.1   auth: on
 ```
 
 means `.env` and the running container agree, so the mismatch is in the client.
@@ -920,6 +949,9 @@ $ chap-devops models enable chapkit_rwanda_malaria_bym_model
 $ chap-devops up
 ```
 
+If you set the user with `--user`, `models enable` keeps it. Run
+`chap-devops models disable <id>` first; then `models enable` reads the image.
+
 The rendered overlay should then carry no `user:` line for a root image, and
 its `<service_id>-init` container should chown the volume to `0:0`. For an
 image that does drop to an account of its own - which Rwanda BYM 0.1.2 now
@@ -927,7 +959,7 @@ does, as `chapkit` - it carries that account's `uid:gid` instead, and the init
 container chowns to the same two numbers.
 `chap-devops models info <id>` shows what was recorded and where it came from, and
 `chap-devops doctor` has one `user <service>` line per enabled model that compares
-the two whenever the image's amd64 variant is pulled here.
+the two whenever the image is pulled here for the platform the overlay pins.
 
 `--user <uid>:<gid>` overrides the image, for the rare case where the image is
 wrong about itself. See
@@ -984,6 +1016,7 @@ generated password. `chap-devops doctor` says so:
 ```text
 warn  volumes   the database volume demo-1ab2c3_chap-db predates this deployment; if chap-core
                 cannot log in, it belongs to an earlier deployment with the same name
+                (volume 2026-10-06T12:04:31Z, deployment 2026-10-07T07:15:02Z)
       remove it with `chap-devops down --volumes` if this deployment's data can go, or keep both
       by giving one of them a name of its own
 ```
@@ -993,8 +1026,8 @@ happens only when two deployments record the same name; see
 [the compose project name](./concepts.md#the-compose-project-name).
 
 **`init --fresh-env`.** It rotates the PostgreSQL password on purpose, and the
-existing volume was created with the old one.
-
+existing volume was created with the old one. The old `.env` is in
+`.env.before-fresh-env`: copy its `POSTGRES_PASSWORD` back to keep the data.
 
 Either way: drop the volume and start over,
 
@@ -1015,14 +1048,21 @@ the [`.env` contract](./concepts.md#the-env-contract).
 
 ## `no matching manifest for linux/arm64`
 
-The marketplace images and chap-core are published for amd64 only. Every
-overlay `chap-devops` writes pins `platform: linux/amd64`, so an arm64 host such as
-Apple silicon pulls that variant and runs it under emulation instead of
-failing.
+The compose file of chap-core pins `platform: linux/amd64`, and most marketplace
+images are published for amd64 only. For these images, chap-devops writes the same
+pin, so an arm64 host such as Apple silicon runs them under emulation. A model
+that also has an arm64 build gets the platform of the host.
 
-Seeing this error means the pin is missing: a hand-edited overlay, or a compose
-file not written by `chap-devops`. Run `chap-devops sync` to render the overlays again, and
-check `chap-devops docker config` for the service that has no `platform`.
+If you see this error, the pin is missing: a person edited the overlay, or
+another tool wrote the compose file.
+
+1. Run `chap-devops sync` to render the overlays again.
+2. Run `chap-devops docker config`, and look for the chap-core or model service
+   that the message names.
+3. Make sure that this service has a `platform`.
+
+`ogs`, `s3` and `dhis2` have no `platform`, because their images have builds for
+both.
 
 ## Compose is older than 2.24.4
 
@@ -1074,8 +1114,8 @@ overlay is out of date: run `chap-devops sync`, then `chap-devops restart`.
 
 A deployment without chap-core asks each model's own `/health` on its host
 port. A model image can take a minute to start, so ask again first. If it stays,
-`chap-devops logs <service_id>` shows why the service did not come up. A model enabled
-with `--port none` has no host port to ask and is judged by its container alone.
+`chap-devops logs <service_id>` shows why the service did not come up. A model
+with no host port cannot be asked and is judged by its container alone.
 
 ## `App never became ready, skipping registration`
 
@@ -1222,14 +1262,14 @@ model was taken back out, so the `chap-devops run` the message names starts afre
 `chap-devops doctor` found volumes of deployments whose directory is gone. Nothing
 uses them and no chap-devops command would name them again, so they only take disk
 space. `chap-devops cleanup --dry-run` lists them, and `chap-devops cleanup` deletes them
-after asking. A deployment you moved rather than deleted counts as removed
-until a chap-devops command runs in its new directory; run `chap-devops sync` there first.
+after asking. A deployment you moved can count as removed until a chap-devops
+command runs in its new directory; run `chap-devops sync` there first.
 See [Cleaning up after removed deployments](./doctor.md#cleaning-up-after-removed-deployments).
 
-## `kept N deployments whose directory and its parent are missing, as on a disk that is not mounted`
+## `kept N deployments whose directory is missing, as on a disk that is not mounted`
 
 ```text
-warning: kept 2 deployments whose directory and its parent are missing, as on a disk that is not mounted; mount it, or see `chap-devops cleanup -v` for the list
+warning: kept 2 deployments whose directory is missing, as on a disk that is not mounted; mount it, or see `chap-devops cleanup -v` for the list
 ```
 
 `chap-devops cleanup` keeps the volumes of these deployments, because their
@@ -1405,7 +1445,8 @@ open_geo_service.storage.writer_lease.WriterLeaseHeld: server (pid 7 on a948ad68
 
 An earlier OGS held the lease and did not release it. This occurs when OGS
 did not stop normally, for example after a power loss, or when the store went
-away before OGS stopped. Make sure that no other OGS uses the same bucket or
+away before OGS stopped. It also occurs after a restore of a backup from
+chap-devops 0.128.0 or older. Make sure that no other OGS uses the same bucket or
 data folder. Then:
 
 1. Add `GEOSERVICE_TAKE_OVER_WRITER_LEASE=1` to `.env`.
@@ -1416,6 +1457,42 @@ Do not keep the line in `.env`: with it, two OGS processes can write to the same
 data at the same time.
 
 See [The object store](./components.md#the-object-store).
+
+## `this data_dir's records are not those server ... left` in `chap-devops logs ogs`
+
+`chap-devops update` moved OGS to a newer build, and OGS keeps its datasets in
+the object store. OGS then restarts again and again with:
+
+```text
+open_geo_service.storage.writer_lease.WriterLeaseHeld: this data_dir's records are not those server (pid 7 on 737f1c28fa7d, since ...) left when it released the writer lease; the takeover setting does not override this, in bucket ogs. ...
+```
+
+No data is lost. The newer build changed the state database of OGS, and the lease
+in the bucket still describes the old one. The build of December 2026 also uses a
+new name for each raster store, and OGS does not rename the stores in a bucket.
+
+1. Stop OGS:
+
+   ```sh
+   chap-devops docker run -- stop ogs
+   ```
+
+2. Rename the raster stores in the bucket, and delete the lease:
+
+   ```sh
+   chap-devops docker run -- run --rm s3-init '
+   rc alias set o http://s3:9000 "$S3_ACCESS_KEY" "$S3_SECRET_KEY" >/dev/null
+   for id in $(rc object list o/ogs/catalog/rasters/ | sed -n "s|.*rasters/\(.*\)/$|\1|p"); do
+     rc object move --recursive "o/ogs/catalog/rasters/$id/$id.icechunk/" "o/ogs/catalog/rasters/$id/data.icechunk/"
+   done
+   rc object remove o/ogs/writer.json'
+   ```
+
+3. Add `GEOSERVICE_TAKE_OVER_WRITER_LEASE=1` to `.env`.
+4. Run `chap-devops up --wait`.
+5. Delete the line from `.env`, and run `chap-devops up` again.
+
+`chap-devops status` then shows the number of datasets on the `ogs` line.
 
 ## `the DHIS2 database is half-built` from `chap-devops status`
 
@@ -1790,17 +1867,10 @@ where the compose file itself is out of date: a restart cannot fix that one and
 failed Modeling App was not installed: the App Hub publishes no version of Modeling that DHIS2 2.42.6 can run; install it from DHIS2's own App Management page
 ```
 
-**Upgrade `chap-devops`.** Up to and including 0.4.0 this sentence was wrong for every
-instance there is. The App Hub sends a version bound it has not set as an empty
-string rather than as an absent field, and `""` was read as a maximum: every
-published version looked capped below the instance, so every one was filtered
-out. `chap-devops` now treats a missing, empty, whitespace or unreadable bound as no
-bound, on both sides.
-
-If it appears on a current `chap-devops`, it is what it says: check the app's own page
-on [apps.dhis2.org](https://apps.dhis2.org) for a version that lists this
-instance's release under `minDhisVersion`. `chap-devops dhis2 apps -v` prints the
-version it resolved and the id it installed.
+The App Hub has no version of the app for the DHIS2 version of this instance.
+Look at the page of the app on [apps.dhis2.org](https://apps.dhis2.org) for a
+version that lists this release under `minDhisVersion`. `chap-devops dhis2 apps -v`
+prints the version it resolved and the id it installed.
 
 `POST /api/appHub/{versionId}` is idempotent, so installing from DHIS2's own App
 Management page in the meantime costs nothing: `chap-devops dhis2 apps` afterwards
@@ -1809,8 +1879,8 @@ reports the app as already installed rather than fighting it.
 ## `analytics may never have run on this deployment`
 
 ```text
-analytics  2026-06-16 09:51 (unconfirmed on a seeded database)
-missing: analytics may never have run on this deployment: a seeded database can carry the dump's timestamp, and no run has finished since DHIS2 started; run `chap-devops dhis2 analytics` to settle it
+analytics  2026-06-16 09:51 (unconfirmed)
+missing: analytics may never have run on this deployment: the time can come from a seed dump, and no run has finished since DHIS2 started; run `chap-devops dhis2 analytics` to settle it
 ```
 
 This is not an error, and it is not `chap-devops` saying the tables are missing. It is
@@ -1832,6 +1902,28 @@ Restarting DHIS2 empties the notifier `chap-devops` reads that from, so the line
 come back on a deployment where analytics really has been generated; running it
 again is idempotent and takes tens of seconds on demo data. See
 [What `show` can say about analytics](./dhis2.md#what-show-can-say-about-analytics-and-what-it-cannot).
+
+## `DHIS2 skipped 1 step that failed`
+
+```text
+warning: DHIS2 skipped 1 step that failed: could not create index in_x; `chap-devops logs dhis2` has the rest
+```
+
+The analytics run finished, and DHIS2 left out one step that failed. The text
+after the colon is the reason that DHIS2 gave. A skipped index makes some
+queries slow. Another skipped step, for example a resource table, can leave old
+data in the tables. Read the log, correct the cause, and run
+`chap-devops dhis2 analytics` again.
+
+## `DHIS2 recorded no new analytics success`
+
+```text
+warning: DHIS2 recorded no new analytics success, so the run may have been cancelled; `chap-devops logs dhis2` has the rest, and `chap-devops dhis2 analytics` starts a new one
+```
+
+The analytics job ended, but the time of the last analytics success in DHIS2
+is the same as before the run. A job that somebody cancels in DHIS2 ends this
+way. Run `chap-devops dhis2 analytics` again.
 
 ## The analytics tables are empty but the run reported success
 
@@ -2009,6 +2101,10 @@ takes only a verified version on that channel.
 - To run this version now, enable it with the `--version` in the message.
   The model is then pinned, and `chap-devops update` does not move it.
 
+For a model that is enabled, `chap-devops update` gives a warning in place of
+this error: `ID keeps vVERSION, because ...`. The model keeps its pin, and the
+rest of the update goes on.
+
 ## `ID has no verified version yet, so it has no stable channel`
 
 ```text
@@ -2027,7 +2123,7 @@ its `STABLE` version. See
 ## `version VERSION of ID has the image tag TAG, which is not sha- and the start of its commit`
 
 ```text
-error: version 1.0.2 of `chapkit_ewars_model` has the image tag latest, which is not `sha-` and the start of its commit, so the image can change after the review; pick another version with `--version`
+error: version 0.1.5 of `chapkit_simple_multistep_model` has the image tag latest, which is not `sha-` and the start of its commit, so the image can change after the review; pick another version with `--version`
 ```
 
 The marketplace entry pins the version to a tag that can move to other code.
@@ -2041,7 +2137,7 @@ chap-devops follows `chap-admin` and runs a marketplace version only from a
 ## `version VERSION of ID lists the image digest DIGEST, which is not sha256:<64 hex characters>`
 
 ```text
-error: version 1.0.0 of `chapkit_ewars_model` lists the image digest sha256:short, which is not sha256:<64 hex characters>; pick another version with `--version`
+error: version 0.1.5 of `chapkit_simple_multistep_model` lists the image digest sha256:short, which is not sha256:<64 hex characters>; pick another version with `--version`
 ```
 
 The marketplace entry lists an `image_digest` that Docker cannot pull. A digest
@@ -2109,10 +2205,35 @@ in its `.env`. Docker has no database volume under that name.
    to it in the `.env` of the old directory.
 3. Run `chap-devops init --adopt` again.
 
+## `.env is there already, and --adopt must write that file`
+
+```text
+error: /srv/chap-devops/.env is there already, and --adopt must write that file with the database password of the old deployment; move it away, or give a new directory
+```
+
+`chap-devops init --adopt` runs chap-core on the old database, so the new `.env`
+must have the old password. `init` does not write over a `.env` that is there.
+
+1. If you need the file, move it to another directory. If you do not need it,
+   remove it.
+2. Run `chap-devops init --adopt` again.
+3. Copy the lines that you need into the new `.env`. Do not copy the
+   `POSTGRES_*` lines.
+
+## `port PORT (needed by SERVICE) is also published by OTHER in this deployment`
+
+```text
+warning: port 8790 (needed by ogs) is also published by chap in this deployment, so `chap-devops up` cannot start both; run `chap-devops components enable ogs --port 8791`
+```
+
+Two services of this deployment have the same host port. `chap-devops doctor`
+fails its port line with the same text. Do what the message says, then run
+`chap-devops up`.
+
 ## `could not find the template of ID in chap-core, so nothing changed`
 
 ```text
-error: could not find the template of chapkit_simple_multistep_model in chap-core, so nothing changed: chap-core at http://localhost:8000 is not responding: io: Connection refused (os error 61); run `chap-devops status`; start chap-core with `chap-devops up`, or run it without --retire
+error: could not find the template of chapkit_simple_multistep_model in chap-core, so nothing changed: chap-core at http://localhost:8700 is not responding: io: Connection refused (os error 61); run `chap-devops status`; start chap-core with `chap-devops up`, or run it without --retire
 ```
 
 `chap-devops models disable --retire` and `chap-devops models remove` look up the
@@ -2281,7 +2402,7 @@ line to put the pin back.
 Every command reads `.chap-devops/` first, and this one stopped there:
 
 ```text
-error: `.chap-devops/models.yaml` gives chapkit_simple_multistep_model the compose file `/tmp/compose.x.yml`, which is not a file in this deployment's directory; chap-devops only writes `compose.<service>.yml` there; correct the entry by hand, or run `chap-devops init --force` to rebuild the state
+error: `.chap-devops/models.yaml` gives chapkit_simple_multistep_model the compose file `/tmp/compose.x.yml`, which is not a file in this deployment's directory; chap-devops only writes `compose.<service>.yml` there; correct the entry by hand
 ```
 
 chap-devops writes every compose file into the deployment directory itself, as
@@ -2289,17 +2410,55 @@ chap-devops writes every compose file into the deployment directory itself, as
 name. A name with a `/`, a `..` or a drive in it would have it write or delete
 a file somewhere else, so it is refused before anything uses it. The state was
 edited by hand or came from an archive changed after it was made. Put the
-plain name back (`compose.chapkit-simple-multistep-model.yml` for that model), or rebuild
-the state with `chap-devops init --force`. The same message names
-`.chap-devops/project.yaml` when the name is in its `compose_files` or
-`rendered_files` list.
+plain name back (`compose.chapkit-simple-multistep-model.yml` for that model).
+The same message names `.chap-devops/project.yaml` when the name is in its
+`compose_files` or `rendered_files` list.
 
-## `lists the project file ..., which is not inside a deployment directory`
+## `is missing, so the models of this deployment are not known`
 
-`chap-devops backup restore` refused the archive before restoring anything: its
-manifest names a file outside the project directory, such as `../.bashrc`.
-`chap-devops backup create` never writes such a path, so the archive was changed
-after it was made. Restore from another one.
+```text
+error: `.chap-devops/models.yaml` is missing, so the models of this deployment are not known; restore `.chap-devops/models.yaml` with `chap-devops backup restore ARCHIVE --files-only`, or, if it has no models, make an empty file with that name
+```
+
+`.chap-devops/models.yaml` and `.chap-devops/components.yaml` hold what the
+deployment runs, and chap-devops always writes both. When one is gone,
+`chap-devops sync`, `chap-devops up` and every other command that writes stop
+here. Without the file, they would remove the compose file of each model or
+component.
+
+1. If you have a backup, run the `chap-devops backup restore` command in the
+   message.
+2. If the deployment is in git, restore the file from there.
+3. If you have neither, make an empty file with that name. Then add each model
+   with `chap-devops models enable ID`, or each component with
+   `chap-devops components enable NAME`. The `compose.<service>.yml` files name
+   what the deployment had, so read them before you run a command that writes.
+
+## `lists the member ..., which chap-devops never writes`
+
+`chap-devops backup restore` refused the archive before restoring anything. The
+same message can name `the deployment file`, `the service id` or `the data
+directory`. The manifest of the archive names a file outside the project
+directory, such as `../.bashrc`, or a database dump or data volume under a name
+that `chap-devops backup create` does not use. Such a name could run a program or
+overwrite a file on this machine. Restore from another archive.
+
+## `chap-devops cannot tell which services run, so nothing was changed`
+
+`chap-devops backup restore` asked `docker compose ps` which services run, and
+Docker did not answer. The end of the message says why. chap-devops does not empty
+a volume when a service can be using it.
+
+1. If Docker does not run, start Docker.
+2. If a compose file is missing, run `chap-devops sync`.
+3. Run the restore again.
+
+## `the restore did not finish: restored ...`
+
+A step of `chap-devops backup restore` failed after the first change. The line
+names what is restored, what can be half-written and which services do not run;
+the `caused by` lines give the reason. Fix the cause, then run the restore
+again. See [When the restore does not finish](./backup.md#when-the-restore-does-not-finish).
 
 ## ``runs in docker (`docker_env` in its MLproject), and the container has no docker socket``
 
@@ -2340,18 +2499,23 @@ itself. Run it again with `--image worker`.
 
 ## `FileNotFoundError: [Errno 2] No such file or directory` from `chap-devops chap`
 
-chap writes an output file into a directory that does not exist. chap does
-not make directories, with or without chap-devops. Make the directory first
-(`mkdir -p out`), then run the command again. A path outside the current
-directory is mounted from its nearest existing parent, so it has the same
-rule.
+chap cannot find an input file. Make sure that the CSV and the GeoJSON with the
+same name are there, then run the command again. chap-devops makes the directory
+of `--output-file` and `--out-file`. If chap writes to another path in a
+directory that does not exist, make that directory first.
 
-## `--offline needs a ghcr.io/dhis2-chap/chap-core image on this machine`
+## `--offline needs a chap-core or chap-worker image on this machine`
 
 Outside a deployment, `chap-devops chap` asks GitHub for the newest chap-core
 release. Under `--offline` it uses the newest image of that kind on this
 machine instead, and there is none. Run the command once without `--offline`,
 or give a tag that is on this machine with `--tag`.
+
+## `--offline pulls nothing, and this docker does not have ...`
+
+`chap-devops chap` or `chap-devops chapkit` needs the image that the message
+names, of chap, of chapkit or of the model. Run the command once without
+`--offline`. After that, the image is on this machine.
 
 ## `chap exited with status N; its own message is above`
 
@@ -2388,9 +2552,10 @@ Run the command again with a longer `--timeout`. The message names the
 
 ## `` `http://localhost:...` is this machine, and in the container `localhost` is the container itself ``
 
-`chap-devops chap` got a model URL on `localhost` (or `127.0.0.1`). That is the URL
+`chap-devops chap` got a model URL on `localhost` (or `127.0.0.1`), or
+`chap-devops chapkit` got such a `--url`. That is the URL
 `chap-devops ps` shows, and it works from your machine. chap runs in a container,
-where `localhost` is the container, so the URL reaches nothing. When chap-devops
+where `localhost` is the container, so the URL reaches nothing. When `chap-devops chap`
 knows which model has that port, the message gives its service URL, for
 example `http://auto-arima-chapkit:8000`. Else it gives the same port at
 `host.docker.internal`, the name of this machine in the container. That is

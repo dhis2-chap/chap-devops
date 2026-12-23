@@ -41,7 +41,7 @@ install: release ## Install bin/chap-devops and its short form cdx into PREFIX/b
 	@if [ -e $(PREFIX)/bin/cdx ] && [ "$$(readlink $(PREFIX)/bin/cdx)" != "chap-devops" ]; then echo "installed $(PREFIX)/bin/chap-devops; $(PREFIX)/bin/cdx is another program, so it was left alone"; else ln -sf chap-devops $(PREFIX)/bin/cdx && echo "installed $(PREFIX)/bin/chap-devops, and $(PREFIX)/bin/cdx as its short form"; fi
 vendor: ## Refresh the embedded marketplace snapshot in vendor/marketplace/
 	scripts/vendor-marketplace.sh
-e2e: build ## Run OCS, chap-core, DHIS2 and the models for real (TAGS="latest master")
+e2e: build ## Run OGS, chap-core, DHIS2 and the models for real (TAGS="latest master")
 	scripts/e2e.sh $(if $(TAGS),--tags "$(TAGS)",)
 docs-reference: ## Regenerate docs/reference.md from the CLI help texts
 	$(CARGO) run -q -- docs-markdown > docs/reference.md

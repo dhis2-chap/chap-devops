@@ -147,3 +147,24 @@ fn up_checks_the_port_a_running_service_is_moved_to() {
     assert!(!text.contains(&format!("port {api} ")), "{text}");
     drop(listener);
 }
+
+/// Two services of one deployment on one port can never both start, so `up`
+/// refuses before docker does, and names both services.
+#[test]
+fn up_refuses_two_services_on_one_port() {
+    let sandbox = Sandbox::new();
+    let port = free_port().to_string();
+    sandbox
+        .init(&["--models", "none", "--api-port", &port, "--with", "ogs"])
+        .args(["--ogs-port", &port])
+        .assert()
+        .success();
+    let (_fake, bin) = docker_up_in("none");
+    chap_with_docker(&sandbox, &sandbox.project(), &bin, &["up"])
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains(format!(
+            "port {port} (needed by ogs) is also published by chap in this deployment, so \
+             `chap-devops up` cannot start both; "
+        )));
+}

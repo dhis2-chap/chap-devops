@@ -178,11 +178,13 @@ pub fn feature_collection(
     collection
 }
 
-/// `crps 20.0  mae 29.0  rmse 34.9` from chap-core's `aggregateMetrics`.
+/// `crps 20.0  mae 29.0  rmse 34.9` from chap-core's `aggregateMetrics`, or
+/// `None` when none of these is a number: chap-core writes `null` for a score
+/// that it could not compute.
 ///
 /// Only [`METRICS`], because a row is read at a glance and chap-core reports
 /// fourteen scores; `--json` hands back all of them.
-pub fn metrics_cell(metrics: &serde_json::Value) -> String {
+pub fn metrics_cell(metrics: &serde_json::Value) -> Option<String> {
     let parts: Vec<String> = METRICS
         .iter()
         .filter_map(|name| {
@@ -190,8 +192,5 @@ pub fn metrics_cell(metrics: &serde_json::Value) -> String {
             Some(format!("{name} {value:.1}"))
         })
         .collect();
-    if parts.is_empty() {
-        return "no scores reported".to_string();
-    }
-    parts.join("  ")
+    (!parts.is_empty()).then(|| parts.join("  "))
 }

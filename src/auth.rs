@@ -40,7 +40,9 @@ pub const MIN_TOKEN_LENGTH: usize = 32;
 /// the container healthcheck calls the first two with no headers at all, and
 /// the third is how a client discovers that a token is required.
 ///
-/// Everything else needs one, `/v2/services` and `/docs` included.
+/// Everything else needs one, `/v2/services` included. Not in this list: the
+/// API reference (`/docs`, `/redoc`, `/openapi.json`), which chap-core v2.4.0
+/// and later serve without a token.
 pub const OPEN_PATHS: &[&str] = &["/health", "/health/ready", "/system/info"];
 
 /// Comment `chap-devops auth enable` writes above secrets that had no line of their

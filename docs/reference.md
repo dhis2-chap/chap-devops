@@ -1,7 +1,8 @@
 # Command reference
 
 Generated from the `--help` texts by `make docs-reference`; edit
-`src/cli.rs` and run that target rather than editing this file.
+`src/cli.rs` and `src/cli/*.rs`, and run that target rather than editing this
+file.
 
 Every command accepts the options listed under [chap-devops](#chap-devops), `--json`
 included. The registry options (`--registry-url`, `--offline`, `--cache-dir`)
@@ -28,7 +29,7 @@ Usage: chap-devops [OPTIONS] <COMMAND>
 | `--offline` | Never touch the network; use what is cached or on this machine. |
 | `--cache-dir <DIR>` | Cache directory: the registry snapshot and the self-update downloads. |
 
-Subcommands: [`chap-devops init`](#chap-devops-init), [`chap-devops components`](#chap-devops-components), [`chap-devops models`](#chap-devops-models), [`chap-devops registry`](#chap-devops-registry), [`chap-devops sync`](#chap-devops-sync), [`chap-devops update`](#chap-devops-update), [`chap-devops auth`](#chap-devops-auth), [`chap-devops dhis2`](#chap-devops-dhis2), [`chap-devops up`](#chap-devops-up), [`chap-devops down`](#chap-devops-down), [`chap-devops restart`](#chap-devops-restart), [`chap-devops status`](#chap-devops-status), [`chap-devops logs`](#chap-devops-logs), [`chap-devops open`](#chap-devops-open), [`chap-devops ui`](#chap-devops-ui), [`chap-devops run`](#chap-devops-run), [`chap-devops ps`](#chap-devops-ps), [`chap-devops stop`](#chap-devops-stop), [`chap-devops jobs`](#chap-devops-jobs), [`chap-devops api`](#chap-devops-api), [`chap-devops bench`](#chap-devops-bench), [`chap-devops chap`](#chap-devops-chap), [`chap-devops chapkit`](#chap-devops-chapkit), [`chap-devops backup`](#chap-devops-backup), [`chap-devops doctor`](#chap-devops-doctor), [`chap-devops docker`](#chap-devops-docker), [`chap-devops top`](#chap-devops-top), [`chap-devops cleanup`](#chap-devops-cleanup), [`chap-devops self`](#chap-devops-self), [`chap-devops completions`](#chap-devops-completions)
+Subcommands: [`chap-devops init`](#chap-devops-init), [`chap-devops components`](#chap-devops-components), [`chap-devops models`](#chap-devops-models), [`chap-devops registry`](#chap-devops-registry), [`chap-devops sync`](#chap-devops-sync), [`chap-devops update`](#chap-devops-update), [`chap-devops auth`](#chap-devops-auth), [`chap-devops dhis2`](#chap-devops-dhis2), [`chap-devops up`](#chap-devops-up), [`chap-devops down`](#chap-devops-down), [`chap-devops restart`](#chap-devops-restart), [`chap-devops status`](#chap-devops-status), [`chap-devops logs`](#chap-devops-logs), [`chap-devops open`](#chap-devops-open), [`chap-devops run`](#chap-devops-run), [`chap-devops ps`](#chap-devops-ps), [`chap-devops stop`](#chap-devops-stop), [`chap-devops jobs`](#chap-devops-jobs), [`chap-devops api`](#chap-devops-api), [`chap-devops bench`](#chap-devops-bench), [`chap-devops chap`](#chap-devops-chap), [`chap-devops chapkit`](#chap-devops-chapkit), [`chap-devops backup`](#chap-devops-backup), [`chap-devops doctor`](#chap-devops-doctor), [`chap-devops docker`](#chap-devops-docker), [`chap-devops top`](#chap-devops-top), [`chap-devops cleanup`](#chap-devops-cleanup), [`chap-devops self`](#chap-devops-self), [`chap-devops completions`](#chap-devops-completions)
 
 ## chap-devops init
 
@@ -43,9 +44,9 @@ Usage: chap-devops init [OPTIONS] [DIR]
 | `<DIR>` | Directory to create. Default: `.`. |
 | `--models <SPEC>` | Models to enable: none, all, or a list of ids. Default: `none`. |
 | `--interactive` | Select the models in the terminal UI instead of with --models. |
-| `--chap-tag <TAG>` | chap-core image tag: latest, master, dev or vX.Y.Z. Default: `latest`. |
+| `--chap-tag <TAG>` | chap-core image tag: latest, master or vX.Y.Z (default: latest). |
 | `--force` | Overwrite an existing deployment in the target directory. |
-| `--api-port <PORT>` | Host port to publish chap-core's API on. Default: `8700`. |
+| `--api-port <PORT>` | Host port to publish chap-core's API on (default: 8700). |
 | `--port-base <PORT>` | Lowest host port a model may be published on. Default: `5001`. |
 | `--api-token <TOKEN>` | Protect the API with a token (generated when no value is given). |
 | `--no-env` | Do not write a .env file. |
@@ -133,10 +134,10 @@ Registry options: `--registry-url <URL>`, `--offline`, `--cache-dir <DIR>` (see 
 
 ## chap-devops models
 
-Browse and manage marketplace models.
+Browse and manage models, in a terminal UI or by command.
 
 ```text
-Usage: chap-devops models [OPTIONS] <COMMAND>
+Usage: chap-devops models [OPTIONS] [COMMAND]
 ```
 
 Registry options: `--registry-url <URL>`, `--offline`, `--cache-dir <DIR>` (see [chap-devops](#chap-devops)).
@@ -225,6 +226,8 @@ Usage: chap-devops models configs [OPTIONS] [ID]
 | --- | --- |
 | `<ID>` | Marketplace id or service id; all enabled models when none is given. |
 | `--all` | Show the archived configured models too. |
+
+Registry options: `--registry-url <URL>`, `--offline`, `--cache-dir <DIR>` (see [chap-devops](#chap-devops)).
 
 Subcommands: [`chap-devops models configs list`](#chap-devops-models-configs-list), [`chap-devops models configs add`](#chap-devops-models-configs-add), [`chap-devops models configs update`](#chap-devops-models-configs-update), [`chap-devops models configs archive`](#chap-devops-models-configs-archive), [`chap-devops models configs export`](#chap-devops-models-configs-export), [`chap-devops models configs sync`](#chap-devops-models-configs-sync)
 
@@ -517,7 +520,7 @@ Usage: chap-devops update [OPTIONS]
 | --- | --- |
 | `--dry-run` | Show what would change: no pull, and nothing written. |
 | `--pin-chap-core` | Pin a moving chap-core tag to the newest release. |
-| `--chap-tag <TAG>` | Move chap-core to this tag: vX.Y.Z, latest, master or dev. |
+| `--chap-tag <TAG>` | Move chap-core to this tag: vX.Y.Z, latest or master. |
 | `--list-tags` | List the chap-core tags you can move to, newest first. |
 | `--yes` | Answer yes to the confirmation a backwards move asks for. |
 
@@ -774,16 +777,6 @@ Usage: chap-devops open [OPTIONS] [NAME]
 | `<NAME>` | Component to open (chap-core, ogs, dhis2), or an enabled model's id. |
 | `--no-browser` | Print the address instead of opening a browser. |
 
-## chap-devops ui
-
-Open the terminal UI: marketplace models and components.
-
-```text
-Usage: chap-devops ui [OPTIONS]
-```
-
-Registry options: `--registry-url <URL>`, `--offline`, `--cache-dir <DIR>` (see [chap-devops](#chap-devops)).
-
 ## chap-devops run
 
 Start one model and print where it answers.
@@ -1032,6 +1025,8 @@ Usage: chap-devops chapkit [OPTIONS] [CHAPKIT_ARGS]...
 | `--tag <TAG>` | chap-core image tag; the deployment's tag or the newest release if omitted. |
 | `--image <IMAGE>` | Image for `mlproject run`, a short name or a name; alone, lists them. |
 | `<CHAPKIT_ARGS>...` | Arguments for chapkit, such as `mlproject migrate DIR`. |
+
+Registry options: `--offline` (see [chap-devops](#chap-devops)).
 
 ## chap-devops backup
 

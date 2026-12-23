@@ -136,12 +136,15 @@ fn collect_under(dir: &Path, prefix: &str, out: &mut Vec<String>) -> Result<()> 
 }
 
 /// Whether an archive-style `a/b/c` path stays inside the directory it is
-/// joined to: no empty, `.` or `..` part, no leading `/`, no backslash or
-/// drive. A manifest is read from the archive, so its paths are only as
-/// trustworthy as the file, and [`join_relative`] would follow a `..` out.
+/// joined to: no empty, `.` or `..` part, no leading `/`, and on Windows no
+/// backslash or drive. Elsewhere these two are characters like any other, as
+/// in `2024-01-01T00:00.csv`. A manifest is read from the archive, so its
+/// paths are only as trustworthy as the file, and [`join_relative`] would
+/// follow a `..` out.
 pub fn is_contained_relative(rel: &str) -> bool {
     !rel.is_empty()
-        && !rel.contains(['\\', ':', '\0'])
+        && !rel.contains('\0')
+        && !(cfg!(windows) && rel.contains(['\\', ':']))
         && rel
             .split('/')
             .all(|part| !part.is_empty() && part != "." && part != "..")
@@ -150,9 +153,11 @@ pub fn is_contained_relative(rel: &str) -> bool {
 /// Refuse an archive whose manifest names a path or a name that chap-devops
 /// never writes, before a restore touches anything.
 ///
-/// The member paths become paths in the stage, and a model's data directory
-/// goes into the `sh -c` of its init container. So every one of them must be
-/// a plain relative path, a plain service id, or a plain absolute directory.
+/// A member path goes to `tar` and becomes a path in the stage, and a model's
+/// data directory goes into the `sh -c` of its init container. So a member
+/// must have exactly the name that `chap-devops backup create` gives it, a
+/// deployment file must be a plain relative path, and a model must have a
+/// plain service id and a plain absolute directory.
 pub fn check_manifest_files(manifest: &Manifest, archive: &Path) -> Result<()> {
     let refuse = |what: &str, value: &str| {
         Err(anyhow::anyhow!(
@@ -170,16 +175,16 @@ pub fn check_manifest_files(manifest: &Manifest, archive: &Path) -> Result<()> {
     {
         return refuse("the deployment file", rel);
     }
-    let members = manifest
-        .database
-        .iter()
-        .map(|db| Some(&db.path))
-        .chain(manifest.models.iter().map(|m| m.path.as_ref()))
-        .chain(manifest.components.iter().map(|c| c.path.as_ref()))
-        .flatten();
-    for member in members {
-        if !is_contained_relative(member) {
-            return refuse("the member", member);
+    if let Some(db) = &manifest.database
+        && db.path != super::DB_MEMBER
+    {
+        return refuse("the member", &db.path);
+    }
+    for part in &manifest.components {
+        if let Some(path) = &part.path
+            && !is_member_of_volume(path, &part.volume)
+        {
+            return refuse("the member", path);
         }
     }
     for model in &manifest.models {
@@ -191,6 +196,11 @@ pub fn check_manifest_files(manifest: &Manifest, archive: &Path) -> Result<()> {
         if !plain {
             return refuse("the service id", &model.service_id);
         }
+        if let Some(path) = &model.path
+            && *path != super::model_member(&model.service_id)
+        {
+            return refuse("the member", path);
+        }
         if crate::compose::apply::check_data_dir(&model.data_dir).is_err() {
             return refuse("the data directory", &model.data_dir);
         }
@@ -198,8 +208,20 @@ pub fn check_manifest_files(manifest: &Manifest, archive: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Refuse a file in the unpacked archive that is not a plain file, or that is
-/// reached through a symbolic link. `tar` unpacks a link as a link, and a copy
+/// Whether `path` is the name a backup gives the data of the component volume
+/// `volume`: its tar, or the dump of the DHIS2 database.
+fn is_member_of_volume(path: &str, volume: &str) -> bool {
+    let known = super::COMPONENT_VOLUMES
+        .iter()
+        .find(|part| part.volume == volume);
+    known.is_some_and(|part| {
+        path == super::component_member(part.member)
+            || (volume == crate::compose::render::DHIS2_DB_VOLUME && super::is_dhis2_db_dump(path))
+    })
+}
+
+/// Refuse a file that the unpacked archive does not have, that is not a plain
+/// file, or that is reached through a symbolic link. `tar` unpacks a link as a link, and a copy
 /// through it would put a file from elsewhere on this machine into the
 /// deployment. `chap-devops backup create` copies files, never links.
 pub fn check_unpacked_file(from: &Path, rel: &str, archive: &Path) -> Result<()> {
@@ -218,8 +240,14 @@ pub fn check_unpacked_file(from: &Path, rel: &str, archive: &Path) -> Result<()>
     let parts: Vec<&str> = rel.split('/').collect();
     for (i, part) in parts.iter().enumerate() {
         path.push(part);
-        let meta = std::fs::symlink_metadata(&path)
-            .map_err(|e| anyhow::anyhow!("reading {}: {e}", path.display()))?;
+        let meta = std::fs::symlink_metadata(&path).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => anyhow::anyhow!(
+                "{} does not hold `{rel}`, which its manifest lists, so the archive is not \
+                 complete; restore from another one",
+                archive.display()
+            ),
+            _ => anyhow::anyhow!("reading {}: {e}", path.display()),
+        })?;
         let last = i + 1 == parts.len();
         let plain = match last {
             true => meta.file_type().is_file(),
@@ -275,8 +303,8 @@ pub fn join_relative(root: &Path, rel: &str) -> PathBuf {
 /// `/tmp` (often a small tmpfs) and makes the final rename cheap.
 ///
 /// Each stage holds a lock on `<dir>.lock` beside it for as long as it lives.
-/// A run that was killed cannot remove its stage, so the next stage removes
-/// every stage of the same kind whose lock nobody holds.
+/// A run that was killed cannot remove its stage, so the next stage, of a
+/// backup or of a restore, removes every stage whose lock nobody holds.
 #[derive(Debug)]
 pub struct Stage {
     pub dir: PathBuf,
@@ -302,7 +330,7 @@ impl Stage {
             .map_err(|e| anyhow::anyhow!("creating {}: {e}", lock_path.display()))?;
         lock.try_lock()
             .map_err(|e| anyhow::anyhow!("locking {}: {e}", lock_path.display()))?;
-        remove_stale_stages(&tmp, prefix, &dir);
+        remove_stale_stages(&tmp, &dir);
         // A crashed earlier run with the same pid may have left one behind.
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir)
@@ -362,18 +390,16 @@ fn lock_path(dir: &Path) -> PathBuf {
     dir.with_file_name(format!("{name}.lock"))
 }
 
-/// Remove the `<prefix>-*` stages in `tmp` that no running chap-devops holds:
-/// the ones a run left behind when it was killed. Best-effort, and never
-/// `keep`, the stage being made.
-fn remove_stale_stages(tmp: &Path, prefix: &str, keep: &Path) {
+/// Remove the stages in `tmp` that no running chap-devops holds: the ones a run
+/// left behind when it was killed. Best-effort, and never `keep`, the stage
+/// being made.
+fn remove_stale_stages(tmp: &Path, keep: &Path) {
     let Ok(entries) = std::fs::read_dir(tmp) else {
         return;
     };
-    let start = format!("{prefix}-");
     for entry in entries.flatten() {
         let path = entry.path();
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if path == keep || !name.starts_with(&start) || !path.is_dir() {
+        if path == keep || !path.is_dir() {
             continue;
         }
         let lock = lock_path(&path);

@@ -2,7 +2,7 @@
 //! configuration hashes and logs, and the other compose projects on this
 //! machine.
 
-use super::{compose_capture, docker_capture, ps_entries};
+use super::{compose_capture, compose_query, docker_capture, ps_entries};
 use crate::project::Project;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -107,20 +107,18 @@ pub fn parse_config_hashes(text: &str) -> BTreeMap<String, String> {
 /// that are quoted back. Best-effort: `None` when docker could not be asked.
 pub fn service_logs(project: &Project, service: &str, tail: usize) -> Option<String> {
     let tail = tail.to_string();
-    compose_capture(
+    let plain = ["logs", "--tail", &tail, "--no-color"];
+    match compose_query(
         project,
-        &[
-            "logs",
-            "--tail",
-            &tail,
-            "--no-color",
-            "--no-log-prefix",
-            service,
-        ],
-    )
-    // `--no-log-prefix` arrived in compose 2.x but not in every 2.x; a
-    // compose that rejects it still answers the same question without it.
-    .or_else(|| compose_capture(project, &["logs", "--tail", &tail, "--no-color", service]))
+        &[&plain[..], &["--no-log-prefix", service]].concat(),
+    ) {
+        Ok(logs) => Some(logs),
+        // A second question to a docker that is silent only waits again.
+        Err(failure) if failure.timed_out => None,
+        // `--no-log-prefix` arrived in compose 2.x but not in every 2.x; a
+        // compose that rejects it still answers the same question without it.
+        Err(_) => compose_capture(project, &[&plain[..], &[service]].concat()),
+    }
 }
 
 /// The comment on the database of the DHIS2 component, which is the mark a

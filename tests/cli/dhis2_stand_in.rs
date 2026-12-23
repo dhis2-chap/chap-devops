@@ -156,6 +156,12 @@ pub(crate) struct Dhis2State {
     /// A run that DHIS2 accepted and has not started: it is in the job list
     /// and not yet in the notifier.
     pub(crate) analytics_queued: bool,
+    /// What the notifier says about the run that was asked for, in place of
+    /// [`dhis2_finished_job`].
+    pub(crate) analytics_job: Option<Json>,
+    /// DHIS2 records no success for the run that was asked for, as when it
+    /// was cancelled.
+    pub(crate) analytics_unrecorded: bool,
     /// A `lastAnalyticsTableSuccess` that came with the seed dump: the setting
     /// is a database row, so a restored deployment inherits it while its
     /// notifier - which lives in the process - stays empty.
@@ -467,7 +473,7 @@ pub(crate) fn dhis2_answer(
         if state.inherited_analytics {
             info["lastAnalyticsTableSuccess"] = serde_json::json!("2026-06-16T07:51:00.093");
         }
-        if state.analytics_started {
+        if state.analytics_started && !state.analytics_unrecorded {
             info["lastAnalyticsTableSuccess"] = serde_json::json!("2026-09-25T10:01:00.000");
         }
         return (200, info.to_string());
@@ -634,7 +640,10 @@ pub(crate) fn dhis2_answer(
         // A run that was already going finishes on the first poll, so the test
         // asserts the adoption rather than the sleeping.
         return match job {
-            "job-0" | "job-1" | "job-q" => (200, dhis2_finished_job().to_string()),
+            "job-0" | "job-1" | "job-q" => {
+                let job = state.analytics_job.clone();
+                (200, job.unwrap_or_else(dhis2_finished_job).to_string())
+            }
             _ => (200, "[]".to_string()),
         };
     }

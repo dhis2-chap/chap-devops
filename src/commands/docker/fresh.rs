@@ -14,10 +14,14 @@
 use crate::commands::Ctx;
 use crate::components::Component;
 use crate::docker::Container;
+use crate::error::Result;
 use crate::project::{ComposeSource, Project};
 
 /// The compose services that run the chap-core images.
 pub(super) const CHAP_CORE_SERVICES: [&str; 2] = ["chap", "worker"];
+
+/// The volume of chap-core's database, as its `compose.ghcr.yml` names it.
+const CHAP_DB_VOLUME: &str = "chap-db";
 
 /// The services of one image tag to pull before this `up`.
 #[derive(Debug, PartialEq, Eq)]
@@ -28,10 +32,13 @@ pub(super) struct Pull {
 
 /// What to pull before this `up`; nothing under `--offline`.
 ///
-/// `new_dhis2_db` is whether the DHIS2 database does not exist yet.
+/// `new_chap_db` and `new_dhis2_db` are whether the database of that component
+/// does not exist yet. The containers alone do not say it: a `down` removes
+/// them, and the `up` after it is not a first start.
 pub(super) fn pulls(
     project: &Project,
     before: &[Container],
+    new_chap_db: bool,
     new_dhis2_db: bool,
     offline: bool,
 ) -> Vec<Pull> {
@@ -39,7 +46,7 @@ pub(super) fn pulls(
         return Vec::new();
     }
     let mut out = Vec::new();
-    if chap_core_is_new(project, before) {
+    if new_chap_db && chap_core_is_new(project, before) {
         out.push(Pull {
             services: CHAP_CORE_SERVICES.iter().map(|s| s.to_string()).collect(),
             tag: project.state.chap_image_tag.clone(),
@@ -82,14 +89,45 @@ pub(super) fn pull_args(services: &[String]) -> Vec<String> {
     args
 }
 
-/// Pull the images of the first start on a moving tag; see the module docs. A
-/// failed pull is a warning: the images on this machine still run.
-pub(super) fn pull_first(ctx: &Ctx, project: &Project, before: &[Container]) {
-    let new_dhis2_db = project.state.components.is_enabled(Component::Dhis2)
+/// Whether the DHIS2 database does not exist yet, so that this start creates
+/// it. `false` when docker could not be asked.
+pub(super) fn dhis2_db_is_new(project: &Project) -> bool {
+    project.state.components.is_enabled(Component::Dhis2)
         && project
             .prefixed_volume(crate::compose::render::DHIS2_DB_VOLUME)
-            .is_some_and(|volume| !crate::docker::volume_exists(&volume));
-    for Pull { services, tag } in pulls(project, before, new_dhis2_db, ctx.registry.offline) {
+            .is_some_and(|volume| crate::docker::volume_found(&volume) == Some(false))
+}
+
+/// Record what the DHIS2 database that this start creates is made from. The
+/// seed applies once, so the settings can say something else later. `locked` is
+/// whether this command holds the state lock already.
+pub(super) fn record_dhis2_db(project: &mut Project, locked: bool) -> Result<()> {
+    let record = Some(project.state.components.new_dhis2_database());
+    if project.state.components.dhis2.database == record {
+        return Ok(());
+    }
+    if locked {
+        project.state.components.dhis2.database = record;
+        return project.save();
+    }
+    project.update_saved(|state| state.components.dhis2.database = record.clone())
+}
+
+/// Pull the images of the first start on a moving tag; see the module docs. A
+/// failed pull is a warning: the images on this machine still run.
+pub(super) fn pull_first(ctx: &Ctx, project: &Project, before: &[Container], new_dhis2_db: bool) {
+    let new_chap_db = project.state.components.is_enabled(Component::ChapCore)
+        && project
+            .prefixed_volume(CHAP_DB_VOLUME)
+            .is_some_and(|volume| crate::docker::volume_found(&volume) == Some(false));
+    let first = pulls(
+        project,
+        before,
+        new_chap_db,
+        new_dhis2_db,
+        ctx.registry.offline,
+    );
+    for Pull { services, tag } in first {
         let names = services.join(", ");
         match crate::docker::run_compose(project, &pull_args(&services)) {
             Ok(0) => super::note(

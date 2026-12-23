@@ -5,17 +5,36 @@ use super::RestoreReport;
 use crate::backup::{self, ENV_BACKUP_FILE, FILES_MEMBER, RestorePlan, Stage};
 use crate::cli::RestoreArgs;
 use crate::commands::Ctx;
-use crate::components::COMPONENTS_FILE;
+use crate::components::{COMPONENTS_FILE, Component};
 use crate::compose::sync;
 use crate::error::Result;
-use crate::output;
 use crate::project::{
     CHAP_DEVOPS_DIR, ENV_FILE, MANUAL_MODELS_FILE, MODELS_FILE, PROJECT_FILE, Project,
 };
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-/// Unpack `files/` over the project directory, then re-render the compose
-/// files from the `.chap-devops/` that just arrived.
+/// Unpack `files/` into the stage, and make sure that every file of the plan
+/// is in it as a plain file.
+///
+/// Before any service stops or any file lands: a link in the archive is
+/// refused whole, and so is an archive without a file its manifest lists. The
+/// unpacked files are looked at and not the names `tar -t` prints, because tar
+/// prints a name such as `bål.csv` in a form of its own.
+pub(super) fn unpack_files(archive: &Path, stage: &Stage, plan: &RestorePlan) -> Result<PathBuf> {
+    let unpacked = stage.dir.join("unpacked");
+    let from = unpacked.join(FILES_MEMBER);
+    backup::tar_extract_into(archive, &unpacked, &[FILES_MEMBER.to_string()])
+        .and_then(|()| {
+            plan.files
+                .iter()
+                .try_for_each(|rel| backup::check_unpacked_file(&from, rel, archive))
+        })
+        .map_err(|e| e.context("the restore did not start, and nothing was changed"))?;
+    Ok(from)
+}
+
+/// Copy the unpacked files in `from` over the project directory, then
+/// re-render the compose files from the `.chap-devops/` that just arrived.
 ///
 /// Returns the deployment as it now is, which is what every later step has to
 /// work from: the `-f` list, the enabled components and the database
@@ -23,31 +42,18 @@ use std::path::Path;
 pub(super) fn restore_files(
     ctx: &Ctx,
     project: &Project,
-    archive: &Path,
-    stage: &Stage,
+    from: &Path,
     args: &RestoreArgs,
     report: &mut RestoreReport,
 ) -> Result<Project> {
-    let unpacked = stage.dir.join("unpacked");
-    backup::tar_extract_into(archive, &unpacked, &[FILES_MEMBER.to_string()])?;
-    let from = unpacked.join(FILES_MEMBER);
-    // Before any file is read or lands: a link in the archive is refused
-    // whole, so the restore never stops half-way on one.
-    for rel in &report.plan.files {
-        backup::check_unpacked_file(&from, rel, archive)?;
-    }
-
     // The operator's secrets are the one thing here that cannot be rebuilt, so
     // a different .env is kept beside the new one rather than dropped.
-    let current = std::fs::read(project.dir.join(ENV_FILE)).ok();
-    let incoming = std::fs::read(from.join(ENV_FILE)).ok();
-    if backup::keep_env_copy(current.as_deref(), incoming.as_deref()) {
-        let kept = project.dir.join(ENV_BACKUP_FILE);
-        crate::dotenv::write(
-            &kept,
-            &String::from_utf8_lossy(current.as_deref().unwrap_or_default()),
-        )?;
-        report.env_backup = Some(ENV_BACKUP_FILE.to_string());
+    let current = read_env(&project.dir.join(ENV_FILE))?;
+    let incoming = read_env(&from.join(ENV_FILE))?;
+    if let Some(body) = &current
+        && backup::keep_env_copy(Some(body), incoming.as_deref())
+    {
+        report.env_backup = Some(keep_env(&project.dir, body)?);
     }
 
     // The name this deployment runs under is written into the arriving
@@ -57,15 +63,7 @@ pub(super) fn restore_files(
     let archived_name = std::fs::read_to_string(from.join(CHAP_DEVOPS_DIR).join(PROJECT_FILE))
         .ok()
         .and_then(|body| backup::archived_compose_project(&body));
-    stage_identity(&from, &project.state.compose_project, args.adopt_identity)?;
-
-    for rel in &report.plan.files {
-        backup::copy_file(&from, &project.dir, rel)?;
-        report.files.push(rel.clone());
-    }
-    // Copied with the mode it had in the archive; closed to its owner again.
-    crate::dotenv::protect(&project.dir.join(ENV_FILE));
-    report.removed_state = remove_state_not_in(&project.dir, &report.plan.files)?;
+    stage_identity(from, &project.state.compose_project, args.adopt_identity)?;
 
     // A database's credentials live in its volume as well as in `.env`, and a
     // restore that keeps the volume has to keep the `.env` half with it:
@@ -79,23 +77,60 @@ pub(super) fn restore_files(
     // role, so its password stays this deployment's. Its rows were encrypted
     // with the archive's key, so `DHIS2_ENCRYPTION_PASSWORD` comes from the
     // archive.
+    let adopting = args.adopt_identity
+        && archived_identity_differs(&project.state.compose_project, &report.plan);
+    let dhis2_db = dhis2_db_restore(&report.plan);
     if let (Some(current), Some(_)) = (&current, &incoming) {
-        let adopting = args.adopt_identity
-            && archived_identity_differs(&project.state.compose_project, &report.plan);
-        let dhis2_db = dhis2_db_restore(&report.plan);
         let mut kept = Vec::new();
         if !adopting {
             kept.extend_from_slice(backup::CHAP_DB_CREDENTIALS);
-            kept.extend_from_slice(dhis2_credentials_kept(dhis2_db));
+            // Only for a volume that is here. Without one, the archive's values are
+            // the ones that the new volume gets.
+            if volume_is_here(
+                project,
+                crate::compose::render::DHIS2_DB_VOLUME,
+                Component::Dhis2,
+            ) {
+                kept.extend_from_slice(dhis2_credentials_kept(dhis2_db));
+            }
+            let store = crate::compose::render::S3_VOLUME;
+            if !report.plan.components.iter().any(|c| c.volume == store)
+                && volume_is_here(project, store, Component::S3)
+            {
+                kept.extend_from_slice(backup::S3_CREDENTIALS);
+            }
         }
-        let env = project.dir.join(ENV_FILE);
-        let restored_env = std::fs::read_to_string(&env).unwrap_or_default();
+        // In the stage and before the first copy: a restore that stops
+        // part-way is run again, and that run reads the credentials to keep
+        // from the `.env` that is here then.
+        let env = from.join(ENV_FILE);
+        let staged_env = std::fs::read_to_string(&env)
+            .map_err(|e| anyhow::anyhow!("reading {}: {e}", env.display()))?;
         let (body, moved) =
-            backup::keep_credentials(&restored_env, &String::from_utf8_lossy(current), &kept);
+            backup::keep_credentials(&staged_env, &String::from_utf8_lossy(current), &kept);
         if !moved.is_empty() {
             crate::dotenv::write(&env, &body)?;
             report.kept_credentials = moved;
         }
+    }
+    // The record of what `dhis2_db` was created from follows the volume, as its
+    // credentials do.
+    if !adopting && dhis2_db == Dhis2DbRestore::None {
+        stage_dhis2_record(from, &project.state.components.dhis2)?;
+    }
+
+    report.half_done = Some("the deployment files may be incomplete".to_string());
+    for rel in &report.plan.files {
+        backup::copy_file(from, &project.dir, rel)?;
+        report.files.push(rel.clone());
+    }
+    // Copied with the mode it had in the archive; closed to its owner again.
+    crate::dotenv::protect(&project.dir.join(ENV_FILE));
+    for rel in &report.plan.removes {
+        let path = backup::join_relative(&project.dir, rel);
+        std::fs::remove_file(&path)
+            .map_err(|e| anyhow::anyhow!("removing {}: {e}", path.display()))?;
+        report.removed_state.push(rel.clone());
     }
 
     // The compose files in the archive are artifacts; re-rendering them from
@@ -126,18 +161,34 @@ pub(super) fn restore_files(
     }
     // A takeover is said once, by the closing lines of the restore.
     if args.adopt_identity && archived.trim().is_empty() {
-        output::warn(
+        report.warnings.push(
             "--adopt-identity was passed, but the archive records no compose project \
-             name; this deployment keeps its own",
+             name; this deployment keeps its own"
+                .to_string(),
         );
     }
 
     let registry = crate::commands::registry_for(ctx, Some(&restored))?;
     let sync_report = sync(&mut restored, &registry, false)?;
-    for warning in &sync_report.warnings {
-        output::warn(warning);
-    }
+    report.warnings.extend(sync_report.warnings);
+    report.half_done = None;
     Ok(restored)
+}
+
+/// The bytes of a `.env`, or `None` when there is none. One that cannot be
+/// read is an error: it would be replaced with no copy.
+fn read_env(path: &Path) -> Result<Option<Vec<u8>>> {
+    match std::fs::read(path) {
+        Ok(body) => Ok(Some(body)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(anyhow::anyhow!("reading {}: {e}", path.display())),
+    }
+}
+
+/// Keep `body`, the `.env` that is about to be replaced, as
+/// [`ENV_BACKUP_FILE`]. See [`crate::dotenv::keep_copy`].
+fn keep_env(dir: &Path, body: &[u8]) -> Result<String> {
+    crate::dotenv::keep_copy(dir, ENV_BACKUP_FILE, body)
 }
 
 /// The `.chap-devops/` state files a deployment may or may not have: each one read
@@ -145,26 +196,20 @@ pub(super) fn restore_files(
 /// deployment has one, and so does every archive.
 pub(super) const OPTIONAL_STATE: &[&str] = &[MODELS_FILE, MANUAL_MODELS_FILE, COMPONENTS_FILE];
 
-/// Remove the optional state files the restored files do not include.
+/// The optional state files in `dir` that the restored files do not include,
+/// which the restore removes.
 ///
 /// A file a backup does not carry is one the deployment it came from did not
 /// have - its models, its own model definitions or its components were simply
 /// the defaults. Restoring that deployment means having none here either: a
 /// `models-manual.yaml` left over from this deployment would keep definitions
 /// the archive never had, beside the archive's `models.yaml`.
-fn remove_state_not_in(dir: &Path, restored: &[String]) -> Result<Vec<String>> {
-    let mut removed = Vec::new();
-    for name in OPTIONAL_STATE {
-        let rel = format!("{CHAP_DEVOPS_DIR}/{name}");
-        let path = dir.join(CHAP_DEVOPS_DIR).join(name);
-        if restored.contains(&rel) || !path.is_file() {
-            continue;
-        }
-        std::fs::remove_file(&path)
-            .map_err(|e| anyhow::anyhow!("removing {}: {e}", path.display()))?;
-        removed.push(rel);
-    }
-    Ok(removed)
+pub(super) fn state_not_in(dir: &Path, restored: &[String]) -> Vec<String> {
+    OPTIONAL_STATE
+        .iter()
+        .map(|name| format!("{CHAP_DEVOPS_DIR}/{name}"))
+        .filter(|rel| !restored.contains(rel) && backup::join_relative(dir, rel).is_file())
+        .collect()
 }
 
 /// Whether the archive was taken under a compose project name other than this
@@ -206,17 +251,50 @@ fn stage_identity(from: &Path, destination: &str, adopt: bool) -> Result<()> {
         return Ok(());
     };
     map.insert("compose_project".into(), name.into());
+    write_staged(&path, &body, &value)
+}
+
+/// Write this deployment's record of its DHIS2 database into the staged
+/// `components.yaml`. An archive without that file has no DHIS2.
+fn stage_dhis2_record(from: &Path, ours: &crate::components::Dhis2Component) -> Result<()> {
+    let path = from.join(CHAP_DEVOPS_DIR).join(COMPONENTS_FILE);
+    let Ok(body) = std::fs::read_to_string(&path) else {
+        return Ok(());
+    };
+    let mut value: yaml_serde::Value = yaml_serde::from_str(&body)
+        .map_err(|e| anyhow::anyhow!("reading the archived {}: {e}", path.display()))?;
+    let Some(dhis2) = value.get_mut("dhis2").and_then(|v| v.as_mapping_mut()) else {
+        return Ok(());
+    };
+    match &ours.database {
+        Some(record) => dhis2.insert("database".into(), yaml_serde::to_value(record)?),
+        None => dhis2.remove("database"),
+    };
+    write_staged(&path, &body, &value)
+}
+
+/// Write `value` to a staged state file with the header lines of `body`.
+fn write_staged(path: &Path, body: &str, value: &yaml_serde::Value) -> Result<()> {
     let header = body
         .lines()
         .take_while(|line| line.starts_with('#'))
         .map(|line| format!("{line}\n"))
         .collect::<String>();
-    std::fs::write(&path, format!("{header}{}", yaml_serde::to_string(&value)?))
+    std::fs::write(path, format!("{header}{}", yaml_serde::to_string(value)?))
         .map_err(|e| anyhow::anyhow!("writing {}: {e}", path.display()))
 }
 
 #[cfg(test)]
 mod tests;
+
+/// Whether this deployment has the named volume. A docker that does not answer
+/// has not said so: then the volume of an enabled component counts as here.
+fn volume_is_here(project: &Project, volume: &str, component: Component) -> bool {
+    project
+        .prefixed_volume(volume)
+        .and_then(|name| crate::docker::volume_found(&name))
+        .unwrap_or_else(|| project.state.components.is_enabled(component))
+}
 
 /// How a restore brings the DHIS2 database back, from its plan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

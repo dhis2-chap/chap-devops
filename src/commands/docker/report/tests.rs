@@ -33,6 +33,7 @@ fn project() -> Project {
             host_port: None,
             bind: None,
             data_dir: "/app/data".to_string(),
+            data_dir_given: false,
             user: "root".to_string(),
             user_from: Default::default(),
             platform: None,

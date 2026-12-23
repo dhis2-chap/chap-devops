@@ -26,7 +26,12 @@ pub fn load() -> BTreeMap<String, PathBuf> {
     load_from(&file())
 }
 
-fn load_from(path: &Path) -> BTreeMap<String, PathBuf> {
+/// The file with the other directories that used a recorded name.
+fn others_file() -> PathBuf {
+    crate::paths::data_dir().join("deployments-shared.yaml")
+}
+
+fn load_from<T: serde::de::DeserializeOwned + Default>(path: &Path) -> T {
     std::fs::read_to_string(path)
         .ok()
         .and_then(|text| yaml_serde::from_str(&text).ok())
@@ -46,11 +51,19 @@ pub fn record(project: &Project) {
     };
     let dir = std::path::absolute(&project.dir).unwrap_or_else(|_| project.dir.clone());
     let path = file();
-    let mut known = load_from(&path);
+    let _lock = locked();
+    let mut known: BTreeMap<String, PathBuf> = load_from(&path);
     if known.get(&name) == Some(&dir) {
         return;
     }
-    known.insert(name, dir);
+    // Without the record of the directory that goes, its data has no protection,
+    // so the record then stays as it is.
+    if let Some(before) = known.insert(name.clone(), dir)
+        && let Err(err) = add_other(&name, &before)
+    {
+        crate::output::verbose(&format!("could not record this deployment: {err:#}"));
+        return;
+    }
     // Best effort: the record only helps `top` and `cleanup` find the
     // deployment later, so a failure is a trace line, not an error.
     if let Err(err) = write(&path, &known) {
@@ -61,10 +74,78 @@ pub fn record(project: &Project) {
     }
 }
 
+/// Record that the deployment in `dir` uses the volumes of `name` too: a
+/// directory that another one with the same name replaced in the record, or the
+/// chap-admin directory of `init --adopt`. `cleanup` keeps the volumes while
+/// any of them is there.
+pub fn record_other(name: &str, dir: &Path) {
+    if cfg!(test) {
+        return;
+    }
+    let _lock = locked();
+    if let Err(err) = add_other(name, dir) {
+        crate::output::warn(&format!(
+            "{} is not in the record of `chap-devops cleanup`, so do not run that command while you \
+             need its data: {err:#}",
+            dir.display()
+        ));
+    }
+}
+
+fn add_other(name: &str, dir: &Path) -> crate::error::Result<()> {
+    let path = others_file();
+    let dir = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let mut others = load_others(&path)?;
+    let dirs = others.entry(name.to_string()).or_default();
+    if dirs.contains(&dir) {
+        return Ok(());
+    }
+    dirs.push(dir);
+    write(&path, &others)
+}
+
+/// The other directories of each name. A file that cannot be read is an error,
+/// not an empty record: each entry protects data.
+fn load_others(path: &Path) -> crate::error::Result<BTreeMap<String, Vec<PathBuf>>> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(e) => return Err(anyhow::anyhow!("reading {}: {e}", path.display())),
+    };
+    yaml_serde::from_str(&text).map_err(|e| anyhow::anyhow!("reading {}: {e}", path.display()))
+}
+
+/// Hold the records still while they are read and written again, so two
+/// commands do not lose an entry of each other. Best effort.
+fn locked() -> Option<std::fs::File> {
+    let dir = crate::paths::data_dir();
+    std::fs::create_dir_all(&dir).ok()?;
+    let lock = std::fs::File::create(dir.join(".deployments.lock")).ok()?;
+    lock.lock().ok()?;
+    Some(lock)
+}
+
+/// The first of `others` that may still use the volumes of `name`: every one
+/// that is not proven to be gone.
+fn still_used_by<'a>(name: &str, others: &'a [PathBuf]) -> Option<&'a Path> {
+    others
+        .iter()
+        .find(|dir| absence(name, dir).is_err() || moved_to(name, dir).is_some())
+        .map(PathBuf::as_path)
+}
+
 /// Drop these projects from the record: what `chap-devops cleanup` took away.
 pub fn forget(names: &[String]) -> crate::error::Result<()> {
+    let _lock = locked();
+    let path = others_file();
+    let mut others = load_others(&path)?;
+    let before = others.len();
+    others.retain(|name, _| !names.contains(name));
+    if others.len() != before {
+        write(&path, &others)?;
+    }
     let path = file();
-    let mut known = load_from(&path);
+    let mut known: BTreeMap<String, PathBuf> = load_from(&path);
     let before = known.len();
     known.retain(|name, _| !names.contains(name));
     if known.len() == before {
@@ -78,11 +159,12 @@ pub fn forget(names: &[String]) -> crate::error::Result<()> {
 pub enum Presence {
     /// The directory holds it.
     Present,
-    /// Provably gone: the directory was deleted from a parent that is still
-    /// there, or from a tree whose nearest remaining directory cannot be an
-    /// unmounted disk (see [`could_be_unmounted`]), or it now holds a
-    /// deployment of another name (`chap-devops init --force` wrote over it).
-    Gone,
+    /// Provably gone, and the evidence: the directory was deleted from a
+    /// parent that is still there, or from a tree whose nearest remaining
+    /// directory cannot be an unmounted disk (see [`could_be_unmounted`]), or
+    /// it now holds a deployment of another name (`chap-devops init --force`
+    /// wrote over it). No directory near the old one holds it either.
+    Gone(String),
     /// The directory and its parent are missing, and the nearest directory
     /// that remains could be where a disk mounts. Kept, like
     /// [`Presence::Unsure`]; told apart so that many of them make one line.
@@ -96,26 +178,135 @@ pub enum Presence {
 /// `project.yaml` is read, so a typo in another state file does not make a
 /// deployment look gone.
 pub fn presence(name: &str, dir: &Path) -> Presence {
-    if dir.exists() {
+    let evidence = match absence(name, dir) {
+        Ok(evidence) => evidence,
+        Err(other) => return other,
+    };
+    let others = match load_others(&others_file()) {
+        Ok(others) => others,
+        Err(err) => {
+            return Presence::Unsure(format!("{err:#}; fix that file, then run this again"));
+        }
+    };
+    if let Some(other) = still_used_by(name, others.get(name).map_or(&[], Vec::as_slice)) {
+        return Presence::Unsure(format!(
+            "{} used the same volumes and may still need them; remove them with `docker volume \
+             rm` once you are sure",
+            other.display()
+        ));
+    }
+    match moved_to(name, dir) {
+        Some(now) => Presence::Unsure(format!(
+            "it is in {} now; `chap-devops -C {} sync` records that",
+            now.display(),
+            now.display()
+        )),
+        None => Presence::Gone(evidence),
+    }
+}
+
+/// The evidence that `dir` does not hold the deployment `name` any more, or
+/// the [`Presence`] that says it does, or that this cannot be known. An error
+/// from the file system is never evidence: a parent directory without search
+/// permission hides a deployment that is there.
+fn absence(name: &str, dir: &Path) -> Result<String, Presence> {
+    let there = dir.try_exists().map_err(|e| {
+        Presence::Unsure(format!(
+            "{} cannot be read ({e}); make it readable, then run this again",
+            dir.display()
+        ))
+    })?;
+    if there {
         return match Project::recorded_name(dir) {
-            Ok(Some(recorded)) if recorded == name => Presence::Present,
-            Ok(Some(_)) => Presence::Gone,
-            Ok(None) => Presence::Unsure(format!(
+            Ok(Some(recorded)) if recorded == name => Err(Presence::Present),
+            Ok(Some(recorded)) => Ok(format!("the directory now holds the deployment {recorded}")),
+            Ok(None) => Err(Presence::Unsure(format!(
                 "{} records no compose project name; `chap-devops -C {} sync` writes it",
                 dir.display(),
                 dir.display()
-            )),
-            Err(err) => Presence::Unsure(format!("{err:#}; fix that file, then run this again")),
+            ))),
+            Err(err) => Err(Presence::Unsure(format!(
+                "{err:#}; fix that file, then run this again"
+            ))),
         };
     }
+    if let Some(link) = dir
+        .ancestors()
+        .find(|path| path.is_symlink() && !path.exists())
+    {
+        return Err(Presence::Unsure(format!(
+            "{} is a symbolic link to a path that is missing, as on a disk that is not mounted; \
+             mount it, or remove its volumes with `docker volume rm` once you are sure",
+            link.display()
+        )));
+    }
+    if can_be_a_mount_point(dir) {
+        return Err(Presence::Unmounted(format!(
+            "{} is missing, and a disk can mount there; mount it, or remove its volumes with \
+             `docker volume rm` once you are sure",
+            dir.display()
+        )));
+    }
     match dir.parent() {
-        Some(parent) if parent.exists() => Presence::Gone,
-        _ if !could_be_unmounted(dir) => Presence::Gone,
-        _ => Presence::Unmounted(format!(
+        Some(parent) if parent.exists() && !is_empty(parent) => Ok(format!(
+            "the directory is missing, and {} is still there",
+            parent.display()
+        )),
+        Some(parent) if parent.exists() => Err(Presence::Unmounted(format!(
+            "{} is missing and {} is empty, as on a disk that is not mounted; mount it, or remove \
+             its volumes with `docker volume rm` once you are sure",
+            dir.display(),
+            parent.display()
+        ))),
+        _ if !could_be_unmounted(dir) => Ok(format!(
+            "the directory is missing, and {} still holds other files",
+            nearest_ancestor(dir).unwrap_or(dir).display()
+        )),
+        _ => Err(Presence::Unmounted(format!(
             "{} is missing along with its parent directory, as on a disk that is not mounted; \
              mount it, or remove its volumes with `docker volume rm` once you are sure",
             dir.display()
-        )),
+        ))),
+    }
+}
+
+/// Where disks mount, on macOS and on Linux.
+const MOUNT_ROOTS: [&str; 6] = [
+    "/Volumes",
+    "/mnt",
+    "/media",
+    "/run/media",
+    "/net",
+    "/Network",
+];
+
+fn under_a_mount_root(dir: &Path) -> bool {
+    MOUNT_ROOTS.iter().any(|root| dir.starts_with(root))
+}
+
+/// Whether a disk can mount at `dir` itself: a deployment at the top of a disk.
+/// Its parent holds the other disks, so the parent proves nothing. Linux
+/// desktops mount at `/media/USER/DISK`, and any disk can mount at `/data`.
+fn can_be_a_mount_point(dir: &Path) -> bool {
+    let Some(parent) = dir.parent() else {
+        return true;
+    };
+    let per_user = |path: &Path| path == Path::new("/media") || path == Path::new("/run/media");
+    parent.parent().is_none()
+        || MOUNT_ROOTS.iter().any(|root| parent == Path::new(root))
+        || parent.parent().is_some_and(per_user)
+}
+
+/// The nearest directory above `dir` that is there.
+fn nearest_ancestor(dir: &Path) -> Option<&Path> {
+    dir.ancestors().skip(1).find(|a| a.exists())
+}
+
+/// Whether `dir` holds nothing, or does not say what it holds.
+fn is_empty(dir: &Path) -> bool {
+    match std::fs::read_dir(dir) {
+        Ok(mut entries) => entries.next().is_none(),
+        Err(_) => true,
     }
 }
 
@@ -129,27 +320,46 @@ pub fn presence(name: &str, dir: &Path) -> Presence {
 /// tree was deleted, for example a whole temporary directory: a disk does not
 /// mount inside a directory that has other files beside the mount point.
 pub fn could_be_unmounted(dir: &Path) -> bool {
-    const MOUNT_ROOTS: [&str; 6] = [
-        "/Volumes",
-        "/mnt",
-        "/media",
-        "/run/media",
-        "/net",
-        "/Network",
-    ];
-    if MOUNT_ROOTS.iter().any(|root| dir.starts_with(root)) {
+    if under_a_mount_root(dir) {
         return true;
     }
-    let Some(nearest) = dir.ancestors().skip(1).find(|a| a.exists()) else {
-        return true;
+    match nearest_ancestor(dir) {
+        Some(nearest) => nearest.parent().is_none() || is_empty(nearest),
+        None => true,
+    }
+}
+
+/// The directory that holds the deployment `name` now, when it was moved from
+/// `dir` to a place chap-devops can find: beside the old one, or in the same
+/// place in a tree that was renamed. A deployment moved anywhere else is not
+/// found, so `chap-devops cleanup` prints its evidence before it asks.
+fn moved_to(name: &str, dir: &Path) -> Option<PathBuf> {
+    // Docker is not asked where the deployment runs: `cleanup` keeps every
+    // deployment that has a container.
+    let mut found = claimed_elsewhere(name, dir, &|| None);
+    if found.is_empty() {
+        found = same_name(name, dir, renamed_trees(dir));
+    }
+    found.into_iter().next()
+}
+
+/// Where `dir` would be if one of the missing directories above it was
+/// renamed: `/srv/new/demo` for a missing `/srv/old/demo`.
+fn renamed_trees(dir: &Path) -> Vec<PathBuf> {
+    let Some(nearest) = nearest_ancestor(dir) else {
+        return Vec::new();
     };
-    if nearest.parent().is_none() {
-        return true;
-    }
-    match std::fs::read_dir(nearest) {
-        Ok(mut entries) => entries.next().is_none(),
-        Err(_) => true,
-    }
+    let Ok(missing) = dir.strip_prefix(nearest) else {
+        return Vec::new();
+    };
+    let below: PathBuf = missing.components().skip(1).collect();
+    let Ok(entries) = std::fs::read_dir(nearest) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .map(|entry| entry.path().join(&below))
+        .collect()
 }
 
 /// The other directories that record the compose project name `name`: the
@@ -200,7 +410,7 @@ pub fn shared_name_line(name: &str, other: &Path) -> String {
 
 /// Write the record through a temporary file of this process's own, so two
 /// chap-devops saving at once cannot rename each other's half-written file.
-fn write(path: &Path, known: &BTreeMap<String, PathBuf>) -> crate::error::Result<()> {
+fn write<T: serde::Serialize>(path: &Path, known: &T) -> crate::error::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| anyhow::anyhow!("creating {}: {e}", parent.display()))?;

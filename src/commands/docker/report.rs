@@ -2,7 +2,7 @@
 //! for docker to do.
 
 use super::down::{
-    DownVolumes, down_lines, down_next, forget_dhis2_connect, forget_modeling_app_build,
+    DownVolumes, down_lines, down_next, forget_dhis2_connect, forget_dhis2_volumes,
     remove_leftovers, removed_volumes, still_there_line,
 };
 use crate::cli::DockerCmd;
@@ -17,12 +17,12 @@ use crate::project::Project;
 /// What `logs` and `docker ps` say for a project that has no containers at
 /// all. Both would otherwise print nothing whatsoever.
 pub(super) const NOTHING_RUNNING: &str =
-    "nothing is running for this deployment; start Chap with `chap-devops up`";
+    "nothing is running for this deployment; start it with `chap-devops up`";
 
 /// What `restart` says when there is nothing to recreate. Recreating is not
 /// starting: a deployment that is down is `chap-devops up`'s to bring up, the same
 /// answer `chap-devops status` gives.
-const NOT_RUNNING: &str = "Chap is not running; start it with `chap-devops up`";
+const NOT_RUNNING: &str = "this deployment is not running; start it with `chap-devops up`";
 
 /// The hint that closes a detached `up` and a `restart`.
 const AFTER_UP: &str = "run `chap-devops status` to check that everything answers";
@@ -75,7 +75,7 @@ pub(super) fn report_what_changed(
             // Said after the line that names what went, because it is a
             // consequence of it.
             if let Some(names) = removed.as_deref() {
-                forget_modeling_app_build(project, names);
+                forget_dhis2_volumes(project, names);
             }
             let forgot = removed
                 .as_deref()

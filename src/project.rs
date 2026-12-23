@@ -9,8 +9,9 @@ mod lock;
 mod manual;
 mod naming;
 mod store;
+mod urls;
 
-pub use lock::{LOCK_FILE, StateLock};
+pub use lock::{LOCK_FILE, StateLock, lost_state};
 pub use manual::{ManualModel, ManualModels};
 pub use naming::new_compose_project_name;
 
@@ -53,6 +54,9 @@ pub const CHECKOUT_COMPOSE: &str = "compose.ghcr.yml";
 pub const CHAP_TAG_ENV_VAR: &str = "CHAP_IMAGE_TAG";
 /// The `.env` variable [`CHAP_DEVOPS_COMPOSE`] reads the API's host port from.
 pub const API_PORT_ENV_VAR: &str = "CHAP_API_PORT";
+/// The `.env` variable that gives the host address the API is published on, as
+/// in chap-core's own compose file. Not set means every address.
+pub const BIND_ADDRESS_ENV_VAR: &str = "CHAP_BIND_ADDRESS";
 /// The `.env` variable [`CHAP_DEVOPS_COMPOSE`] reads the number of API worker
 /// processes from, passed to gunicorn as `WEB_CONCURRENCY`.
 pub const API_WORKERS_ENV_VAR: &str = "CHAP_API_WORKERS";
@@ -334,6 +338,13 @@ pub struct EnabledModel {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bind: Option<IpAddr>,
     pub data_dir: String,
+    /// Whether the operator set [`data_dir`] with `--data-dir`, which a later
+    /// enable then keeps. [`user_from`] says the same for the user.
+    ///
+    /// [`data_dir`]: EnabledModel::data_dir
+    /// [`user_from`]: EnabledModel::user_from
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub data_dir_given: bool,
     /// What the container runs as: `root`, a numeric `uid:gid`, or an account
     /// name nothing could turn into numbers.
     ///
@@ -530,68 +541,10 @@ impl Project {
     /// A usable `CHAP_API_PORT` from this project's `.env`.
     ///
     /// Best-effort by design, like every other read of that file: a project
-    /// written with `init --no-env` has none to read. Port 0 means "any free
-    /// port" to the kernel and nothing at all to compose, so it is not a
-    /// valid override either.
+    /// written with `init --no-env` has none to read.
     fn env_api_port(&self) -> Option<u16> {
         let body = std::fs::read_to_string(self.dir.join(ENV_FILE)).ok()?;
-        crate::dotenv::non_empty(&body, API_PORT_ENV_VAR)?
-            .parse::<u16>()
-            .ok()
-            .filter(|port| *port != 0)
-    }
-
-    /// Base URL of chap-core's API on this machine: the one this deployment
-    /// runs, or the one elsewhere it names.
-    pub fn api_url(&self) -> String {
-        match &self.state.components.chap_core_external {
-            Some(external) => external.url.trim_end_matches('/').to_string(),
-            None => format!("http://localhost:{}", self.effective_api_port()),
-        }
-    }
-
-    /// The path prefix chap-core mounts its whole API under, from this
-    /// project's `.env`, or `""` for the usual deployment that has none.
-    ///
-    /// `CHAP_ROOT_PATH` is never written by `init`: it is what a deployment
-    /// behind a reverse proxy adds by hand, and chap-core passes it to FastAPI
-    /// as `root_path`, so every route moves with it - `/docs` included. Read
-    /// best-effort like every other line of that file, and normalised to a
-    /// leading slash and no trailing one so it can be concatenated.
-    ///
-    /// Only the addresses a person is sent to use it. `chap-devops status` asks
-    /// `/health`, which the container's own healthcheck reaches without the
-    /// prefix, so nothing that probes the API is changed by this.
-    pub fn root_path(&self) -> String {
-        let Ok(body) = std::fs::read_to_string(self.dir.join(ENV_FILE)) else {
-            return String::new();
-        };
-        let Some(value) = crate::dotenv::non_empty(&body, ROOT_PATH_ENV_VAR) else {
-            return String::new();
-        };
-        let path = value
-            .trim()
-            .trim_end_matches('/')
-            .trim_start_matches('/')
-            .to_string();
-        if path.is_empty() {
-            String::new()
-        } else {
-            format!("/{path}")
-        }
-    }
-
-    /// Where a person reaches chap-core's API from this machine: the origin plus
-    /// whatever [`Project::root_path`] prefixes it with, without a trailing
-    /// slash.
-    pub fn api_base(&self) -> String {
-        format!("{}{}", self.api_url(), self.root_path())
-    }
-
-    /// chap-core's read-only proxy to one model service, the way to reach a
-    /// model that publishes no host port of its own.
-    pub fn proxy_url(&self, service_id: &str) -> String {
-        format!("{}/v2/services/{service_id}/run/", self.api_url())
+        crate::dotenv::port(&body, API_PORT_ENV_VAR)
     }
 }
 

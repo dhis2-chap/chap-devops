@@ -177,8 +177,8 @@ impl Component {
     /// keeps that true: a hand-kept list of the names that are not chap-core's
     /// would hand a fourth component's services to chap-core, and `chap-devops
     /// components disable chap-core` would stop them. A model service falls to
-    /// chap-core on the same rule, which is the answer it has always given, and
-    /// harmless because `disable` refuses while any model is enabled.
+    /// chap-core on the same rule, so `disable chap-core` stops the models too,
+    /// and the next `up` starts them without it.
     pub fn owns_service(self, service: &str) -> bool {
         match self {
             Component::ChapCore => !Component::ALL

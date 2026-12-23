@@ -106,8 +106,8 @@ pub enum KeyEdit {
     Rewritten,
     /// The file did not have the key, so it was added at the end.
     Appended,
-    /// The key starts a block of lines the operator wrote, so it was left
-    /// alone: one line cannot replace a block without losing what is in it.
+    /// The value is one the operator wrote, so it was left alone: to replace
+    /// it would lose what is in it, such as a token.
     Kept,
 }
 
@@ -124,28 +124,28 @@ pub enum KeyEdit {
 /// commented `# read_only: true` that a note explains is still only a note.
 /// A trailing comment on the line survives the rewrite.
 ///
-/// A key whose value is on the lines below it, such as an `authentication:`
-/// block with tokens in it, is the operator's: it is left as it is, and the
-/// result is [`KeyEdit::Kept`].
-pub fn set_config_key(body: &str, key: &str, value: &str) -> (String, KeyEdit) {
+/// Only a value that is equal to one of `ours`, the values chap-devops writes
+/// for this key, is replaced. Every other one is the operator's, on the same
+/// line or in a block below it: it is left as it is, and the result is
+/// [`KeyEdit::Kept`]. An `authentication` with tokens in it is such a value.
+pub fn set_config_key(body: &str, key: &str, value: &str, ours: &[&str]) -> (String, KeyEdit) {
     let wanted = format!("{key}: {value}");
     let mut out = String::with_capacity(body.len() + wanted.len() + 2);
     let mut edit = KeyEdit::Appended;
     for line in body.lines() {
         match top_level_value(line, key) {
-            Some(rest) if edit == KeyEdit::Appended && is_block(rest) => {
-                return (body.to_string(), KeyEdit::Kept);
+            Some(rest) if edit == KeyEdit::Appended && same_value(rest, value) => {
+                return (body.to_string(), KeyEdit::Unchanged);
             }
             Some(rest) if edit == KeyEdit::Appended => {
+                if !ours.iter().any(|our| same_value(rest, our)) {
+                    return (body.to_string(), KeyEdit::Kept);
+                }
+                edit = KeyEdit::Rewritten;
                 // The operator's comment on this line says why the value is
                 // what it is, so it comes across with its own spacing.
-                let replacement = format!("{wanted}{}", trailing_comment(rest));
-                edit = if replacement == line {
-                    KeyEdit::Unchanged
-                } else {
-                    KeyEdit::Rewritten
-                };
-                out.push_str(&replacement);
+                out.push_str(&wanted);
+                out.push_str(trailing_comment(rest));
             }
             _ => out.push_str(line),
         }
@@ -170,11 +170,13 @@ pub fn has_config_key(body: &str, key: &str) -> bool {
         .any(|line| top_level_value(line, key).is_some())
 }
 
-/// Whether the text after `key:` leaves the value to the lines below it.
-fn is_block(rest: &str) -> bool {
-    rest[..rest.len() - trailing_comment(rest).len()]
-        .trim()
-        .is_empty()
+/// Whether the text after `key:` is the value `value`, however it is spaced.
+///
+/// A key that leaves its value to the lines below it has none on its line, and
+/// text that does not parse is no value chap-devops wrote.
+fn same_value(rest: &str, value: &str) -> bool {
+    let parse = |text: &str| yaml_serde::from_str::<yaml_serde::Value>(text).ok();
+    parse(rest).is_some_and(|found| !found.is_null() && Some(found) == parse(value))
 }
 
 /// The inline comment of a value, whitespace and all, or `""`.
@@ -229,12 +231,27 @@ pub fn set_read_only(dir: &Path, read_only: bool) -> Result<Option<KeyEdit>> {
     if !read_only && !has_config_key(&body, OGS_AUTH_KEY) {
         return Ok(Some(KeyEdit::Unchanged));
     }
-    let (out, edit) = set_config_key(&body, OGS_AUTH_KEY, read_only_value(read_only));
+    let ours = [read_only_value(true), read_only_value(false)];
+    let (out, edit) = set_config_key(&body, OGS_AUTH_KEY, read_only_value(read_only), &ours);
     if matches!(edit, KeyEdit::Unchanged | KeyEdit::Kept) {
         return Ok(Some(edit));
     }
-    std::fs::write(&path, out).map_err(|e| anyhow::anyhow!("writing {}: {e}", path.display()))?;
+    replace_file(&path, &out)?;
     Ok(Some(edit))
+}
+
+/// Whether the OGS instance config in `dir` makes OGS read-only:
+/// `authentication` is on, and no token can change anything. A file that is
+/// not there or does not parse makes nothing read-only.
+pub fn is_read_only(dir: &Path) -> bool {
+    let read = || {
+        let body = std::fs::read_to_string(dir.join(OGS_DIR).join(OGS_CONFIG_FILE)).ok()?;
+        let config: yaml_serde::Value = yaml_serde::from_str(&body).ok()?;
+        let auth = config.get(OGS_AUTH_KEY)?;
+        let tokens = auth.get("tokens").and_then(|tokens| tokens.as_sequence());
+        Some(auth.get("enabled")?.as_bool()? && tokens.is_none_or(|tokens| tokens.is_empty()))
+    };
+    read().unwrap_or(false)
 }
 
 /// The `storage` value that puts `catalog/` in the bucket of the `s3`
@@ -272,21 +289,52 @@ pub(super) fn ensure_storage_key(project: &Project, check: bool) -> Result<Optio
         false
             if body
                 .lines()
-                .any(|line| top_level_value(line, OGS_STORAGE_KEY).map(str::trim) == Some(&s3)) =>
+                .filter_map(|line| top_level_value(line, OGS_STORAGE_KEY))
+                .any(|rest| same_value(rest, &s3)) =>
         {
             LOCAL_STORAGE_VALUE
         }
         false => return Ok(None),
     };
-    let (out, edit) = set_config_key(&body, OGS_STORAGE_KEY, wanted);
+    let ours = [s3.as_str(), LOCAL_STORAGE_VALUE];
+    let (out, edit) = set_config_key(&body, OGS_STORAGE_KEY, wanted, &ours);
     if matches!(edit, KeyEdit::Unchanged | KeyEdit::Kept) {
         return Ok(None);
     }
     if check {
         return Ok(Some(path));
     }
-    std::fs::write(&path, out).map_err(|e| anyhow::anyhow!("writing {}: {e}", path.display()))?;
+    replace_file(&path, &out)?;
     Ok(Some(path))
+}
+
+/// The warning for an OGS that keeps the operator's `storage` value while the
+/// `s3` component is on, `None` when it uses the store.
+///
+/// [`ensure_storage_key`] does not touch the value, so the caller must not say
+/// that OGS now uses the store. A value that names the store does use it.
+pub fn own_storage_warning(project: &Project) -> Option<String> {
+    let components = &project.state.components;
+    if !components.ogs.enabled || !components.s3.enabled {
+        return None;
+    }
+    let body = std::fs::read_to_string(project.ogs_config_path()).ok()?;
+    let wanted = s3_storage_value();
+    let ours = [wanted.as_str(), LOCAL_STORAGE_VALUE];
+    if set_config_key(&body, OGS_STORAGE_KEY, &wanted, &ours).1 != KeyEdit::Kept {
+        return None;
+    }
+    let endpoint = |body: &str| {
+        let config: yaml_serde::Value = yaml_serde::from_str(body).ok()?;
+        config.get(OGS_STORAGE_KEY)?.get("endpoint").cloned()
+    };
+    let line = format!("{OGS_STORAGE_KEY}: {wanted}");
+    (endpoint(&body) != endpoint(&line)).then(|| {
+        format!(
+            "`{OGS_DIR}/{OGS_CONFIG_FILE}` has a `{OGS_STORAGE_KEY}` value of your own, so OGS does \
+             not use the S3 store; to use the store, replace the value with `{line}`"
+        )
+    })
 }
 
 /// Point the instance config at the mounted plugin directory when the project
@@ -309,7 +357,30 @@ pub(super) fn ensure_plugins_key(project: &Project, check: bool) -> Result<Optio
     if check {
         return Ok(Some(path));
     }
-    let (out, _) = set_config_key(&body, OGS_PLUGINS_KEY, OGS_PLUGINS_TARGET);
-    std::fs::write(&path, out).map_err(|e| anyhow::anyhow!("writing {}: {e}", path.display()))?;
+    let (out, _) = set_config_key(&body, OGS_PLUGINS_KEY, OGS_PLUGINS_TARGET, &[]);
+    replace_file(&path, &out)?;
     Ok(Some(path))
+}
+/// Replace a file of the operator through a temporary file beside it, so a full
+/// disk or a stop part-way leaves the old one. The mode and the owner stay, and
+/// a symbolic link stays a link.
+fn replace_file(path: &Path, body: &str) -> Result<()> {
+    let real = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let name = real.file_name().unwrap_or_default().to_string_lossy();
+    let tmp = real.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
+    let written = std::fs::write(&tmp, body)
+        .and_then(|()| std::fs::metadata(&real))
+        .and_then(|meta| {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                std::os::unix::fs::chown(&tmp, Some(meta.uid()), Some(meta.gid()))?;
+            }
+            std::fs::set_permissions(&tmp, meta.permissions())
+        })
+        .and_then(|()| std::fs::rename(&tmp, &real));
+    written.map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        anyhow::anyhow!("writing {}: {e}", path.display())
+    })
 }

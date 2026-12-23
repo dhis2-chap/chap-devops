@@ -7,7 +7,7 @@ use tempfile::TempDir;
 
 /// A project with the three stand-in models enabled, pointed at a chap-core
 /// that answers the `models test --backtest` path.
-fn tested_project(sandbox: &Sandbox) -> (PathBuf, u16) {
+pub(crate) fn tested_project(sandbox: &Sandbox) -> (PathBuf, u16) {
     let port = chap_core_server();
     sandbox
         .init(&[
@@ -358,7 +358,7 @@ fn rows_without_time(text: &str) -> String {
 /// invocation so a test can check what was asked and that the cleanup
 /// happened.
 #[cfg(unix)]
-fn fake_docker(out: &str, code: i32) -> (TempDir, PathBuf) {
+pub(crate) fn fake_docker(out: &str, code: i32) -> (TempDir, PathBuf) {
     let temp = tempfile::tempdir().expect("a directory for the fake docker");
     let bin = temp.path().join("bin");
     std::fs::create_dir_all(&bin).expect("a bin directory");

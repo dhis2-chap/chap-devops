@@ -440,6 +440,13 @@ pub const CHAP_DB_CREDENTIALS: &[&str] = &[
 /// DHIS2 encrypted values in that database with.
 pub const DHIS2_DB_CREDENTIALS: &[&str] = &["DHIS2_DB_PASSWORD", "DHIS2_ENCRYPTION_PASSWORD"];
 
+/// The same for the `s3_data` volume: the store opens only with the root
+/// credentials it was made with.
+pub const S3_CREDENTIALS: &[&str] = &[
+    crate::components::S3_ACCESS_KEY_ENV_VAR,
+    crate::components::S3_SECRET_KEY_ENV_VAR,
+];
+
 /// Put `vars` in a restored `.env` back to what `current` - the `.env` of the
 /// deployment being restored into - set them to, and name the ones that moved.
 ///

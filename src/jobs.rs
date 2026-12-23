@@ -7,10 +7,12 @@
 //! closing line, the id matching and the reading of a failed job's log can all
 //! be tested without a server.
 //!
-//! The one thing worth knowing about the API: `GET /v1/jobs/{id}/logs` is
-//! where the real error text is. The job description carries a status and
-//! nothing else, so a `FAILURE` says only that something went wrong; the
-//! traceback and the model's own stdout and stderr are in the log.
+//! Two things worth knowing about the API. `GET /v1/jobs/{id}/logs` is where
+//! the whole error text is: the `error` of a job (chap-core v2.4.0 and later)
+//! is only the message of chap-core's exception, and the traceback and the
+//! model's own stdout and stderr are in the log. And `start_time` is when
+//! chap-core queued the job, not when a worker started it (`BUGS.md`), so
+//! nothing here calls it the start.
 
 use crate::output;
 use serde::{Deserialize, Serialize};
@@ -20,7 +22,7 @@ use std::time::Duration;
 pub const JOBS_PATH: &str = "/v1/jobs";
 
 /// The table `chap-devops jobs` prints.
-pub const HEADERS: &[&str] = &["ID", "TYPE", "NAME", "STATUS", "STARTED", "DURATION"];
+pub const HEADERS: &[&str] = &["ID", "TYPE", "NAME", "STATUS", "QUEUED", "DURATION"];
 
 /// Characters of an id shown in the `ID` column when that is enough.
 ///
@@ -42,6 +44,9 @@ const MAX_HINT: usize = 160;
 /// What `chap-devops jobs` says when chap-core has never run anything.
 pub const NO_JOBS: &str = "no jobs yet; a backtest or prediction started from the Modeling App \
                            or `chap-devops api` shows up here";
+
+/// What `chap-devops jobs` says when a filter left no job.
+pub const NO_MATCH: &str = "no job matches the filters";
 
 /// The status in the body of `GET /v1/jobs/{id}`.
 ///
@@ -79,8 +84,21 @@ pub struct Job {
     pub end_time: Option<String>,
     #[serde(default)]
     pub result: Option<String>,
+    /// The message of chap-core's exception, for a job that failed.
+    #[serde(default)]
+    pub error: Option<String>,
     #[serde(default)]
     pub prediction_setup_id: Option<i64>,
+    #[serde(default)]
+    pub dataset_id: Option<i64>,
+    #[serde(default)]
+    pub model_id: Option<i64>,
+    #[serde(default)]
+    pub model_version: Option<String>,
+    #[serde(default)]
+    pub parameters: Option<serde_json::Value>,
+    #[serde(default)]
+    pub created_by: Option<String>,
 }
 
 /// Which of the four things a status means.
@@ -120,8 +138,9 @@ impl Job {
         Outcome::of(&self.status)
     }
 
-    /// Seconds since the epoch the job started at, `None` while it is queued.
-    pub fn started_at(&self) -> Option<u64> {
+    /// Seconds since the epoch chap-core queued the job at. The field is
+    /// `start_time`; see the module documentation.
+    pub fn queued_at(&self) -> Option<u64> {
         self.start_time
             .as_deref()
             .and_then(crate::status::parse_rfc3339)
@@ -134,10 +153,16 @@ impl Job {
             .and_then(crate::status::parse_rfc3339)
     }
 
-    /// How long the job took, once it is finished.
+    /// From the queue to the end of the job, once it is finished.
     pub fn duration(&self) -> Option<Duration> {
-        let (start, end) = (self.started_at()?, self.ended_at()?);
+        let (start, end) = (self.queued_at()?, self.ended_at()?);
         Some(Duration::from_secs(end.saturating_sub(start)))
+    }
+
+    /// [`Job::duration`] with the fractional second.
+    pub fn seconds(&self) -> Option<f64> {
+        let at = |t: &Option<String>| t.as_deref().and_then(crate::status::parse_rfc3339_precise);
+        Some((at(&self.end_time)? - at(&self.start_time)?).max(0.0))
     }
 
     /// The one line `chap-devops jobs logs` opens with, on stderr.
@@ -153,11 +178,8 @@ impl Job {
 }
 
 /// The indices of `jobs`, newest first, with a running job ahead of a
-/// finished one that started at the same second.
-///
-/// A queued job has no start time at all and belongs at the top: it is the
-/// most recent thing that happened to this deployment, and it is the one an
-/// operator is waiting on.
+/// finished one that was queued in the same second. A job without a time
+/// goes to the top.
 ///
 /// Indices rather than a sorted list, because the caller holds the wire
 /// documents beside the parsed jobs and has to reorder both: `--json` hands
@@ -173,13 +195,13 @@ pub fn order(jobs: &[Job]) -> Vec<usize> {
 fn newest_first(a: &Job, b: &Job) -> std::cmp::Ordering {
     let key = |job: &Job| {
         (
-            job.started_at().unwrap_or(u64::MAX),
+            job.queued_at().unwrap_or(u64::MAX),
             job.outcome().is_running(),
         )
     };
     key(b)
         .cmp(&key(a))
-        // Two jobs that started in the same second still have to come out in
+        // Two jobs that were queued in the same second still have to come out in
         // the same order every time, or a table changes under a reader.
         .then_with(|| a.id.cmp(&b.id))
 }
@@ -229,18 +251,17 @@ pub fn rows(jobs: &[Job], now: u64) -> Vec<Vec<String>> {
                 or_empty(&job.kind),
                 or_empty(&job.name),
                 or_empty(&job.status),
-                started_cell(job, now),
+                queued_cell(job, now),
                 duration_cell(job),
             ]
         })
         .collect()
 }
 
-/// The `STARTED` cell: how long ago, or `queued` for a job that has not begun.
-fn started_cell(job: &Job, now: u64) -> String {
-    match job.started_at() {
+/// The `QUEUED` cell: how long ago chap-core queued the job.
+fn queued_cell(job: &Job, now: u64) -> String {
+    match job.queued_at() {
         Some(at) => output::ago(Duration::from_secs(now.saturating_sub(at))),
-        None if job.outcome().is_running() => "queued".to_string(),
         None => EMPTY.to_string(),
     }
 }

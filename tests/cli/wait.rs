@@ -94,6 +94,37 @@ fn up_wait_fails_on_its_deadline_naming_what_never_answered() {
     ));
 }
 
+/// The document of a wait that ran out has the error, and also what the run
+/// found: which model answers, and which one does not.
+#[test]
+fn a_failed_up_wait_json_still_says_what_it_found() {
+    let sandbox = Sandbox::new();
+    let (dir, _) = deployment(&sandbox, "chapkit_simple_multistep_model");
+    let (_fake, bin) = running_docker(&["chapkit-simple-multistep-model"]);
+
+    let out = chap_with_docker(
+        &sandbox,
+        &dir,
+        &bin,
+        &["--json", "up", "--no-preflight", "--wait", "--timeout", "1"],
+    )
+    .assert()
+    .code(1)
+    .get_output()
+    .stdout
+    .clone();
+    let doc: serde_json::Value = serde_json::from_slice(&out).expect("one JSON document");
+    assert_eq!(doc["ok"], false);
+    let error = doc["error"].as_str().expect("the error");
+    assert!(error.starts_with("not ready after 1s: "), "{doc}");
+    assert_eq!(doc["wait"]["api_up"], true, "{doc}");
+    assert_eq!(
+        doc["wait"]["models"][0]["state"], "running, not registered",
+        "{doc}"
+    );
+    assert!(!doc["messages"].as_array().expect("messages").is_empty());
+}
+
 #[test]
 fn timeout_needs_wait() {
     let sandbox = Sandbox::new();

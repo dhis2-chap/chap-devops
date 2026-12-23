@@ -1,23 +1,14 @@
 //! `DIR/.env`: whether `init` writes it, and the secrets that go in it.
 
 use crate::auth;
+use crate::components::{
+    DHIS2_ENCRYPTION_PASSWORD_ENV_VAR, S3_ACCESS_KEY_ENV_VAR, S3_SECRET_KEY_ENV_VAR,
+};
 use crate::compose::sync::{EnvTag, set_env_chap_tag};
 use crate::error::Result;
-use crate::project::{API_PORT_ENV_VAR, AuthState, CHAP_TAG_ENV_VAR, ENV_FILE};
+use crate::project::{AuthState, CHAP_TAG_ENV_VAR, ENV_FILE, Project};
 use serde::Serialize;
 use std::path::Path;
-
-/// The port an active (uncommented) `CHAP_API_PORT=` line of a `.env` sets.
-///
-/// A commented placeholder is not a setting, and a value that is not a port
-/// number is the operator's problem to see for themselves - neither yields a
-/// warning here.
-pub(super) fn env_api_port(body: &str) -> Option<u16> {
-    body.lines()
-        .map(str::trim)
-        .filter_map(|line| line.strip_prefix(&format!("{API_PORT_ENV_VAR}=")))
-        .find_map(|value| value.trim().parse::<u16>().ok())
-}
 
 /// What `init` did with `DIR/.env`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -42,6 +33,37 @@ pub(super) fn env_action(exists: bool, fresh_env: bool, no_env: bool) -> EnvActi
         (false, true, false) => EnvAction::Kept,
         (false, _, _) => EnvAction::Written,
     }
+}
+
+/// The warnings for the components that have no secret, one for each.
+///
+/// `sync` writes a secret only into a `.env` that is there, so after `--no-env`
+/// compose reads each as empty. The passwords of the databases have a default.
+pub(super) fn missing_secrets(project: &Project) -> Vec<String> {
+    let components = &project.state.components;
+    let body = std::fs::read_to_string(project.dir.join(ENV_FILE)).unwrap_or_default();
+    let missing = |keys: &[&'static str]| -> Vec<&'static str> {
+        keys.iter()
+            .copied()
+            .filter(|key| crate::dotenv::non_empty(&body, key).is_none())
+            .collect()
+    };
+    let mut warnings = Vec::new();
+    let s3 = missing(&[S3_ACCESS_KEY_ENV_VAR, S3_SECRET_KEY_ENV_VAR]);
+    if components.s3.enabled && !s3.is_empty() {
+        warnings.push(format!(
+            "--no-env wrote no credentials for s3; set {} in `.env` before `chap-devops up`",
+            s3.join(" and ")
+        ));
+    }
+    if components.dhis2.enabled && !missing(&[DHIS2_ENCRYPTION_PASSWORD_ENV_VAR]).is_empty() {
+        warnings.push(format!(
+            "--no-env wrote no encryption password for dhis2; set \
+             {DHIS2_ENCRYPTION_PASSWORD_ENV_VAR} in `.env`, with 24 characters or more, before \
+             `chap-devops up`"
+        ));
+    }
+    warnings
 }
 
 /// 32 lowercase hex characters, so the generated password is URL-safe inside

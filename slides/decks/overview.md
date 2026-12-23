@@ -211,8 +211,8 @@ chap-devops auth show --reveal                         # read the token
 - **chap-core**: a release tag. `init` resolves `latest` to the release it
   points at today, for example `v2.9.0`.
 - **DHIS2**: a minor line, `2.42`, so a patch release comes with a pull.
-- **OGS and S3**: moving tags (`main`, `latest`), because they publish no
-  releases. Set `OGS_IMAGE_TAG` in `.env` to pin one.
+- **OGS and S3**: moving tags (`main`, `latest`). The OGS release 0.2.0
+  has no authentication and no S3 storage yet.
 
 Only `chap-devops models enable` and `chap-devops update` move a model pin.
 

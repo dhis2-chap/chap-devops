@@ -3,7 +3,7 @@
 //! confirmation.
 
 use super::text::{
-    centered, channel_label, fit, overlay, truncate, width_of_line, with_tail, wrap,
+    centered, channel_label, fit, overlay, plural, truncate, width_of_line, with_tail,
 };
 use super::{bar_width, keybar};
 use crate::tui::app::{App, Command, Page, PortWant};
@@ -25,8 +25,8 @@ pub(super) fn draw_port_dialog(frame: &mut Frame, area: Rect, app: &App, theme: 
         return;
     };
     let now = match row.want {
-        PortWant::None => "via chap-core".to_string(),
-        PortWant::Auto => "auto".to_string(),
+        PortWant::None if app.components.has_chap_core_api() => "via chap-core".to_string(),
+        PortWant::None | PortWant::Auto => "auto".to_string(),
         PortWant::Exact(port) => format!("port {port}"),
     };
     let lines = vec![
@@ -194,7 +194,7 @@ pub(super) fn draw_dhis2_version_dialog(frame: &mut Frame, area: Rect, app: &App
 }
 
 /// A centred dialog: a rounded box with its own key line along the bottom.
-pub(super) fn draw_dialog(
+pub(crate) fn draw_dialog(
     frame: &mut Frame,
     area: Rect,
     title: &str,
@@ -220,26 +220,21 @@ pub(super) fn draw_dialog(
     frame.render_widget(Paragraph::new(lines).block(overlay(theme, title)), popup);
 }
 
-/// The command palette: a filter line, what it matched, and every command it
-/// could have matched.
+/// The command palette: a filter line, and the commands it matched.
 pub(super) fn draw_palette(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
     let matches = app.palette_matches();
     let total = app.commands().len();
     let width = area.width.saturating_sub(4).clamp(1, 72);
 
     let inner_w = width.saturating_sub(2) as usize;
-    let strip = wrap(
-        &app.commands()
-            .iter()
-            .map(|c| c.short)
-            .collect::<Vec<&str>>()
-            .join(" · "),
-        inner_w.saturating_sub(1),
-    );
-    let strip: Vec<String> = strip.into_iter().take(3).collect();
+    // The borders, the filter line and the rule under it.
+    const FRAME: usize = 4;
     let rows = matches.len().max(1);
-    let height = (2 + 1 + 1 + rows + 1 + strip.len()) as u16;
-    let popup = centered(area, width, height.min(area.height.max(1)));
+    let popup = centered(area, width, (FRAME + rows) as u16);
+    // A terminal too short for the whole list scrolls it, so the command that
+    // Enter runs is always on the screen.
+    let room = usize::from(popup.height).saturating_sub(FRAME).max(1);
+    let first = (app.palette_cursor + 1).saturating_sub(room);
 
     let mut lines = vec![prompt_line(app, matches.len(), total, inner_w, theme)];
     lines.push(rule_line(inner_w, theme));
@@ -249,20 +244,13 @@ pub(super) fn draw_palette(frame: &mut Frame, area: Rect, app: &App, theme: &The
             theme.dim_style(),
         )));
     }
-    for (i, command) in matches.iter().enumerate() {
+    for (i, command) in matches.iter().enumerate().skip(first).take(room) {
         lines.push(command_line(
             command,
             i == app.palette_cursor,
             inner_w,
             theme,
         ));
-    }
-    lines.push(rule_line(inner_w, theme));
-    for line in strip {
-        lines.push(Line::from(Span::styled(
-            format!(" {line}"),
-            theme.dim_style(),
-        )));
     }
 
     frame.render_widget(Clear, popup);
@@ -329,8 +317,13 @@ fn rule_line<'a>(width: usize, theme: &Theme) -> Line<'a> {
     Line::from(Span::styled("─".repeat(width), theme.dim_style()))
 }
 
-pub(super) fn draw_help(frame: &mut Frame, area: Rect, theme: &Theme) {
-    let entries = keys::help_entries();
+/// The key help: `entries` are the keys and what they do.
+pub(crate) fn draw_help(
+    frame: &mut Frame,
+    area: Rect,
+    entries: &[(&'static str, &'static str)],
+    theme: &Theme,
+) {
     let lines: Vec<Line> = entries
         .iter()
         .map(|&(key, what)| {
@@ -360,20 +353,15 @@ pub(super) fn draw_help(frame: &mut Frame, area: Rect, theme: &Theme) {
     frame.render_widget(Paragraph::new(lines).block(overlay(theme, "Keys")), popup);
 }
 
-pub(super) fn draw_confirm(frame: &mut Frame, area: Rect, theme: &Theme) {
-    let popup = centered(area, 46, 4);
+/// The quit question: how much would be lost, and the three ways to answer.
+pub(super) fn draw_confirm(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
+    let pending = app.counts().pending;
     let lines = vec![
         Line::from(Span::styled(
-            " There are unsaved changes.",
+            format!(" {pending} unsaved change{}", plural(pending)),
             theme.warn_style(),
         )),
-        Line::from(vec![
-            Span::raw(" Quit anyway? "),
-            Span::styled("y", theme.bad_style()),
-            Span::raw(" / "),
-            Span::styled("n", theme.ok_style()),
-        ]),
+        Line::raw(""),
     ];
-    frame.render_widget(Clear, popup);
-    frame.render_widget(Paragraph::new(lines).block(overlay(theme, "Quit")), popup);
+    draw_dialog(frame, area, "Quit", lines, &keys::quit_dialog_keys(), theme);
 }

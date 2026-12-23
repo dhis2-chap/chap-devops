@@ -131,24 +131,36 @@ pub fn exact_version<'a>(
         ));
     };
     let instance = dhis_version_parts(dhis_version);
-    if !instance.is_empty() && !fits(version, &instance) {
-        return Err(format!(
-            "version {wanted} needs DHIS2 {} or newer, and this DHIS2 is {dhis_version}",
-            version.min_dhis_version.as_deref().unwrap_or("?")
-        ));
+    match unmet_bound(version, &instance) {
+        Some(needs) if !instance.is_empty() => Err(format!(
+            "version {wanted} needs DHIS2 {needs}, and this DHIS2 is {dhis_version}"
+        )),
+        _ => Ok(version),
     }
-    Ok(version)
 }
 
 /// Whether one published version runs on an instance of these parts.
 fn fits(version: &HubVersion, instance: &[u64]) -> bool {
-    let at_least = bound(version.min_dhis_version.as_deref())
-        .map(|min| compare_parts(instance, &min) != std::cmp::Ordering::Less)
-        .unwrap_or(true);
-    let at_most = bound(version.max_dhis_version.as_deref())
-        .map(|max| compare_parts(instance, &max) != std::cmp::Ordering::Greater)
-        .unwrap_or(true);
-    at_least && at_most
+    unmet_bound(version, instance).is_none()
+}
+
+/// The bound of a published version that an instance of these parts is
+/// outside of: `2.43 or newer`, or `2.41 or older`.
+fn unmet_bound(version: &HubVersion, instance: &[u64]) -> Option<String> {
+    let (min, max) = (&version.min_dhis_version, &version.max_dhis_version);
+    let below = |bound: Vec<u64>| compare_parts(instance, &bound).is_lt();
+    // A maximum of 2.42 means every 2.42, so 2.42.6 is not above it.
+    let above = |bound: Vec<u64>| {
+        let same_length = &instance[..instance.len().min(bound.len())];
+        compare_parts(same_length, &bound).is_gt()
+    };
+    if bound(min.as_deref()).is_some_and(below) {
+        return min.as_ref().map(|min| format!("{min} or newer"));
+    }
+    if bound(max.as_deref()).is_some_and(above) {
+        return max.as_ref().map(|max| format!("{max} or older"));
+    }
+    None
 }
 
 /// The version a declared bound names, or `None` where it names none.

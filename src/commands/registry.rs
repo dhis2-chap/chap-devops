@@ -1,4 +1,4 @@
-//! `chap-devops registry update|show`.
+//! `chap-devops registry update|list`.
 
 use crate::cli::RegistryCmd;
 use crate::commands::Ctx;
@@ -16,7 +16,7 @@ struct RegistryReport {
     cache_dir: PathBuf,
     models: usize,
     /// What `update` changed against the cached copy; absent when there
-    /// was none, and for `show`.
+    /// was none, and for `list`.
     #[serde(skip_serializing_if = "Option::is_none")]
     changes: Option<registry::changes::Changes>,
     #[serde(skip)]
@@ -85,7 +85,7 @@ fn list(ctx: &Ctx) -> Result<()> {
             }
             text.push_str(&format!("  {}\n", ctx.out.dim(id)));
         }
-        println!("{text}");
+        crate::output::print_line(&text);
     }
     ctx.out.report(&report, |lines| shown(&report, lines))
 }

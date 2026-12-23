@@ -26,7 +26,7 @@ fn the_project_only_commands_are_documented_even_though_help_hides_them() {
         "## chap-devops up",
         "## chap-devops down",
         "## chap-devops logs",
-        "## chap-devops ui",
+        "## chap-devops sync",
     ] {
         assert!(out.contains(path), "{path} is missing from the reference");
     }
@@ -77,7 +77,7 @@ fn a_table_cell_never_ends_early() {
 fn help_texts_and_defaults_reach_the_table() {
     let out = reference();
     assert!(out.contains("Default: `none`"), "init --models none");
-    assert!(out.contains("Default: `8700`"), "init --api-port 8700");
+    assert!(out.contains("Default: `5001`"), "init --port-base 5001");
     assert!(
         out.contains("Never touch the network"),
         "the global --offline help"

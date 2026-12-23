@@ -7,14 +7,17 @@ use predicates::prelude::PredicateBooleanExt;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
-/// A `docker` that lists `v2.3.1` and `master` as the local chap-core tags
-/// and `v2.2.0` as the worker's, answers `network inspect` when `NETWORK_UP`
-/// is set, and for `run` touches `$WRITE` in the current directory and exits
-/// `$CHAP_EXIT`, the way chap does when it writes a file. The chapkit probe
-/// exits `$PROBE_EXIT`; compose lists `$RUNNING` as running, and
-/// `$SERVICES` as its services. Any other image is local when `$IMAGE_HERE`
-/// is set, and a pull exits `$PULL_EXIT`: `docker pull`, or the compose pull
-/// of the file on stdin, which goes into the log.
+/// A `docker` that has the chap-core image at `v2.3.1` and `master` and the
+/// worker's at `v2.2.0` (none with `$GONE`; `$CORE_HERE` and `$WORKER_HERE` add
+/// every other tag), answers `network inspect` when `NETWORK_UP` is set, and
+/// for `run` touches `$WRITE` in the current directory and exits `$CHAP_EXIT`,
+/// the way chap does when it writes a file. The chapkit probe exits
+/// `$PROBE_EXIT`; compose lists `$RUNNING` as running, `$STARTS` too after an
+/// `up -d`, and `$SERVICES` as its services. Any other image is local when
+/// `$IMAGE_HERE` is set, and a pull exits `$PULL_EXIT`: `docker pull`, or the
+/// compose pull of the file on stdin, which goes into the log. With `$SIGNAL`,
+/// the step `$SIGNAL_AT` (`up`, `probe` or `run`) sends that signal to
+/// chap-devops alone, its parent, and goes on for a second.
 pub(crate) fn fake_docker() -> (TempDir, PathBuf, PathBuf) {
     let temp = tempfile::tempdir().expect("a directory for the fake docker");
     let bin = temp.path().join("bin");
@@ -23,10 +26,16 @@ pub(crate) fn fake_docker() -> (TempDir, PathBuf, PathBuf) {
     let script = format!(
         "#!/bin/sh\n\
          echo \"$*\" >> '{log}'\n\
+         at() {{ if [ \"$SIGNAL_AT\" = \"$1\" ]; then \
+         kill \"-$SIGNAL\" $PPID; sleep 1; fi; }}\n\
          case \"$*\" in\n\
          'image ls ghcr.io/dhis2-chap/chap-core'*) printf 'master\\nv2.3.1\\n<none>\\n'; exit 0;;\n\
          'image ls ghcr.io/dhis2-chap/chap-worker'*) printf 'v2.2.0\\n'; exit 0;;\n\
          'network inspect'*) [ -n \"$NETWORK_UP\" ] && exit 0; exit 1;;\n\
+         'image inspect --format {{{{.Id}}}} ghcr.io/dhis2-chap/chap-worker:v2.2.0'|\
+         'image inspect --format {{{{.Id}}}} ghcr.io/dhis2-chap/chap-core:v2.3.1'|\
+         'image inspect --format {{{{.Id}}}} ghcr.io/dhis2-chap/chap-core:master') \
+         [ -z \"$GONE\" ] && echo sha256:here && exit 0; exit 1;;\n\
          'image inspect --format {{{{.Id}}}} ghcr.io/dhis2-chap/chap-worker'*) \
          [ -n \"$WORKER_HERE\" ] && echo sha256:worker && exit 0; exit 1;;\n\
          'image inspect --format {{{{.Id}}}} ghcr.io/dhis2-chap/chap-core'*) \
@@ -35,13 +44,15 @@ pub(crate) fn fake_docker() -> (TempDir, PathBuf, PathBuf) {
          [ -n \"$IMAGE_HERE\" ] && echo sha256:image && exit 0; exit 1;;\n\
          pull*) exit \"${{PULL_EXIT:-0}}\";;\n\
          'run --rm -v /var/run/docker.sock'*) echo 0; exit 0;;\n\
-         'run --rm --platform'*) exit \"${{PROBE_EXIT:-0}}\";;\n\
+         'run --rm --platform'*) at probe; exit \"${{PROBE_EXIT:-0}}\";;\n\
          run*) echo \"hints=$DOCKER_CLI_HINTS\" >> '{log}'; \
-         [ -n \"$WRITE\" ] && touch \"$WRITE\"; exit \"${{CHAP_EXIT:-0}}\";;\n\
+         [ -n \"$WRITE\" ] && touch \"$WRITE\"; at run; exit \"${{CHAP_EXIT:-0}}\";;\n\
          'compose -p chap-devops-pull -f - pull') cat >> '{log}'; echo >> '{log}'; \
          exit \"${{PULL_EXIT:-0}}\";;\n\
-         compose*' ps --format json'*) [ -n \"$RUNNING\" ] && \
-         printf '{{\"Service\":\"%s\",\"State\":\"running\"}}\\n' \"$RUNNING\"; exit 0;;\n\
+         compose*' ps --format json'*) up=\"$RUNNING\"; \
+         [ -f '{log}.up' ] && up=\"$STARTS\"; [ -n \"$up\" ] && \
+         printf '{{\"Service\":\"%s\",\"State\":\"running\"}}\\n' \"$up\"; exit 0;;\n\
+         compose*' up -d '*) touch '{log}.up'; at up; exit \"${{UP_EXIT:-0}}\";;\n\
          compose*' config --services'*) printf '%s\\n' $SERVICES; exit 0;;\n\
          compose*) exit 0;;\n\
          esac\n\
@@ -121,69 +132,33 @@ fn a_command_without_a_model_runs_in_the_core_image_and_names_what_it_wrote() {
     );
 }
 
-/// An image this docker does not have is pulled before the run, through
-/// compose, and a pull that fails stops before `docker run`.
-///
-/// Without `--offline`, which [`chap_in`] always gives: with it, nothing is
-/// pulled. The tag is given, so no release is asked for.
-#[test]
-fn a_missing_image_is_pulled_before_the_run() {
-    let sandbox = Sandbox::new();
-    let work = workdir(&sandbox);
-    let (_temp, bin, log) = fake_docker();
-    let online = || {
-        let mut cmd =
-            assert_cmd::Command::cargo_bin("chap-devops").expect("the chap-devops binary is built");
-        cmd.env("CHAP_DEVOPS_CACHE_DIR", sandbox.cache.path())
-            .env("CHAP_DEVOPS_DATA_DIR", sandbox.cache.path().join("data"))
-            .env("CHAP_DEVOPS_GITHUB_API", "http://127.0.0.1:1")
-            .env(
-                "PATH",
-                format!(
-                    "{}:{}",
-                    bin.display(),
-                    std::env::var("PATH").unwrap_or_default()
-                ),
-            )
-            .current_dir(&work)
-            .args(["chap", "--tag", "v2.3.1", "eval", "--help"]);
-        cmd
-    };
-
-    online().assert().success();
-    let calls = std::fs::read_to_string(&log).unwrap();
-    let pull = calls
-        .find(r#"{"services":{"pull":{"image":"ghcr.io/dhis2-chap/chap-core:v2.3.1","platform":"linux/amd64"}}}"#)
-        .unwrap_or_else(|| panic!("no pull in:\n{calls}"));
-    let run = calls.find("run --rm -i").expect("a run");
-    assert!(pull < run, "{calls}");
-
-    // A pull that fails is said as such, and nothing runs.
-    std::fs::write(&log, "").unwrap();
-    online()
-        .env("PULL_EXIT", "1")
-        .assert()
-        .failure()
-        .stderr(predicates::str::contains(
-            "could not pull ghcr.io/dhis2-chap/chap-core:v2.3.1; the message from docker is above",
-        ));
-    assert!(
-        !std::fs::read_to_string(&log)
-            .unwrap()
-            .contains("run --rm -i")
-    );
-
-    // An image that is here is not pulled, and with --offline nothing is.
-    std::fs::write(&log, "").unwrap();
-    online().env("CORE_HERE", "1").assert().success();
-    chap_with_docker(&sandbox, &work, &bin, &["chap", "eval", "--help"])
-        .assert()
-        .success();
-    assert!(
-        !std::fs::read_to_string(&log)
-            .unwrap()
-            .contains("chap-devops-pull")
-    );
+/// [`chap_with_docker`] without the `--offline` of [`chap_in`], so that a
+/// missing image is pulled. No test asks the network: no release is there, so
+/// a test gives the tag.
+pub(crate) fn chap_that_pulls(
+    sandbox: &Sandbox,
+    cwd: &Path,
+    bin: &Path,
+    args: &[&str],
+) -> assert_cmd::Command {
+    let mut cmd =
+        assert_cmd::Command::cargo_bin("chap-devops").expect("the chap-devops binary is built");
+    cmd.env("CHAP_DEVOPS_CACHE_DIR", sandbox.cache.path())
+        .env("CHAP_DEVOPS_DATA_DIR", sandbox.cache.path().join("data"))
+        .env("CHAP_DEVOPS_GITHUB_API", "http://127.0.0.1:1")
+        .env("CHAP_DEVOPS_GITHUB_RAW", "http://127.0.0.1:1")
+        .env("CHAP_DEVOPS_GHCR_URL", "http://127.0.0.1:1")
+        .env(
+            "PATH",
+            format!(
+                "{}:{}",
+                bin.display(),
+                std::env::var("PATH").unwrap_or_default()
+            ),
+        )
+        .current_dir(cwd)
+        .args(args);
+    cmd
 }
 
 #[test]
@@ -313,6 +288,7 @@ fn a_run_in_a_deployment_uses_its_tag_and_reaches_its_models() {
     // Help touches no model, so it says nothing about the models or files.
     chap_with_docker(&sandbox, &dir, &bin, &["chap", "--version"])
         .env("NETWORK_UP", "1")
+        .env("CORE_HERE", "1")
         .assert()
         .success()
         .stderr(predicates::str::contains("models:").not())
@@ -321,7 +297,7 @@ fn a_run_in_a_deployment_uses_its_tag_and_reaches_its_models() {
 }
 
 /// A deployment with one model, its compose project and the model's service.
-fn deployment(sandbox: &Sandbox) -> (PathBuf, String, String) {
+pub(crate) fn deployment(sandbox: &Sandbox) -> (PathBuf, String, String) {
     let dir = sandbox.project();
     sandbox
         .init(&["--models", "chapkit_ewars_model"])
@@ -353,6 +329,7 @@ fn a_model_id_in_a_deployment_that_is_down_starts_only_that_model() {
 
     chap_with_docker(&sandbox, &eval, &bin, &args)
         .env("NETWORK_UP", "1")
+        .env("CORE_HERE", "1")
         .env("SERVICES", format!("chap {service} {service}-init"))
         .env("WRITE", "e.nc")
         .assert()
@@ -392,42 +369,6 @@ fn a_model_id_in_a_deployment_that_is_down_starts_only_that_model() {
         Some(format!("http://{service}:8000").as_str())
     );
     assert!(calls.contains("hints=false"), "{calls}");
-}
-
-#[test]
-fn stop_stops_what_the_run_started_and_nothing_that_ran_before() {
-    let sandbox = Sandbox::new();
-    let (dir, _project, service) = deployment(&sandbox);
-    let (_temp, bin, log) = fake_docker();
-    let args = [
-        "chap",
-        "--stop",
-        "eval",
-        "--model-name",
-        "chapkit_ewars_model",
-    ];
-
-    chap_with_docker(&sandbox, &dir, &bin, &args)
-        .env("NETWORK_UP", "1")
-        .assert()
-        .success()
-        .stderr(predicates::str::contains(format!(
-            "stopped {service}, as --stop asked"
-        )));
-    let calls = std::fs::read_to_string(&log).unwrap();
-    assert!(calls.contains(&format!(" stop {service}")), "{calls}");
-
-    // Running already: nothing is started, and --stop leaves it alone.
-    std::fs::write(&log, "").unwrap();
-    chap_with_docker(&sandbox, &dir, &bin, &args)
-        .env("NETWORK_UP", "1")
-        .env("RUNNING", &service)
-        .assert()
-        .success()
-        .stderr(predicates::str::contains("starting").not());
-    let calls = std::fs::read_to_string(&log).unwrap();
-    assert!(!calls.contains(" up "), "{calls}");
-    assert!(!calls.contains(" stop "), "{calls}");
 }
 
 #[test]
@@ -494,6 +435,7 @@ fn a_run_in_the_deployment_directory_suggests_a_subdirectory() {
     let (_temp, bin, _log) = fake_docker();
 
     chap_with_docker(&sandbox, &dir, &bin, &["chap", "validate", "data.csv"])
+        .env("CORE_HERE", "1")
         .assert()
         .success()
         .stderr(predicates::str::contains(
@@ -502,6 +444,7 @@ fn a_run_in_the_deployment_directory_suggests_a_subdirectory() {
     let eval = dir.join("eval");
     std::fs::create_dir_all(&eval).unwrap();
     chap_with_docker(&sandbox, &eval, &bin, &["chap", "validate", "data.csv"])
+        .env("CORE_HERE", "1")
         .assert()
         .success()
         .stderr(predicates::str::contains("this is the deployment directory").not());
@@ -597,7 +540,7 @@ fn json_and_a_missing_group_and_a_missing_image_are_refused_with_the_way_out() {
 
 /// The real image answers: chap runs as this user, in this directory.
 #[test]
-#[ignore = "pulls ghcr.io/dhis2-chap/chap-core (2.4 GB); run with `cargo test -- --ignored`"]
+#[ignore = "pulls ghcr.io/dhis2-chap/chap-core (2.6 GB); run with `cargo test -- --ignored`"]
 fn the_chap_cli_answers_from_the_real_image() {
     if !docker_ready() {
         return;
@@ -605,7 +548,13 @@ fn the_chap_cli_answers_from_the_real_image() {
     let sandbox = Sandbox::new();
     let work = workdir(&sandbox);
     // No arguments: chap's own help, not the help of chap-devops's options.
-    chap_in(&sandbox, &work, &["chap", "--tag", "v2.3.1"])
+    // Not `chap_in`, whose `--offline` refuses to pull the image.
+    assert_cmd::Command::cargo_bin("chap-devops")
+        .expect("the chap-devops binary is built")
+        .env("CHAP_DEVOPS_CACHE_DIR", sandbox.cache.path())
+        .env("CHAP_DEVOPS_DATA_DIR", sandbox.cache.path().join("data"))
+        .current_dir(&work)
+        .args(["chap", "--tag", "v2.9.0"])
         .assert()
         .success()
         .stdout(predicates::str::contains("plot-backtest"));
@@ -697,27 +646,4 @@ fn the_directory_of_an_output_file_is_made_before_the_run() {
     .assert()
     .success();
     assert!(work.join("out/new").is_dir());
-}
-
-/// A deployment without chap-core has no worker image, so a run that needs
-/// no R takes the core image there too, and pulls nothing large.
-#[test]
-fn a_run_takes_the_image_that_is_already_here() {
-    let sandbox = Sandbox::new();
-    let dir = sandbox.project();
-    sandbox
-        .init(&["--only", "none", "--models", "none"])
-        .assert()
-        .success();
-    let tag = state(&dir)["chap_image_tag"].as_str().unwrap().to_string();
-    let (_temp, bin, log) = fake_docker();
-    chap_with_docker(&sandbox, &dir, &bin, &["chap", "eval", "--help"])
-        .env("CORE_HERE", "1")
-        .assert()
-        .success();
-    let args = chap_run(&log);
-    assert!(
-        args.contains(&format!("ghcr.io/dhis2-chap/chap-core:{tag}")),
-        "{args:?}"
-    );
 }

@@ -1,4 +1,5 @@
 use crate::common::*;
+use predicates::prelude::PredicateBooleanExt;
 use serde_json::Value as Json;
 use std::path::Path;
 use std::path::PathBuf;
@@ -29,10 +30,28 @@ fn disabling_a_model_that_is_not_enabled_fails() {
     let sandbox = Sandbox::new();
     sandbox.init(&["--models", "none"]).assert().success();
     sandbox
-        .models(&["disable", "auto_arima_chapkit"])
+        .models(&["disable", "no_such_model"])
         .assert()
         .failure()
-        .stderr(predicates::str::contains("unknown model"));
+        .stderr(predicates::str::contains("unknown model `no_such_model`"));
+    // A model the marketplace lists is not unknown, it is only off.
+    sandbox
+        .models(&["disable", "auto-arima-chapkit"])
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains(
+            "auto_arima_chapkit is not enabled in this deployment, so there is nothing to disable",
+        ));
+    for command in ["expose", "unexpose"] {
+        sandbox
+            .models(&[command, "auto-arima-chapkit"])
+            .assert()
+            .failure()
+            .stderr(predicates::str::contains(
+                "auto_arima_chapkit is not enabled in this deployment; enable it with \
+                 `chap-devops models enable auto_arima_chapkit`",
+            ));
+    }
 }
 
 /// `models add` names `--allow-starter` when its source is a starter, so it has
@@ -236,7 +255,9 @@ fn expose_and_unexpose_move_a_models_host_port_without_moving_its_pin() {
         .models(&["expose", "auto_arima_chapkit"])
         .assert()
         .failure()
-        .stderr(predicates::str::contains("unknown model"));
+        .stderr(predicates::str::contains(
+            "auto_arima_chapkit is not enabled in this deployment",
+        ));
 }
 
 #[test]
@@ -370,6 +391,50 @@ fn json_output_parses_for_init_and_enable() {
         value["url"],
         "http://localhost:8700/v2/services/auto-arima-chapkit/run/"
     );
+}
+
+/// Without a chap-core, the host port is the only way to a model: no command
+/// takes it away, and none names a proxy that is not there.
+#[test]
+fn a_deployment_without_chap_core_names_no_proxy() {
+    let sandbox = Sandbox::new();
+    let base = port_base();
+    sandbox
+        .init(&[
+            "--only",
+            "none",
+            "--models",
+            "auto_arima_chapkit",
+            "--port-base",
+            &base.to_string(),
+        ])
+        .assert()
+        .success();
+    sandbox
+        .models(&["unexpose", "auto-arima-chapkit"])
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains(
+            "this deployment has no chap-core, so nothing outside it reaches \
+             auto_arima_chapkit without a host port; to change the port, run \
+             `chap-devops models expose auto_arima_chapkit --port auto`",
+        ));
+    sandbox
+        .models(&["list", "--enabled"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains(base.to_string()));
+
+    // A model that has none, as the terminal UI can leave it.
+    let state = sandbox.project().join(".chap-devops/models.yaml");
+    let without = read(&state).replace(&format!("host_port: {base}"), "host_port: null");
+    std::fs::write(&state, without).expect("models.yaml");
+    sandbox
+        .models(&["list", "--enabled"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("no host port"))
+        .stdout(predicates::str::contains("via chap-core").not());
 }
 
 #[test]
@@ -566,8 +631,9 @@ fn changing_commands_say_ok_and_name_the_model_under_json() {
 fn a_second_enable_or_expose_says_nothing_changed() {
     let sandbox = Sandbox::new();
     let dir = sandbox.project();
+    let base = port_base().to_string();
     sandbox
-        .init(&["--models", "chapkit_ewars_model"])
+        .init(&["--models", "chapkit_ewars_model", "--port-base", &base])
         .assert()
         .success();
     let out = sandbox
@@ -651,4 +717,27 @@ fn enable_takes_several_ids_and_refuses_the_options_of_one_model() {
             "--version is for one model, and this names 2",
         ));
     assert!(state(&dir)["models"]["chapkit_ghr_model"].is_null());
+}
+
+/// The bare command is the terminal UI. Without a screen it prints the list
+/// instead, inside a deployment and outside one, and `--json` stays JSON.
+#[test]
+fn bare_models_is_the_list_where_there_is_no_terminal() {
+    let sandbox = Sandbox::new();
+    let outside = sandbox.home.path().to_path_buf();
+    sandbox.init(&["--models", "none"]).assert().success();
+    let inside = sandbox.project();
+    for dir in [&outside, &inside] {
+        let of = |args: &[&str]| {
+            let output = chap_in(&sandbox, dir, args).assert().success();
+            String::from_utf8(output.get_output().stdout.clone()).expect("text")
+        };
+        assert_eq!(of(&["models"]), of(&["models", "list"]));
+        let json: serde_json::Value =
+            serde_json::from_str(&of(&["--json", "models"])).expect("one JSON document");
+        assert_eq!(
+            json,
+            serde_json::from_str::<serde_json::Value>(&of(&["--json", "models", "list"])).unwrap()
+        );
+    }
 }

@@ -2,29 +2,11 @@
 //! it, and the network that reaches its models.
 
 use super::plan;
-use super::start::Model;
 use crate::commands::Ctx;
 use crate::commands::run::target;
 use crate::docker;
 use crate::error::{ChapError, Result};
 use crate::project::Project;
-
-/// The closing note for a model this run started and left running.
-pub(super) fn keeps_running(model: &Model, place: &Place) -> String {
-    match &place.deployment {
-        Some(project) => format!(
-            "{} keeps running for the next run; `chap-devops -C {} down` stops it, and `--stop` \
-             stops it after a run",
-            model.service,
-            project.dir.display()
-        ),
-        None => format!(
-            "{} keeps running for the next run; `chap-devops stop {}` stops it, and `--stop` stops \
-             it after a run",
-            model.id, model.id
-        ),
-    }
-}
 
 /// The deployment or group the run belongs to, when there is one, and the
 /// network that reaches its models.
@@ -90,16 +72,16 @@ pub(super) fn loopback_refusal(url: &str, port: u16, place: &Place) -> String {
             .map(|model| model.service_id.clone())
     });
     match (service, &place.network) {
-        (Some(service), Some(_)) => format!(
-            "`{url}` is this machine, and in the container `localhost` is the container \
-             itself; use `--model-name http://{service}:{}`, the same model on the network",
-            plan::MODEL_PORT
-        ),
+        (Some(service), Some(_)) => {
+            let instead = format!("http://{service}:{}", plan::MODEL_PORT);
+            format!(
+                "{}, the same model on the network",
+                plan::loopback_refusal(url, "--model-name", &instead)
+            )
+        }
         _ => format!(
-            "`{url}` is this machine, and in the container `localhost` is the container \
-             itself; use `--model-name http://{}:{port}`, or give a model id such as \
-             `auto_arima_chapkit` and chap-devops starts it",
-            crate::components::HOST_GATEWAY
+            "{}, or give a model id such as `auto_arima_chapkit` and chap-devops starts it",
+            plan::loopback_refusal(url, "--model-name", &plan::host_url(port))
         ),
     }
 }

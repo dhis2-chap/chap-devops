@@ -95,7 +95,7 @@ fn blank_rows_draw_nothing() {
 fn the_file_is_named_after_the_second_it_was_taken_in() {
     // 2026-09-25T14:30:12Z.
     let now = UNIX_EPOCH + Duration::from_secs(1_790_346_612);
-    assert_eq!(file_name(now), "chap-devops-ui-20260925-143012.svg");
+    assert_eq!(file_name(now), "chap-devops-models-20260925-143012.svg");
     assert_eq!(stamp(0), "19700101-000000");
     // A leap day, which is where a home-made calendar goes wrong.
     assert_eq!(stamp(1_709_164_800), "20240229-000000");
@@ -109,9 +109,9 @@ fn saving_writes_the_file_and_says_where() {
     let now = UNIX_EPOCH + Duration::from_secs(1_790_346_612);
 
     let message = save_in(dir.path(), &buffer, &Theme::default(), now);
-    assert_eq!(message, "saved chap-devops-ui-20260925-143012.svg");
+    assert_eq!(message, "saved chap-devops-models-20260925-143012.svg");
     let written =
-        std::fs::read_to_string(dir.path().join("chap-devops-ui-20260925-143012.svg")).unwrap();
+        std::fs::read_to_string(dir.path().join("chap-devops-models-20260925-143012.svg")).unwrap();
     assert!(written.contains(">chap-devops</tspan>"), "{written}");
 
     // A directory that is not there is a message, not a panic, and
@@ -119,7 +119,7 @@ fn saving_writes_the_file_and_says_where() {
     let missing = dir.path().join("nope");
     let message = save_in(&missing, &buffer, &Theme::default(), now);
     assert!(
-        message.starts_with("could not save `chap-devops-ui-"),
+        message.starts_with("could not save `chap-devops-models-"),
         "{message}"
     );
     assert!(!missing.exists(), "no directory was made");

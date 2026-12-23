@@ -1,15 +1,16 @@
-//! `chap-devops models`, `chap-devops ui` and `chap-devops registry`: the marketplace and what
+//! `chap-devops models` and `chap-devops registry`: the marketplace and what
 //! this deployment runs from it.
 
 use super::PortArg;
 use crate::registry::Channel;
 use clap::{Args, Subcommand};
 
-/// Browse and manage marketplace models
+/// Browse and manage models, in a terminal UI or by command
 #[derive(Debug, Args)]
 pub struct ModelsArgs {
+    /// The bare command opens the terminal UI.
     #[command(subcommand)]
-    pub command: ModelsCmd,
+    pub command: Option<ModelsCmd>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -56,7 +57,7 @@ pub enum ModelsCmd {
 }
 
 /// List marketplace models
-#[derive(Debug, Clone, Args)]
+#[derive(Debug, Clone, Default, Args)]
 pub struct ModelsListArgs {
     /// Include every entry, starters as well as models
     #[arg(long)]
@@ -442,10 +443,6 @@ pub struct ModelsUnexposeArgs {
     #[arg(value_name = "ID")]
     pub id: String,
 }
-
-/// Open the browser: marketplace models and components
-#[derive(Debug, Clone, Args)]
-pub struct UiArgs {}
 
 /// Inspect and refresh the marketplace registry
 #[derive(Debug, Args)]

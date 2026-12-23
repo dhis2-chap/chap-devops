@@ -1,11 +1,12 @@
 //! The enabled models: re-resolved against the marketplace, or against their
 //! own repositories for a manually added one.
 
+use crate::compose::overrides;
 use crate::compose::resolve::{self, UserSource};
 use crate::error::{ChapError, Result};
 use crate::manual;
 use crate::project::{ManualModel, Project};
-use crate::registry::{Registry, VersionSelector};
+use crate::registry::{Channel, Registry, Version, VersionSelector};
 use serde::Serialize;
 
 /// One enabled model's before and after.
@@ -28,9 +29,10 @@ pub struct ModelUpdate {
     pub manual: bool,
     /// The branch a manual entry follows, `null` for every other row.
     pub follow: Option<String>,
-    /// Whether the lookup behind this row could be made at all. False is a
-    /// manual entry whose repository or registry would not answer, which is
-    /// "unchanged" without the claim that nothing has moved.
+    /// Whether the lookup behind this row gave a version to compare. False
+    /// is a manual entry whose repository or registry would not answer, and a
+    /// marketplace entry with no version to move to. Both are "unchanged"
+    /// without the claim that nothing has moved.
     pub checked: bool,
     /// The commit the new tag was built from, where the lookup said.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -44,6 +46,12 @@ pub struct ModelUpdate {
     ///
     /// [`new_user`]: ModelUpdate::new_user
     pub user_from: UserSource,
+    /// Whether [`new_user`] is still an account name, because this is a dry
+    /// run and only a pull tells which ids the name has.
+    ///
+    /// [`new_user`]: ModelUpdate::new_user
+    #[serde(skip)]
+    pub user_needs_pull: bool,
     /// Whether the image at the new tag reads its port from `PORT`.
     pub reads_port: bool,
     /// Whether the registry lists a `linux/arm64` image for the new tag too.
@@ -76,6 +84,7 @@ impl ModelUpdate {
             old_user: entry.user.clone(),
             new_user: entry.user.clone(),
             user_from: entry.user_from,
+            user_needs_pull: false,
             reads_port: entry.reads_port,
             multi_arch: entry.multi_arch,
         }
@@ -95,18 +104,20 @@ pub(super) type FollowFn<'a> = &'a dyn Fn(&str, &ManualModel) -> Option<(String,
 /// ones against the fresh registry, the manual ones against `follow`.
 ///
 /// `follow` is what a manually added model's branch resolves to today -
-/// `(commit, tag)` - or `None` when the lookup could not be made. A manual
-/// entry is never an [`ChapError::UnknownModel`]: the deployment is where its
-/// definition lives, so there is nothing for the catalogue to have dropped.
+/// `(commit, tag)` - or `None` when the lookup could not be made.
+///
+/// A model with no version to move to keeps its pin and gets one warning,
+/// so one entry of the marketplace does not stop the update of the rest.
 pub(super) fn plan(
     project: &Project,
     registry: &Registry,
     follow: FollowFn,
-) -> Result<Vec<ModelUpdate>> {
+    warnings: &mut Vec<String>,
+) -> Vec<ModelUpdate> {
     let mut out = Vec::with_capacity(project.state.models.len());
     for (id, entry) in &project.state.models {
         let mut update = ModelUpdate::unchanged(id, entry);
-        if let Some(manual) = project.state.manual.get(id) {
+        if let Some(manual) = project.state.manual_definition(id) {
             update.manual = true;
             update.follow = manual.follow.clone();
             // A manual entry follows a branch or it is pinned; the channel
@@ -129,10 +140,15 @@ pub(super) fn plan(
             continue;
         }
         if let Some(channel) = entry.channel {
-            let model = registry
-                .get(id)
-                .ok_or_else(|| ChapError::UnknownModel(id.clone()))?;
-            let version = model.resolve(&VersionSelector::Channel(channel))?;
+            let version = match channel_version(registry, id, channel) {
+                Ok(version) => version,
+                Err(err) => {
+                    warnings.push(kept_warning(id, &entry.version, &err));
+                    update.checked = false;
+                    out.push(update);
+                    continue;
+                }
+            };
             update.new_version = version.version.clone();
             update.new_tag = version.image_tag.clone();
             update.new_digest = version.image_digest.clone();
@@ -144,7 +160,43 @@ pub(super) fn plan(
         }
         out.push(update);
     }
-    Ok(out)
+    out
+}
+
+/// The version that `channel` of the marketplace entry `id` points at.
+fn channel_version<'a>(registry: &'a Registry, id: &str, channel: Channel) -> Result<&'a Version> {
+    registry
+        .get(id)
+        .ok_or_else(|| ChapError::UnknownModel(id.to_string()))?
+        .resolve(&VersionSelector::Channel(channel))
+}
+
+/// The warning for a model that keeps its pin because the marketplace gives
+/// it no version to move to, with the way out.
+fn kept_warning(id: &str, version: &str, err: &anyhow::Error) -> String {
+    let (why, way_out) = match err.downcast_ref::<ChapError>() {
+        Some(ChapError::UnknownModel(_)) => (
+            "the marketplace does not list it".to_string(),
+            format!("`chap-devops models disable {id}` removes it"),
+        ),
+        Some(ChapError::NoStable { latest, .. }) => (
+            "it has no verified version".to_string(),
+            format!(
+                "`chap-devops models enable {id} --channel latest` takes the unverified {latest}"
+            ),
+        ),
+        Some(ChapError::UnverifiedStable {
+            version, status, ..
+        }) => (
+            format!("its stable version {version} is {status}, not verified"),
+            format!("`chap-devops models enable {id} --version {version}` takes it anyway"),
+        ),
+        _ => (
+            err.to_string(),
+            format!("`chap-devops models info {id}` lists its versions"),
+        ),
+    };
+    format!("{id} keeps v{version}, because {why}; {way_out}")
 }
 
 /// Re-read the user of every marketplace model the plan moves to a new tag.
@@ -152,7 +204,8 @@ pub(super) fn plan(
 /// A manual entry is left alone: `models add` resolved its user against the
 /// image, and `models remove` plus a fresh add is how that answer is revisited.
 /// A row that is not moving is left alone too - the image behind it has not
-/// changed, so neither has what it runs as.
+/// changed, so neither has what it runs as. A user from `--user` stays: the
+/// operator set it, so the image has no say in it.
 pub(super) fn resolve_users(
     project: &Project,
     models: &mut [ModelUpdate],
@@ -170,11 +223,13 @@ pub(super) fn resolve_users(
                 image_tag: &update.new_tag,
                 image_digest: update.new_digest.as_deref(),
                 data_dir_flag: None,
-                user_flag: None,
+                user_flag: (entry.user_from == UserSource::Flag).then_some(entry.user.as_str()),
             },
             endpoints,
         );
         warnings.extend(resolution.notes.iter().cloned());
+        update.user_needs_pull =
+            !endpoints.pull && overrides::numeric_pair(&resolution.user).is_none();
         update.new_user = resolution.user;
         update.user_from = resolution.user_from;
         update.reads_port = resolution.reads_port;

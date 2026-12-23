@@ -5,44 +5,41 @@
 //! (`run_baseline` jobs); the run waits for those too, because the benchmark
 //! page is only complete when they end.
 //!
-//! The run times are the jobs' own, from `start_time` and `end_time` in
+//! The times are the jobs' own, from `start_time` and `end_time` in
 //! `/v1/jobs`, not the polls: a poll every 3 s cannot time a job of 2 s.
+//! chap-core sets `start_time` when it queues the job (`BUGS.md`), so the
+//! time of a job is its wait for a worker and its run together.
 
 use super::write::{Backtest, POLL};
 use crate::api::Api;
 use crate::commands::Ctx;
-use crate::commands::chap_jobs::{job_status, post};
+use crate::commands::chap_jobs::{job_list, job_status, jobs_of, post};
 use crate::commands::modeltest::first_line;
-use crate::jobs::{Job, Outcome};
+use crate::error::Result;
+use crate::jobs::Outcome;
 use serde_json::Value;
 use std::collections::BTreeSet;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
 /// The job type of a baseline run.
 pub const BASELINE_JOB: &str = "run_baseline";
 
-/// Seconds since the Unix epoch, now.
-fn unix_now() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs_f64())
-        .unwrap_or_default()
-}
-
 /// The ids of the baseline jobs chap-core lists now, so that the run can
-/// tell its own from the ones before it.
-pub fn baseline_jobs(api: &Api) -> BTreeSet<String> {
-    list(api, &format!("/v1/jobs?type={BASELINE_JOB}"))
-        .into_iter()
-        .map(|j| j.id)
-        .collect()
+/// tell its own from the ones before it. An error when chap-core does not
+/// give the list: without it, every old baseline would look like a new one.
+pub fn baseline_jobs(api: &Api) -> Result<BTreeSet<String>> {
+    let jobs = job_list(api, &format!("/v1/jobs?type={BASELINE_JOB}"))?;
+    Ok(jobs.into_iter().map(|j| j.id).collect())
 }
 
-fn list(api: &Api, path: &str) -> Vec<Job> {
-    api.get_json(path)
-        .ok()
-        .and_then(|v| serde_json::from_value(v).ok())
-        .unwrap_or_default()
+/// The dataset and the model in the name of a baseline job. The name is
+/// `baseline/<model>`, and `<dataset>/baseline/<model>` in a chap-core newer
+/// than v2.9.0.
+pub fn baseline_of(name: &str) -> (Option<&str>, &str) {
+    match name.rsplit_once("baseline/") {
+        Some((dataset, model)) => (dataset.strip_suffix('/'), model),
+        None => (None, name),
+    }
 }
 
 /// Start `runs` runs of `models` (id and name) on `dataset`, one
@@ -56,6 +53,9 @@ pub fn start(
 ) -> Vec<Backtest> {
     let mut rows = Vec::new();
     for number in 1..=runs {
+        if crate::interrupt::requested() {
+            break;
+        }
         let body = serde_json::json!({
             "name": format!("bench-{stamp}-{number}"),
             "modelIds": models.iter().map(|(_, name)| name.as_str()).collect::<Vec<_>>(),
@@ -64,9 +64,9 @@ pub fn start(
         let sent = Instant::now();
         let answer = post(api, "/v1/analytics/create-backtests", &body);
         let request_seconds = sent.elapsed().as_secs_f64();
-        let answered_at = unix_now();
         match answer {
             Ok(answer) => {
+                let specification_id = answer.get("specificationId").and_then(Value::as_i64);
                 let jobs = answer
                     .get("jobs")
                     .and_then(Value::as_array)
@@ -100,8 +100,8 @@ pub fn start(
                         status: "PENDING".to_string(),
                         problem: id.is_none().then(|| "chap-core gave no job id".to_string()),
                         job: id,
+                        specification_id,
                         request_seconds: Some(request_seconds),
-                        answered_at: Some(answered_at),
                         ..Backtest::default()
                     });
                 }
@@ -124,37 +124,22 @@ pub fn start(
 }
 
 /// Poll every job until it ends, adding the baseline jobs that were not in
-/// `before` as they appear. Returns whether Ctrl-C stopped the wait.
+/// `before` as they appear, except the ones whose name says that they are for
+/// another dataset than `dataset`. Another person's baseline can still be
+/// among them: only its backtest shows whose it is. Returns whether Ctrl-C
+/// stopped the wait.
 pub fn wait(
     ctx: &Ctx,
     api: &Api,
     rows: &mut Vec<Backtest>,
     before: &BTreeSet<String>,
+    dataset: Option<&str>,
     until: Instant,
 ) -> bool {
-    let started_at = unix_now();
+    if rows.iter().all(|r| r.job.is_none()) {
+        return crate::interrupt::requested();
+    }
     loop {
-        for job in list(api, &format!("/v1/jobs?type={BASELINE_JOB}")) {
-            let ours = !before.contains(&job.id)
-                && !rows
-                    .iter()
-                    .any(|r| r.job.as_deref() == Some(job.id.as_str()));
-            if ours {
-                rows.push(Backtest {
-                    number: 0,
-                    model: job
-                        .name
-                        .strip_prefix("baseline/")
-                        .unwrap_or(&job.name)
-                        .to_string(),
-                    baseline: true,
-                    status: job.status.clone(),
-                    job: Some(job.id.clone()),
-                    answered_at: Some(started_at),
-                    ..Backtest::default()
-                });
-            }
-        }
         let mut running = 0;
         for row in rows.iter_mut().filter(|r| r.job.is_some() && !r.ended) {
             let job = row.job.clone().unwrap_or_default();
@@ -173,6 +158,35 @@ pub fn wait(
                 }
             }
         }
+        // After the statuses: a backtest job queues its baselines before it
+        // ends, so once all have ended, this list has every baseline.
+        match job_list(api, &format!("/v1/jobs?type={BASELINE_JOB}")) {
+            Ok(jobs) => {
+                for job in jobs {
+                    let (on, model) = baseline_of(&job.name);
+                    let elsewhere = on.is_some() && dataset.is_some() && on != dataset;
+                    let known = rows.iter().any(|r| r.job.as_ref() == Some(&job.id));
+                    if elsewhere || known || before.contains(&job.id) {
+                        continue;
+                    }
+                    let ended = !job.outcome().is_running();
+                    running += usize::from(!ended);
+                    rows.push(Backtest {
+                        number: 0,
+                        model: model.to_string(),
+                        baseline: true,
+                        ended,
+                        status: job.status,
+                        job: Some(job.id),
+                        ..Backtest::default()
+                    });
+                }
+            }
+            Err(e) => {
+                ctx.out.verbose(&first_line(&e.to_string()));
+                running += 1;
+            }
+        }
         if running == 0 {
             return false;
         }
@@ -187,17 +201,12 @@ pub fn wait(
     }
 }
 
-/// Fill in each job's run time and its time in the queue, from the job list.
-pub fn times(api: &Api, rows: &mut [Backtest]) {
-    let ids: Vec<String> = rows
-        .iter()
-        .filter_map(|r| r.job.as_deref())
-        .map(|id| format!("ids={}", crate::api::encode(id)))
-        .collect();
-    if ids.is_empty() {
-        return;
-    }
-    let jobs = list(api, &format!("/v1/jobs?{}", ids.join("&")));
+/// Fill in what the job list says about each job: its time, from the queue
+/// to its end, and whether a baseline did not apply to the data. chap-core
+/// ends such a baseline with `SUCCESS` and the result `null`.
+pub fn settle(api: &Api, rows: &mut [Backtest]) {
+    let ids: Vec<&str> = rows.iter().filter_map(|r| r.job.as_deref()).collect();
+    let jobs = jobs_of(api, &ids);
     for row in rows.iter_mut() {
         let Some(job) = jobs
             .iter()
@@ -205,20 +214,9 @@ pub fn times(api: &Api, rows: &mut [Backtest]) {
         else {
             continue;
         };
-        let (start, end) = job_times(job);
-        if let (Some(start), Some(end)) = (start, end) {
-            row.seconds = Some((end - start).max(0.0));
-        }
-        if let (Some(start), Some(answered)) = (start, row.answered_at)
-            && !row.baseline
-        {
-            row.queued_seconds = Some((start - answered).max(0.0));
-        }
+        row.seconds = job.seconds().filter(|_| row.ended);
+        row.not_applicable = row.baseline
+            && job.outcome() == Outcome::Done
+            && job.result.as_deref().map(str::trim) == Some("null");
     }
-}
-
-/// A job's start and end, in seconds since the Unix epoch.
-pub fn job_times(job: &Job) -> (Option<f64>, Option<f64>) {
-    let at = |t: &Option<String>| t.as_deref().and_then(crate::status::parse_rfc3339_precise);
-    (at(&job.start_time), at(&job.end_time))
 }

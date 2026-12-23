@@ -1,9 +1,11 @@
 //! What a re-init takes away from the deployment it writes over: components,
 //! their compose files, model overlays and the containers behind them.
 
+use super::components::parse_component_list;
+use crate::cli::InitArgs;
 use crate::components::{COMPONENTS_FILE, Component, Components};
 use crate::compose::Selection;
-use crate::project::{EnabledModel, Project};
+use crate::project::{BASE_COMPOSE, CHAP_DEVOPS_COMPOSE, EnabledModel, Project, compose_files_for};
 use std::path::{Path, PathBuf};
 
 /// The components the previous deployment had that this run does not ask for.
@@ -12,8 +14,8 @@ use std::path::{Path, PathBuf};
 /// model set over from `--models`. That is worth saying out loud, because the
 /// default for everything but chap-core is *off*: a directory that had `ogs` and
 /// is re-initialised without `--with ogs` loses it without the run mentioning
-/// the component at all. One named in `--without` was asked for, so it gets no
-/// warning, and chap-core has no compose file of its own to take away.
+/// the component at all. The same goes for one that `--only` does not name,
+/// chap-core included. One in `asked_off` was asked for, so it gets no warning.
 pub(super) fn dropped_components(
     previous: &Components,
     now: &Components,
@@ -21,19 +23,58 @@ pub(super) fn dropped_components(
 ) -> Vec<Component> {
     crate::commands::components::disabled_between(previous, now)
         .into_iter()
-        .filter(|component| component.compose_file().is_some())
         .filter(|component| !asked_off.contains(component))
         .collect()
 }
 
+/// The components this run was told to leave out, by `--without` or by
+/// `--chap-core-url`, which names a chap-core instead of this deployment's own.
+pub(super) fn asked_off(args: &InitArgs) -> Vec<Component> {
+    let mut off = parse_component_list(args.without.as_deref()).unwrap_or_default();
+    if args.chap_core_url.is_some() {
+        off.push(Component::ChapCore);
+    }
+    off
+}
+
 /// The warning one dropped component gets: what goes, and how to keep it.
-pub(super) fn component_dropped(component: Component) -> String {
+///
+/// `only` is the `--only` of this run, which `--with` cannot be added to.
+pub(super) fn component_dropped(component: Component, only: Option<&str>) -> String {
+    let name = component.name();
+    let goes = match component {
+        Component::ChapCore => format!(
+            "{BASE_COMPOSE} and {CHAP_DEVOPS_COMPOSE} are removed and its data volumes are left \
+             behind"
+        ),
+        _ => format!(
+            "{} is removed and its data volume is left behind",
+            component.compose_file().unwrap_or(COMPONENTS_FILE)
+        ),
+    };
+    let keep = match only.map(str::trim) {
+        None => format!("--with {name}"),
+        Some("none") => format!("--only {name}"),
+        Some(only) => format!("--only {only},{name}"),
+    };
     format!(
-        "this directory had the {name} component and this run does not ask for it, so {file} \
-         is removed and its data volume is left behind; re-run with `--with {name}` to keep it",
-        name = component.name(),
-        file = component.compose_file().unwrap_or(COMPONENTS_FILE),
+        "this directory had the {name} component and this run does not ask for it, so {goes}; \
+         re-run with `{keep}` to keep it"
     )
+}
+
+/// The warning for a chap-core elsewhere that the previous deployment used
+/// and this run does not name, or `None` when there is none to lose.
+pub(super) fn external_dropped(previous: &Components, now: &Components) -> Option<String> {
+    let external = previous.chap_core_external.as_ref()?;
+    if now.chap_core_external.is_some() {
+        return None;
+    }
+    Some(format!(
+        "this directory used the chap-core at {url} and this run does not ask for it; re-run \
+         with `--chap-core-url {url}` to keep it",
+        url = external.url
+    ))
 }
 
 /// Stop and remove the containers of everything this re-init takes away: the
@@ -88,7 +129,7 @@ pub(super) fn kept_by(selection: &Selection, id: &str, model: &EnabledModel) -> 
 }
 
 /// Delete the component compose files the previous deployment had and the new
-/// component set does not bring back, and report them.
+/// component set does not bring back, chap-core's two included, and report them.
 ///
 /// Nothing else would: once `.chap-devops/project.yaml` has been rewritten without
 /// them they are in neither `compose_files` nor `rendered_files`, so `chap-devops
@@ -99,9 +140,9 @@ pub(super) fn remove_dropped_component_files(
     previous: &Components,
     now: &Components,
 ) -> Vec<PathBuf> {
-    let keeping = now.compose_files();
+    let keeping = compose_files_for(now);
     let mut removed = Vec::new();
-    for file in previous.compose_files() {
+    for file in compose_files_for(previous) {
         if keeping.contains(&file) {
             continue;
         }

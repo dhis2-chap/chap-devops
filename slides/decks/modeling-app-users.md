@@ -178,10 +178,12 @@ A seeded demo database **already has a `chap` route**, and it points at
 someone else's Chap. So chap-devops compares, and rewrites:
 
 ```text
-repointed the `chap` route at http://chap:8000/**
-  it pointed at http://158.39.75.126/stable/**
-  verified chap-core answered through it: healthy
+repointed the `chap` route at http://chap:8000/**; chap-core answered through it
+hint: the route was rewritten because it pointed at http://158.39.75.126/stable/**
+hint: chap-core said: healthy
 ```
+
+The hints show with `-v`.
 
 It leaves the route alone only when the URL is this chap-core, the route is
 not disabled, and it has the `F_CHAP_MODELING_APP` authority.

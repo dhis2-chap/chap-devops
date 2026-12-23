@@ -72,6 +72,35 @@ fn values_are_read_the_way_compose_reads_them() {
     );
 }
 
+#[test]
+fn a_port_is_read_by_the_same_rules_as_every_value() {
+    let port = |body: &str| port(body, "CHAP_API_PORT");
+    for body in [
+        "CHAP_API_PORT=8123\n",
+        "export CHAP_API_PORT=8123\n",
+        "CHAP_API_PORT=\"8123\"\n",
+        "CHAP_API_PORT=8123 # mine\n",
+        "CHAP_API_PORT=8010\nCHAP_API_PORT=8123\n",
+    ] {
+        assert_eq!(port(body), Some(8123), "{body}");
+    }
+    for body in [
+        "# CHAP_API_PORT=8123\n",
+        "CHAP_API_PORT=\n",
+        "CHAP_API_PORT=nope\n",
+        "CHAP_API_PORT=0\n",
+        "POSTGRES_DB=chap_core\n",
+    ] {
+        assert_eq!(port(body), None, "{body}");
+    }
+}
+
+#[test]
+fn the_keys_are_the_variables_that_are_set() {
+    let body = "A=1\n# B=2\nexport C='3'\nD=\nA=4\nnot a line\n";
+    assert_eq!(keys(body), ["A", "C"]);
+}
+
 /// A value is written so compose reads it back unchanged, `$` included:
 /// written bare, `$UNSET` became an empty API token.
 #[test]

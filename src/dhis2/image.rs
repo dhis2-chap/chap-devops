@@ -4,7 +4,8 @@
 //! keeps running, so the container looks like one that is still starting. The
 //! log of DHIS2 names each migration.
 
-use crate::components::{DHIS2_TAG_ENV_VAR, dhis2_minor};
+use super::dhis_version_parts;
+use crate::components::{DHIS2_TAG_ENV_VAR, dhis2_minor, dhis2_version_number};
 use crate::project::{ENV_FILE, Project};
 
 /// How much of the DHIS2 log is read. The stack traces around the lines that
@@ -25,10 +26,18 @@ fn tag_in_env(project: &Project) -> Option<String> {
     crate::dotenv::non_empty(&body, DHIS2_TAG_ENV_VAR).map(|tag| tag.to_string())
 }
 
-/// Whether DHIS2 publishes new builds under this tag. Only a full version of
-/// four numbers, such as `2.42.7.1`, stays the same image.
+/// Whether DHIS2 publishes new builds under this tag. A version does get them,
+/// also one of four numbers such as `2.42.7.1`. Only a tag with a build time,
+/// such as `42.7.1-20261211T150435Z`, stays the same image.
 pub fn is_moving_tag(tag: &str) -> bool {
-    numbers(tag).is_none_or(|parts| parts.len() < 4)
+    let build = tag.rsplit_once('-').map_or("", |(_, build)| build);
+    let is_time = build.len() == 16
+        && build.char_indices().all(|(at, c)| match at {
+            8 => c == 'T',
+            15 => c == 'Z',
+            _ => c.is_ascii_digit(),
+        });
+    !is_time
 }
 
 /// `2.42.52` as numbers; `None` for a tag such as `master`.
@@ -51,8 +60,11 @@ pub fn older_than_database(project: &Project, migration: &str) -> String {
     let tag = tag(project);
     let minor = dhis2_minor(migration);
     // A new build of the same tag is enough when the tag follows the version
-    // of the database: `2.42`, or a tag with no version such as `master`.
-    let way_out = if tag == minor || numbers(&tag).is_none() {
+    // of the database: `2.42` or `42`, or a tag with no version such as
+    // `master`.
+    let follows = dhis2_version_number(&tag).is_none()
+        || (dhis2_minor(&tag) == minor && dhis_version_parts(&tag).len() == 1);
+    let way_out = if follows {
         format!("run `chap-devops up --pull` to get the newest build of `{tag}`")
     } else if tag_in_env(project).is_some() {
         format!("set `{DHIS2_TAG_ENV_VAR}={minor}` in `.env`, then run `chap-devops up --pull`")

@@ -51,52 +51,68 @@ pub(super) fn decide(project: &Project, configured: &Folded) -> Vec<Settle> {
 
 /// Settle the previous pins, and return the lines that say what changed.
 pub(super) fn settle(ctx: &Ctx, project: &mut Project, configured: &Folded) -> Vec<String> {
-    let decided = decide(project, configured);
-    if decided.is_empty() {
+    if decide(project, configured).is_empty() {
         return Vec::new();
     }
-    let mut lines = Vec::new();
-    let mut restored = Vec::new();
-    for settle in &decided {
-        match settle {
-            Settle::Forget(id) => {
-                if let Some(enabled) = project.state.models.get_mut(id) {
-                    enabled.previous = None;
-                }
-            }
-            Settle::Restore(id) => {
-                let Some(enabled) = project.state.models.get_mut(id) else {
-                    continue;
-                };
-                let Some(previous) = enabled.previous.take() else {
-                    continue;
-                };
-                lines.push(format!(
-                    "chap-core refused {id} {}, so chap-devops started {} again; `chap-devops \
-                     update` moves it again",
-                    enabled.version, previous.version
-                ));
-                enabled.version = previous.version;
-                enabled.image_tag = previous.image_tag;
-                enabled.image_digest = previous.image_digest;
-                enabled.user = previous.user;
-                enabled.user_from = previous.user_from;
-                enabled.reads_port = previous.reads_port;
-                enabled.multi_arch = previous.multi_arch;
-                restored.push((id.clone(), enabled.service_id.clone()));
-            }
-        }
-    }
-    if let Err(err) = restart(ctx, project, &restored) {
-        lines.push(format!(
-            "could not go back to the previous version: {err:#}; run `chap-devops up`"
-        ));
-    }
-    lines
+    settle_saved(ctx, project, configured).unwrap_or_else(|err| {
+        vec![format!(
+            "could not settle the previous version of the models: {err:#}; run `chap-devops up`"
+        )]
+    })
 }
 
-/// Write the state, render the files again and start the restored services.
-fn restart(ctx: &Ctx, project: &mut Project, restored: &[(String, String)]) -> Result<()> {
+/// [`settle`] on the state as it is on disk now, under its lock.
+///
+/// `up --wait` read `project` before the pull and the wait, and another
+/// command can change the deployment while it waits. A model that got another
+/// pin meanwhile is not the one the outcome is about, so it stays as it is.
+fn settle_saved(ctx: &Ctx, project: &mut Project, configured: &Folded) -> Result<Vec<String>> {
+    let (mut saved, lock) = Project::find_locked(&project.dir)?;
+    let started =
+        |project: &Project, id: &str| project.state.models.get(id).map(|m| m.pinned_tag());
+    let mut lines = Vec::new();
+    let mut restored = Vec::new();
+    for settle in decide(&saved, configured) {
+        let (Settle::Forget(id) | Settle::Restore(id)) = &settle;
+        if started(&saved, id) != started(project, id) {
+            continue;
+        }
+        let Some(enabled) = saved.state.models.get_mut(id) else {
+            continue;
+        };
+        let Some(previous) = enabled.previous.take() else {
+            continue;
+        };
+        if matches!(settle, Settle::Forget(_)) {
+            continue;
+        }
+        lines.push(format!(
+            "chap-core refused {id} {}, so chap-devops started {} again; `chap-devops \
+             update` moves it again",
+            enabled.version, previous.version
+        ));
+        enabled.version = previous.version;
+        enabled.image_tag = previous.image_tag;
+        enabled.image_digest = previous.image_digest;
+        enabled.user = previous.user;
+        enabled.user_from = previous.user_from;
+        enabled.reads_port = previous.reads_port;
+        enabled.multi_arch = previous.multi_arch;
+        restored.push((id.clone(), enabled.service_id.clone()));
+    }
+    write(ctx, &mut saved, &restored)?;
+    drop(lock);
+    *project = saved;
+    if let Err(err) = start(project, &restored) {
+        lines.push(format!(
+            "could not start the previous version: {err:#}; run `chap-devops up`"
+        ));
+    }
+    Ok(lines)
+}
+
+/// Write the state, and render the files again when a model went back.
+fn write(ctx: &Ctx, project: &mut Project, restored: &[(String, String)]) -> Result<()> {
     for (id, _) in restored {
         let tag = project.state.models[id].pinned_tag();
         sync::refresh_env_pin(&project.dir, &tag_env_var(id), &tag)?;
@@ -106,6 +122,14 @@ fn restart(ctx: &Ctx, project: &mut Project, restored: &[(String, String)]) -> R
     }
     let registry = crate::commands::registry_for(ctx, Some(project))?;
     sync::sync(project, &registry, false)?;
+    Ok(())
+}
+
+/// Start the restored services.
+fn start(project: &Project, restored: &[(String, String)]) -> Result<()> {
+    if restored.is_empty() {
+        return Ok(());
+    }
     let mut args = vec!["up".to_string(), "-d".to_string(), "--no-deps".to_string()];
     args.extend(restored.iter().map(|(_, service)| service.clone()));
     let code = docker::run_compose(project, &args)?;

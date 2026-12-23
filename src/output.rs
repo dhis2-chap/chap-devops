@@ -53,6 +53,24 @@ pub struct Out {
     pub verbosity: u8,
 }
 
+/// Write `text` to stdout as it is.
+///
+/// A reader that went away (`chap-devops status | head -1`) has what it wanted, so
+/// a broken pipe is not an error, and the command goes on to its own exit code.
+pub fn print_text(text: &str) -> Result<()> {
+    let mut out = std::io::stdout().lock();
+    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        Err(err) if err.kind() != std::io::ErrorKind::BrokenPipe => Err(err.into()),
+        _ => Ok(()),
+    }
+}
+
+/// One line on stdout while a command still works. As with [`print_text`], a
+/// reader that went away does not end the command.
+pub fn print_line(line: &str) {
+    let _ = print_text(&format!("{line}\n"));
+}
+
 impl Out {
     /// The real environment: colour when stdout is a terminal, `NO_COLOR` is
     /// unset and `--no-color` was not given. `--json` is never coloured, so
@@ -102,23 +120,14 @@ impl Out {
     /// The human string is printed as one line with a trailing newline added
     /// when it does not already end in one; an empty string prints nothing.
     pub fn emit<T: Serialize>(&self, value: &T, human: impl FnOnce() -> String) -> Result<()> {
-        let stdout = std::io::stdout();
-        let mut w = stdout.lock();
-        if self.json {
-            let body = serde_json::to_string_pretty(value)?;
-            writeln!(w, "{body}")?;
-        } else {
-            let body = human();
-            if !body.is_empty() {
-                if body.ends_with('\n') {
-                    write!(w, "{body}")?;
-                } else {
-                    writeln!(w, "{body}")?;
-                }
-            }
+        let mut body = match self.json {
+            true => serde_json::to_string_pretty(value)?,
+            false => human(),
+        };
+        if !body.is_empty() && !body.ends_with('\n') {
+            body.push('\n');
         }
-        w.flush()?;
-        Ok(())
+        print_text(&body)
     }
 
     /// Apply a style, or hand the text back untouched when colour is off.
@@ -238,21 +247,22 @@ impl Out {
         out
     }
 
+    /// The same settings with the colour decision of stderr, for the lines
+    /// that go there: one of the two streams can be a file.
+    pub fn on_stderr(&self) -> Out {
+        Out {
+            color: !self.json && stderr_color(),
+            ..*self
+        }
+    }
+
     /// Render an error: a JSON object under `--json`, otherwise `error: ...`
     /// followed by one indented line per cause, on a terminal too (only the
     /// label is coloured), so the fix on the line pastes as it reads. The
     /// result has no trailing newline.
     pub fn error(&self, err: &anyhow::Error) -> String {
-        let causes: Vec<String> = err.chain().skip(1).map(|c| c.to_string()).collect();
         if self.json {
-            let (message, hint) = split_hint(&err.to_string());
-            let value = serde_json::json!({
-                "ok": false,
-                "hint": hint,
-                "error": message,
-                "causes": causes,
-            });
-            return serde_json::to_string_pretty(&value)
+            return serde_json::to_string_pretty(&error_value(err))
                 .unwrap_or_else(|_| format!("{{\"error\":\"{}\"}}", err));
         }
 
@@ -261,11 +271,11 @@ impl Out {
             self.paint("error:", Style::new().red().bold()),
             self.backticks(&err.to_string())
         );
-        for cause in &causes {
+        for cause in causes(err) {
             text.push_str(&format!(
                 "\n  {} {}",
                 self.dim("caused by:"),
-                self.backticks(cause)
+                self.backticks(&cause)
             ));
         }
         text
@@ -286,6 +296,21 @@ pub fn hint_of(message: &str) -> Option<String> {
     tail.contains('`').then(|| tail.trim().to_string())
 }
 
+/// The document `--json` prints for a failure.
+pub fn error_value(err: &anyhow::Error) -> serde_json::Value {
+    let (message, hint) = split_hint(&err.to_string());
+    serde_json::json!({
+        "ok": false,
+        "hint": hint,
+        "error": message,
+        "causes": causes(err),
+    })
+}
+
+fn causes(err: &anyhow::Error) -> Vec<String> {
+    err.chain().skip(1).map(|c| c.to_string()).collect()
+}
+
 /// A message as `(error, hint)` for a `--json` reader: the way out
 /// [`hint_of`] finds is taken off the end of the error, so a reader that shows
 /// both does not say it twice.
@@ -296,7 +321,8 @@ pub fn split_hint(message: &str) -> (String, Option<String>) {
     }
 }
 
-/// Remember `--no-color` for the stderr side, which has no [`Out`] to consult.
+/// Remember `--no-color` for [`color_wanted`], whose callers have no [`Out`] to
+/// consult.
 static NO_COLOR_FLAG: AtomicBool = AtomicBool::new(false);
 
 /// The same, for `-v`, `-vv` and `-d`: the docker runner and the HTTP helpers sit
@@ -399,11 +425,16 @@ pub fn set_no_color(flag: bool) {
     NO_COLOR_FLAG.store(flag, Ordering::Relaxed);
 }
 
+/// Whether colour is wanted at all: `--no-color` was not given and `NO_COLOR`
+/// is unset. For the stderr side and the full-screen commands, which know on
+/// their own whether they have a terminal.
+pub fn color_wanted() -> bool {
+    !NO_COLOR_FLAG.load(Ordering::Relaxed) && std::env::var_os("NO_COLOR").is_none()
+}
+
 /// Whether a warning on stderr may be coloured.
 fn stderr_color() -> bool {
-    !NO_COLOR_FLAG.load(Ordering::Relaxed)
-        && std::env::var_os("NO_COLOR").is_none()
-        && std::io::stderr().is_terminal()
+    color_wanted() && std::io::stderr().is_terminal()
 }
 
 /// Print a one-line warning to stderr, with a yellow `warning:` in front of it
@@ -423,8 +454,8 @@ pub fn warn(message: &str) {
 
 /// Print one dimmed line to stderr.
 ///
-/// For something worth knowing that is not about the command that was run, and
-/// that nothing is wrong with: the update notice is the only caller. Dimmed
+/// For something worth knowing while nothing is wrong: the update notice, and
+/// what a backup waits for. Dimmed
 /// rather than labelled `warning:`, and on stderr for the same reason warnings
 /// are, so a `--json` consumer's stdout stays parseable.
 pub fn notice(message: &str) {

@@ -23,8 +23,8 @@ user.
   | Image | Size on disk | Step |
   | --- | --- | --- |
   | `ghcr.io/dhis2-chap/chap-worker` | about 12 GB | 4, the model from GitHub |
-  | `ghcr.io/dhis2-chap/chap-core` | about 2.4 GB | 5 to 7, only if you have no `chap-worker` |
-  | `ghcr.io/chap-models/auto_arima_chapkit` | about 6.2 GB | 6, the marketplace model |
+  | `ghcr.io/dhis2-chap/chap-core` | about 2.6 GB | 5 to 7, only if you have no `chap-worker` |
+  | `ghcr.io/chap-models/auto_arima_chapkit` | about 3.5 GB | 6, the marketplace model |
 
   chap-devops says before each run when it must download an image first. chap-devops
   uses the tag of the newest chap-core release, `v2.5.0` when this guide was
@@ -47,7 +47,7 @@ curl -fsSL https://raw.githubusercontent.com/dhis2-chap/chap-devops/main/install
 chap-devops --version
 ```
 
-It worked when `chap-devops --version` prints a version, for example `chap-devops 0.100.1`.
+It worked when `chap-devops --version` prints a version, for example `chap-devops 0.128.0`.
 See [Install](../install.md) for other ways to install.
 
 ## Step 2: Check the machine
@@ -57,9 +57,7 @@ chap-devops doctor
 ```
 
 It worked when the `docker cli`, `docker daemon` and `docker compose` lines
-start with `ok`. A `warn` on the `os and arch` line of an Apple silicon Mac is
-correct: it only tells you that the images run under emulation. If a line
-starts with `fail`, do the fix that it names, then run `chap-devops doctor` again.
+start with `ok`. If a line starts with `fail`, do the fix that it names, then run `chap-devops doctor` again.
 
 ## Step 3: Make a working directory and get data
 
@@ -118,7 +116,7 @@ What the options do:
 chap-devops writes some lines of its own before chap starts:
 
 ```text
-running `chap eval` in ghcr.io/dhis2-chap/chap-worker:v2.5.0; the first run pulls it, about 12 GB
+running `chap eval` in ghcr.io/dhis2-chap/chap-worker:v2.5.0; the first run pulls it, about 12 GB on disk
 files: chap reads and writes in /home/me/chap-eval
 ```
 
@@ -170,14 +168,14 @@ chap-devops chap eval \
 ```
 
 chap-devops starts the model, waits until it answers, and then runs chap. After
-the first line, Docker Compose writes the lines of the network, the volume
-and the containers that it makes:
+the line that starts with `starting`, Docker Compose writes the lines of the
+network, the volume and the containers that it makes:
 
 ```text
-starting auto-arima-chapkit (auto_arima_chapkit in /home/me/.local/share/chap-devops/run/default)
-...
 running `chap eval` in ghcr.io/dhis2-chap/chap-worker:v2.5.0
 files: chap reads and writes in /home/me/chap-eval
+starting auto-arima-chapkit (auto_arima_chapkit in /home/me/.local/share/chap-devops/run/default)
+...
 model: auto_arima_chapkit at http://auto-arima-chapkit:8000 answers
 ...
 chap finished; it wrote auto_arima.nc

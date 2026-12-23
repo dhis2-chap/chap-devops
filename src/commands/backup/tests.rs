@@ -249,7 +249,25 @@ fn only_a_failed_read_fails_the_backup() {
     );
     assert_eq!(
         failed_reads(&report.manifest),
-        vec!["auto-arima-chapkit", "ogs_data"]
+        vec![
+            (
+                "auto-arima-chapkit",
+                "reading /work/data failed (exit 1): x"
+            ),
+            ("ogs_data", "reading ogs_data failed (exit 1): x"),
+        ]
+    );
+    // The reasons are causes of the error, so `--json` has them too.
+    let err = partial(&report.manifest, Path::new("/b/a.tar.gz")).expect("a partial archive");
+    let chain: Vec<String> = err.chain().map(|cause| cause.to_string()).collect();
+    assert_eq!(
+        chain,
+        vec![
+            "/b/a.tar.gz was written without the data of auto-arima-chapkit, ogs_data; fix what \
+             stopped the read, then run `chap-devops backup create` again",
+            "auto-arima-chapkit: reading /work/data failed (exit 1): x",
+            "ogs_data: reading ogs_data failed (exit 1): x",
+        ]
     );
     let fine = report_with(
         true,
@@ -257,6 +275,24 @@ fn only_a_failed_read_fails_the_backup() {
         vec![],
     );
     assert!(failed_reads(&fine.manifest).is_empty());
+    assert!(partial(&fine.manifest, Path::new("/b/a.tar.gz")).is_none());
+}
+
+/// A docker that does not answer has not said that a volume is not there, so
+/// the backup fails and does not claim that the service never started.
+#[test]
+fn a_volume_docker_does_not_answer_about_fails_the_backup() {
+    use super::capture::no_volume;
+    assert_eq!(no_volume("ogs_data", Some(true)), None);
+    let (why, failed) = no_volume("ogs_data", Some(false)).unwrap();
+    assert!(why.contains("the service has never started"), "{why}");
+    assert!(!failed);
+    let (why, failed) = no_volume("ogs_data", None).unwrap();
+    assert_eq!(
+        why,
+        "docker is not answering, so the ogs_data volume was not read"
+    );
+    assert!(failed);
 }
 
 /// A large volume of a running service is said before the pause, because the
@@ -315,11 +351,36 @@ fn a_stopped_backup_names_what_it_paused() {
     );
     assert_eq!(
         interrupted(&owned(&["dhis2"]), &[]).to_string(),
-        "stopped by Ctrl-C; no archive was written; dhis2 was paused for the backup and runs again"
+        "stopped by Ctrl-C; no archive was written; dhis2 was held for the backup and runs again"
     );
     assert_eq!(
         interrupted(&owned(&["ogs"]), &owned(&["dhis2"])).to_string(),
-        "stopped by Ctrl-C; no archive was written; ogs was paused for the backup and runs \
+        "stopped by Ctrl-C; no archive was written; ogs was held for the backup and runs \
          again; dhis2 could not be started again; run `chap-devops up` to resume it"
     );
+}
+
+/// The wait for the health checks ends at its limit and gives back the
+/// services that are still not healthy, also when Docker does not answer.
+#[test]
+fn the_wait_for_health_has_a_limit() {
+    use super::quiesce::wait_for_health;
+    use std::collections::BTreeSet;
+    let set = |names: &[&str]| -> BTreeSet<String> {
+        names.iter().map(|name| (*name).to_string()).collect()
+    };
+    let (limit, poll) = (Duration::from_millis(20), Duration::from_millis(1));
+    let left = wait_for_health(
+        set(&["ogs", "s3"]),
+        limit,
+        poll,
+        || Some(set(&["ogs"])),
+        || false,
+    );
+    assert_eq!(left, set(&["s3"]));
+    let left = wait_for_health(set(&["s3"]), limit, poll, || None, || false);
+    assert_eq!(left, set(&["s3"]));
+    // Nothing to wait for: Docker is not asked.
+    let left = wait_for_health(set(&[]), limit, poll, || panic!("asked"), || false);
+    assert!(left.is_empty());
 }

@@ -47,6 +47,7 @@ pub(super) fn closing(report: &StatusReport, external: bool, lines: &mut Report)
         for line in crate::status::standalone_closing_lines(&report.models, &report.components) {
             lines.info(line);
         }
+        lines_of_broken(report, lines);
         for hint in crate::status::standalone_hints(&report.models, &report.components) {
             lines.hint(hint);
         }
@@ -74,6 +75,10 @@ pub(super) fn closing(report: &StatusReport, external: bool, lines: &mut Report)
     ) {
         lines.info(fix);
     }
+    if let Some(broken) = crate::status::broken_components(&report.components) {
+        lines.info(broken);
+    }
+    lines_of_broken(report, lines);
     if let Some(connect) = connect_hint(report) {
         lines.info(connect);
     }
@@ -97,6 +102,34 @@ pub(super) fn closing(report: &StatusReport, external: bool, lines: &mut Report)
     }
     if let Some(test) = crate::status::test_hint(&report.models) {
         lines.hint(test);
+    }
+}
+
+/// What the logs of the broken rows say, for a row that is broken by the
+/// service with that log. An unhealthy container behind a row that answers
+/// is in `--json` only.
+fn lines_of_broken(report: &StatusReport, lines: &mut Report) {
+    let broken: Vec<&str> = report
+        .components
+        .iter()
+        .filter_map(|c| c.broken.as_deref())
+        .chain(
+            report
+                .models
+                .iter()
+                .filter(|m| m.state == crate::status::ModelState::Unhealthy)
+                .map(|m| m.id.as_str()),
+        )
+        .collect();
+    let entries: Vec<crate::diagnose::Unhealthy> = report
+        .unhealthy
+        .iter()
+        .filter(|entry| broken.contains(&entry.service.as_str()))
+        .cloned()
+        .collect();
+    let why = crate::diagnose::lines(&entries);
+    if !why.is_empty() {
+        lines.info(why.join("\n"));
     }
 }
 

@@ -11,13 +11,15 @@
 //! image instead.
 
 use super::chap::files::Snapshot;
-use super::chap::{host_user, plan, resolve_tag};
+use super::chap::{
+    host_user, plan, pull_missing, pull_moving_tag, refuse_offline, resolve_tag, size_note,
+};
 use crate::cli::{ChapImage, ChapkitArgs};
 use crate::commands::Ctx;
 use crate::commands::run::target;
 use crate::docker;
 use crate::error::{ChapError, Result};
-use crate::output;
+use crate::output::{self, Report};
 use crate::project::Project;
 use plan::RunSpec;
 use std::io::IsTerminal;
@@ -57,7 +59,11 @@ pub fn run(ctx: &Ctx, args: &ChapkitArgs) -> Result<()> {
         )
         .into());
     }
-    if let Some(why) = refused(&chapkit_args) {
+    let help = plan::is_help(&chapkit_args);
+    if let Some(why) = refused(&chapkit_args).or_else(|| match help {
+        true => None,
+        false => on_this_machine(&chapkit_args),
+    }) {
         return Err(ChapError::Usage(why).into());
     }
     let cwd = std::env::current_dir()
@@ -70,31 +76,16 @@ pub fn run(ctx: &Ctx, args: &ChapkitArgs) -> Result<()> {
         };
     let tag = resolve_tag(ctx, args.tag.as_deref(), deployment.as_ref(), false)?;
     let reference = format!("{}:{tag}", plan::CORE_REPOSITORY);
-    crate::commands::chap::pull_moving_tag(ctx, args.tag.as_deref(), &reference);
+    refuse_offline(ctx, &reference)?;
+    pull_moving_tag(ctx, args.tag.as_deref(), &reference);
 
-    let outside = plan::outside_paths(&chapkit_args, &cwd);
-    let mounts =
-        plan::mount_dirs(&outside, std::slice::from_ref(&cwd), Path::exists).map_err(|path| {
-            ChapError::Usage(format!(
-                "`{}` is outside the current directory, and no directory above it exists to \
-                 mount; create its directory first, or use a path in {}",
-                path.display(),
-                cwd.display()
-            ))
-        })?;
+    let mounts = plan::mounts(&chapkit_args, &cwd, &[]).map_err(ChapError::Usage)?;
     let data = crate::paths::data_dir().join("chap");
     std::fs::create_dir_all(data.join("cache"))
         .map_err(|e| anyhow::anyhow!("creating {}: {e}", data.join("cache").display()))?;
 
-    let help = plan::is_help(&chapkit_args);
     let command = command_name(&chapkit_args);
-    let pull = match docker::image_is_local(&reference) {
-        true => String::new(),
-        false => format!(
-            "; the first run pulls it, about {}",
-            plan::approximate_size(ChapImage::Core)
-        ),
-    };
+    let pull = size_note(&reference, ChapImage::Core);
     output::notice(&format!("running `chapkit {command}` in {reference}{pull}"));
     if !help {
         let mut seen = vec![cwd.display().to_string()];
@@ -107,6 +98,8 @@ pub fn run(ctx: &Ctx, args: &ChapkitArgs) -> Result<()> {
 
     let spec = RunSpec {
         image: reference.clone(),
+        name: None,
+        offline: ctx.registry.offline,
         cwd: cwd.clone(),
         mounts: mounts.clone(),
         data,
@@ -118,18 +111,23 @@ pub fn run(ctx: &Ctx, args: &ChapkitArgs) -> Result<()> {
         args: chapkit_args.clone(),
     };
     let roots: Vec<PathBuf> = std::iter::once(cwd.clone()).chain(mounts).collect();
-    crate::commands::chap::pull_missing(ctx, &spec.image)?;
+    pull_missing(&spec.image)?;
     let before = Snapshot::take(&roots, &[]);
     let code = docker::run_plain(&plan::docker_args(&spec))?;
     let written = before.written(&Snapshot::take(&roots, &[]));
 
     match code {
         0 => {
-            if !help {
-                report(&written, &cwd);
-                for dir in needs_lock(&written) {
-                    lock(&spec, &dir, &cwd);
-                }
+            if help {
+                return Ok(());
+            }
+            ctx.out.report_stderr(|lines| {
+                report(&written, &cwd, lines);
+            })?;
+            for dir in needs_lock(&written) {
+                let made = lock(&spec, &dir);
+                ctx.out
+                    .report_stderr(|lines| report_lock(made, &dir, &cwd, lines))?;
             }
             Ok(())
         }
@@ -145,7 +143,9 @@ pub fn run(ctx: &Ctx, args: &ChapkitArgs) -> Result<()> {
         .into()),
         _ => {
             if !written.is_empty() {
-                report(&written, &cwd);
+                ctx.out.report_stderr(|lines| {
+                    report(&written, &cwd, lines);
+                })?;
             }
             Err(ChapError::Exited {
                 command: "chapkit",
@@ -194,6 +194,16 @@ fn refused(args: &[String]) -> Option<String> {
         ),
         _ => None,
     }
+}
+
+/// Why a `--url` on this machine cannot work, and the URL that does.
+fn on_this_machine(args: &[String]) -> Option<String> {
+    plan::values_of(args, &["--url"])
+        .into_iter()
+        .find_map(|url| {
+            plan::loopback_port(url)
+                .map(|port| plan::loopback_refusal(url, "--url", &plan::host_url(port)))
+        })
 }
 
 /// The chapkit command groups: with no command after them, chapkit prints
@@ -275,13 +285,9 @@ fn copies_lock(dockerfile: &str) -> bool {
     })
 }
 
-/// Run `uv lock` for `dir` in the image of `spec`, and say what came of it.
-fn lock(spec: &RunSpec, dir: &Path, cwd: &Path) {
-    let shown = dir.strip_prefix(cwd).unwrap_or(dir).display().to_string();
-    let (shown, file) = match shown.is_empty() {
-        true => (".".to_string(), "uv.lock".to_string()),
-        false => (shown.clone(), format!("{shown}/uv.lock")),
-    };
+/// Run `uv lock` for `dir` in the image of `spec`, and say whether it wrote
+/// the file.
+fn lock(spec: &RunSpec, dir: &Path) -> bool {
     let run = RunSpec {
         tty: false,
         program: "uv",
@@ -293,30 +299,37 @@ fn lock(spec: &RunSpec, dir: &Path, cwd: &Path) {
         ],
         ..spec.clone()
     };
-    match docker::run_plain(&plan::docker_args(&run)) {
-        Ok(0) if dir.join("uv.lock").exists() => output::notice(&format!(
+    let ended = docker::run_plain(&plan::docker_args(&run));
+    ended.is_ok_and(|code| code == 0) && dir.join("uv.lock").exists()
+}
+
+/// The closing line of [`lock`].
+fn report_lock(made: bool, dir: &Path, cwd: &Path, lines: &mut Report) {
+    let shown = dir.strip_prefix(cwd).unwrap_or(dir).display().to_string();
+    let (shown, file) = match shown.is_empty() {
+        true => (".".to_string(), "uv.lock".to_string()),
+        false => (shown.clone(), format!("{shown}/uv.lock")),
+    };
+    match made {
+        true => lines.info(format!(
             "wrote {file} with `uv lock` in the same image, so `docker build` works"
         )),
-        _ => output::warn(&format!(
+        false => lines.warning(format!(
             "could not write {file}, and the `Dockerfile` copies it; run \
              `chap-devops chapkit --help` to make sure the image runs, then `uv lock` in {shown}"
         )),
-    }
+    };
 }
 
 /// The closing line: what the run wrote.
-fn report(written: &[PathBuf], cwd: &Path) {
-    if written.is_empty() {
-        output::notice(&format!(
-            "chapkit finished; it wrote no file in {}",
-            cwd.display()
-        ));
-        return;
-    }
-    output::notice(&format!(
-        "chapkit finished; it wrote {}",
-        super::chap::files::describe(written, cwd, WRITTEN_LIMIT)
-    ));
+fn report(written: &[PathBuf], cwd: &Path, lines: &mut Report) {
+    lines.info(match written.is_empty() {
+        true => format!("chapkit finished; it wrote no file in {}", cwd.display()),
+        false => format!(
+            "chapkit finished; it wrote {}",
+            super::chap::files::describe(written, cwd, WRITTEN_LIMIT)
+        ),
+    });
 }
 
 pub(crate) mod serve;

@@ -245,3 +245,18 @@ fn the_check_hint_keeps_the_version_it_checked() {
         "chap-devops self update --version v0.100.0"
     );
 }
+
+/// The largest archive is about 12 MB: the limit leaves time for a link of
+/// 0.2 Mbit/s, and a failure names another way to install the same release.
+#[test]
+fn a_slow_link_has_time_for_the_archive_and_a_failure_has_a_way_out() {
+    let megabits = 12 * 8;
+    assert!(DOWNLOAD_TIMEOUT >= Duration::from_secs(megabits * 5));
+    assert_eq!(
+        not_downloaded("v1.2.3", "chap.tar.gz", Path::new("/opt/bin/chap-devops")),
+        "chap.tar.gz could not be downloaded, and /opt/bin/chap-devops is unchanged; try again, \
+         or install it with `curl -fsSL \
+         https://raw.githubusercontent.com/dhis2-chap/chap-devops/main/install.sh | \
+         CHAP_DEVOPS_VERSION=v1.2.3 CHAP_DEVOPS_INSTALL_DIR=/opt/bin sh`"
+    );
+}

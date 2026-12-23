@@ -28,6 +28,7 @@ fn enabled_on(host_port: Option<u16>) -> EnabledModel {
         host_port,
         bind: None,
         data_dir: "/app/data".into(),
+        data_dir_given: false,
         // What `models enable` records today: the numeric pair the image's
         // `USER chapkit` resolves to.
         user: "1000:1000".into(),
@@ -66,7 +67,7 @@ fn a_row_carries_the_channels_and_the_stable_image() {
     assert_eq!(r.review, Some(crate::registry::VersionStatus::Verified));
     assert_eq!(r.enabled_port, None);
     assert!(!r.enabled);
-    assert_eq!(port_cell(&Out::default(), &r), "-");
+    assert_eq!(port_cell(&Out::default(), &r, true), "-");
     assert!(
         r.image.starts_with(&format!("{}:", m.source.image)),
         "{} should be a tagged reference",
@@ -79,13 +80,15 @@ fn a_row_reports_the_port_of_an_enabled_model() {
     let r = row(&model("chapkit_ewars_model"), Some(&enabled()));
     assert!(r.enabled);
     assert_eq!(r.enabled_port, Some(5001));
-    assert_eq!(port_cell(&Out::default(), &r), "5001");
+    assert_eq!(port_cell(&Out::default(), &r, true), "5001");
 
     // Enabled without a port: the way in, not a dash.
     let r = row(&model("chapkit_ewars_model"), Some(&enabled_on(None)));
     assert!(r.enabled);
     assert_eq!(r.enabled_port, None);
-    assert_eq!(port_cell(&Out::default(), &r), "via chap-core");
+    assert_eq!(port_cell(&Out::default(), &r, true), "via chap-core");
+    // Without a chap-core there is no way in to name.
+    assert_eq!(port_cell(&Out::default(), &r, false), "no host port");
 }
 
 #[test]
@@ -93,14 +96,14 @@ fn the_kind_column_is_optional_and_last() {
     let out = Out::default();
     let rows = vec![row(&model("chapkit_minimalist_example_py"), None)];
 
-    let plain = table(&out, &rows, false);
+    let plain = table(&out, &rows, false, true);
     assert_eq!(
         plain.lines().next().unwrap().split_whitespace().last(),
         Some("PORT")
     );
     assert!(!plain.contains("starter"));
 
-    let with_kind = table(&out, &rows, true);
+    let with_kind = table(&out, &rows, true, true);
     assert_eq!(
         with_kind.lines().next().unwrap().split_whitespace().last(),
         Some("KIND")
@@ -180,7 +183,7 @@ fn the_kind_cell_marks_a_manually_added_model() {
     assert_eq!(row_kind(&rows[1]), "model");
 
     // The column carries it, and the marketplace row keeps its own word.
-    let text = table(&out, &rows, true);
+    let text = table(&out, &rows, true, true);
     assert!(text.lines().nth(1).unwrap().ends_with("manual"), "{text}");
     assert!(text.lines().nth(2).unwrap().ends_with("model"), "{text}");
     assert!(text.lines().all(|l| !l.ends_with(' ')));
@@ -279,7 +282,7 @@ fn info_json_carries_the_manual_flag() {
 fn an_unenabled_model_shows_a_dash() {
     let out = Out::default();
     let rows = vec![row(&model("auto_arima_chapkit"), None)];
-    let text = table(&out, &rows, false);
+    let text = table(&out, &rows, false, true);
     assert!(text.lines().nth(1).unwrap().ends_with(" -"), "{text}");
 }
 

@@ -32,7 +32,7 @@ the image), and then starts that marketplace model:
 
 ```text
 https://github.com/chap-models/chapkit_ghr_model is the marketplace model chapkit_ghr_model; enabling that (pass `--id <other>` to add it beside it instead)
-asking ghcr.io/chap-models/chapkit_ghr_model:sha-dfb2e3f what uid `app` is (this pulls the image)
+asking ghcr.io/chap-models/chapkit_ghr_model:sha-bb661b0 what uid `app` is (this pulls the image)
 ```
 
 Each model gets the next free port from 5001 up, its own container and its own

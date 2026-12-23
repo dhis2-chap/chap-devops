@@ -44,12 +44,19 @@ pub(super) fn say(report: &RunReport, attached: bool, lines: &mut Report) {
     lines.hint(format!(
         "`chap-devops stop {}{}` stops it",
         report.model.id,
-        match report.group.as_deref() {
-            Some(g) if g != DEFAULT_GROUP => format!(" --group {g}"),
-            _ => String::new(),
-        }
+        group_flag(report.group.as_deref())
     ));
     lines.hint(logs_hint(&report.project_dir, &report.model.service_id));
+}
+
+/// The `--group` that a command for `group` needs: none for the default group,
+/// which is where `run`, `ps` and `stop` look without it, and none in a
+/// deployment of the caller's own.
+pub(super) fn group_flag(group: Option<&str>) -> String {
+    match group {
+        Some(group) if group != DEFAULT_GROUP => format!(" --group {group}"),
+        _ => String::new(),
+    }
 }
 
 /// The `logs` command for a service, with `-C` when the deployment is not

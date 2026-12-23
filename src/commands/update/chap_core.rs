@@ -28,7 +28,9 @@ pub struct ChapCoreUpdate {
     /// The git ref whose `compose.ghcr.yml` goes with [`new_tag`]: the tag
     /// itself for a release or a branch, the newest release for `latest`
     /// (which is the release that publishes it), and `None` when there is
-    /// nothing to fetch or nothing that could be resolved.
+    /// nothing to fetch or nothing that could be resolved. Set without a move
+    /// too, for a deployment that still has the file built into this binary or
+    /// the one that a moving tag had before.
     ///
     /// [`new_tag`]: ChapCoreUpdate::new_tag
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -38,21 +40,35 @@ pub struct ChapCoreUpdate {
     pub backwards: bool,
 }
 
+impl ChapCoreUpdate {
+    /// Whether the pin stays and the compose file of its tag comes.
+    pub fn brings_only_the_file(&self) -> bool {
+        !self.changed && self.compose_ref.is_some()
+    }
+}
+
 /// Ask GitHub for the newest chap-core release, when its answer can matter.
 ///
 /// The lookup is skipped for a moving tag nobody asked to pin and for a tag
 /// that is not a version at all, so the unauthenticated rate limit is spent
-/// only when there is a decision to make. A failed lookup is a warning, not a
-/// failure: a marketplace update is still an update.
+/// only when there is a decision to make. A deployment on `latest` asks too:
+/// the newest release is where its compose file comes from. A failed lookup is a warning, not a failure: a
+/// marketplace update is still an update.
 pub(super) fn lookup_latest(
-    current: &str,
+    project: &Project,
     pin: bool,
     requested: Option<&str>,
     dry_run: bool,
     timeout: std::time::Duration,
     warnings: &mut Vec<String>,
 ) -> Option<String> {
-    if !needs_release_lookup(current, pin, requested) {
+    let current = project.state.chap_image_tag.as_str();
+    let for_the_file = current == chapcore::LATEST_TAG
+        && !matches!(
+            project.state.chap_compose_source,
+            ComposeSource::Checkout { .. }
+        );
+    if !needs_release_lookup(current, pin || for_the_file, requested) {
         return None;
     }
     match chapcore::latest_release(timeout) {
@@ -69,6 +85,71 @@ pub(super) fn lookup_latest(
     }
 }
 
+/// Whether `compose.yml` can come from another file than the one of the tag
+/// that this deployment runs: the copy built into this binary, or, on a moving
+/// tag, the file that the tag had on an earlier day. `latest` is the newest
+/// release, so there the tag of the file answers.
+fn file_can_be_old(project: &Project, latest: Option<&str>) -> bool {
+    let current = project.state.chap_image_tag.as_str();
+    match &project.state.chap_compose_source {
+        ComposeSource::Embedded => true,
+        ComposeSource::Checkout { .. } => false,
+        ComposeSource::Fetched { tag, .. } if current == chapcore::LATEST_TAG => {
+            latest.is_some_and(|latest| latest != tag)
+        }
+        ComposeSource::Fetched { .. } => chapcore::is_moving_tag(current),
+    }
+}
+
+/// Take the compose file out of the plan when it would change nothing.
+///
+/// A branch has one file name for all its days, so only its content says
+/// whether it moved. A cached copy that the operator edited is followed as it
+/// is, so an update that was not told to move does not replace it.
+pub(super) fn leave_out_same_file(
+    project: &Project,
+    update: &mut ChapCoreUpdate,
+    timeout: std::time::Duration,
+) -> Option<String> {
+    let ComposeSource::Fetched { sha256, .. } = &project.state.chap_compose_source else {
+        return None;
+    };
+    let reference = update
+        .compose_ref
+        .clone()
+        .filter(|_| update.brings_only_the_file())?;
+    let same = |body: &str| chapcore::sha256_hex(body.as_bytes()) == *sha256;
+    let edited = project
+        .cached_compose_path()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .is_some_and(|body| !same(&body));
+    let fetched = match edited {
+        true => None,
+        false => Some(chapcore::fetch_compose(&reference, timeout)),
+    };
+    match fetched {
+        Some(Ok(body)) if !same(&body) => return None,
+        Some(Err(err)) => {
+            update.compose_ref = None;
+            return Some(fetch_failed(&reference, &err, false));
+        }
+        _ => update.compose_ref = None,
+    }
+    None
+}
+
+/// The warning for a compose file that did not arrive.
+fn fetch_failed(reference: &str, err: &anyhow::Error, pin_moves: bool) -> String {
+    format!(
+        "could not fetch chap-core's compose.ghcr.yml at {reference} ({err:#}); {}compose.yml \
+         keeps the layout it has",
+        match pin_moves {
+            true => "the image pin moves but ",
+            false => "",
+        }
+    )
+}
+
 /// What a failed release lookup says about the pin.
 ///
 /// Without `--chap-tag` the pin stays where it is. With `--chap-tag latest`
@@ -83,12 +164,18 @@ pub fn lookup_failed(err: &str, current: &str, requested: Option<&str>, dry_run:
         ),
         None => format!(
             "could not resolve the newest chap-core release ({err}); \
-             the chap-core pin stays at `{current}`"
+             the chap-core pin stays at `{current}`{}",
+            // The file of `latest` is the one of the release nobody could name.
+            match current == chapcore::LATEST_TAG {
+                true => ", and compose.yml keeps the layout it has",
+                false => "",
+            }
         ),
     }
 }
 
-/// Whether the newest release can change what this run does.
+/// Whether the newest release can change what this run does. `pin` is whether
+/// a moving tag needs it.
 ///
 /// A run given `--chap-tag` has been told where to go, so the only reason
 /// left to ask is `latest`: the deployment follows that moving tag, and the
@@ -145,10 +232,15 @@ pub(super) fn plan_chap_core(
     // `latest` is the newest release under another name, so a pin to that
     // release is the same image and not a move backwards.
     let same_release = current == chapcore::LATEST_TAG && latest.as_deref() == Some(&new_tag);
+    // A plain update also brings the file of the tag to a deployment that can
+    // have another one. A `sha-` build is no ref to fetch it at.
+    let own_file = requested.is_none()
+        && file_can_be_old(project, latest.as_deref())
+        && chapcore::tag_kind(&new_tag) != chapcore::TagKind::Other;
     ChapCoreUpdate {
         changed,
         backwards: changed && !same_release && chapcore::is_backwards(&current, &new_tag),
-        compose_ref: changed
+        compose_ref: (changed || own_file)
             .then(|| compose_ref(&new_tag, latest.as_deref()))
             .flatten(),
         old_tag: current,
@@ -178,7 +270,7 @@ pub fn check_chap_tag(
 ) -> Result<String> {
     if tag.is_empty() {
         return Err(anyhow::anyhow!(
-            "--chap-tag needs a tag: a release such as `v2.3.1`, or `latest`, `master` or `dev`"
+            "--chap-tag needs a tag: a release such as `v2.3.1`, or `latest` or `master`"
         ));
     }
     match chapcore::tag_kind(tag) {
@@ -234,9 +326,9 @@ pub const CHAP_IMAGES: &[(&str, &str)] = &[
 
 /// Check that ghcr has both chap-core images for `tag`, before the pin moves.
 ///
-/// A tag can be a real name and still have no image: `dev` is a branch of
-/// chap-core, and ghcr has no `chap-worker:dev`. The pull would then fail after
-/// the pin moved, so this asks ghcr first, in the dry run too. A lookup that
+/// A tag can be there for one image and not for the other: ghcr has a
+/// `chap-core:dev` and no `chap-worker:dev`. The pull would then fail after the
+/// pin moved, so this asks ghcr first, in the dry run too. A lookup that
 /// could not be made is a warning and the tag as typed.
 pub fn check_chap_images(
     tag: &str,
@@ -339,7 +431,8 @@ pub(super) fn confirm_backwards(ctx: &Ctx, chap_core: &ChapCoreUpdate) -> Result
 }
 
 /// Move the chap-core pin: cache the compose file the new tag publishes,
-/// rewrite the `.env` line and record the new tag.
+/// rewrite the `.env` line and record the new tag. Without a move, only the
+/// compose file is cached.
 ///
 /// A compose file that cannot be fetched is a warning, not a failure: the pin
 /// itself is what the operator asked to move, and `compose.yml` keeps the
@@ -375,11 +468,16 @@ pub(super) fn apply_chap_core(
                 project.state.chap_compose_source = source.clone();
                 update.compose_source = source;
             }
-            Err(err) => warnings.push(format!(
-                "could not fetch chap-core's compose.ghcr.yml at {reference} ({err:#}); the image \
-                 pin moves but compose.yml keeps the layout it has"
-            )),
+            Err(err) => {
+                warnings.push(fetch_failed(&reference, &err, update.changed));
+                if !update.changed {
+                    update.compose_ref = None;
+                }
+            }
         },
+    }
+    if !update.changed {
+        return Ok(());
     }
 
     // The tag has to reach .env as well, or compose still substitutes the old
@@ -406,6 +504,14 @@ pub(super) fn apply_chap_core(
 
 /// The chap-core row of the list, in the same shape as a model's.
 pub fn chap_core_line(c: &ChapCoreUpdate) -> String {
+    let line = pin_line(c);
+    match c.brings_only_the_file() {
+        true => format!("{line}  (compose.ghcr.yml too)"),
+        false => line,
+    }
+}
+
+fn pin_line(c: &ChapCoreUpdate) -> String {
     if c.changed {
         // The plan is printed before the fetch, so the note says what this
         // run is going to fetch: a compose file at another ref than the one

@@ -155,13 +155,21 @@ pub struct AnalyticsReport {
     /// Whether this run started the job, as opposed to watching one that was
     /// already going. DHIS2 runs one at a time.
     pub started: bool,
-    /// Whether it had finished when the command stopped watching.
+    /// Whether it had finished when the command stopped watching. A run that
+    /// ended with no new success on record has not.
     pub finished: bool,
     pub seconds: u64,
     /// The last step DHIS2 announced.
     pub message: String,
     /// What DHIS2 records as the last successful analytics run afterwards.
     pub last_success: String,
+    /// Whether the run ended and DHIS2 recorded no new success. Only for the
+    /// human lines, with the warning that says it.
+    #[serde(skip)]
+    pub unrecorded: bool,
+    /// What needs attention about a run that ended.
+    #[serde(skip)]
+    pub warning: Option<String>,
 }
 
 /// What became of one app.
@@ -391,11 +399,12 @@ fn open_session(ctx: &Ctx, common: &Dhis2CommonArgs) -> Result<Session> {
                      asked directly"
                 )),
             }
-            // The seed password only when the database came from a seed.
-            let seed_password =
-                components.dhis2_seed_source().is_some() && components.dhis2.seed_password;
-            let credentials =
-                dhis2::credentials_for(&project.dir, common.user.as_deref(), true, seed_password)?;
+            let credentials = dhis2::credentials_for(
+                &project.dir,
+                common.user.as_deref(),
+                true,
+                components.dhis2_has_seed_password(),
+            )?;
             Dhis2::new(&base, credentials, dhis2::DEFAULT_TIMEOUT)
         }
     };

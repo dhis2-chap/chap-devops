@@ -94,17 +94,18 @@ fn a_bare_group_command_outside_a_project_asks_for_a_project() {
             .stderr(predicates::str::contains(missing));
     }
 
-    // `models` and `registry` read the catalogue, which works anywhere, so
-    // their bare form is still their own help.
-    for group in ["models", "registry"] {
-        chap_in(&sandbox, sandbox.home.path(), &[group])
-            .assert()
-            .code(2)
-            .stderr(predicates::str::contains("Usage: chap-devops"));
-    }
-    chap_in(&sandbox, sandbox.home.path(), &["models", "list"])
+    // `registry` reads the catalogue, which works anywhere, so its bare form
+    // is still its own help. A bare `models` is the list where the terminal UI
+    // cannot open.
+    chap_in(&sandbox, sandbox.home.path(), &["registry"])
         .assert()
-        .success();
+        .code(2)
+        .stderr(predicates::str::contains("Usage: chap-devops"));
+    for args in [vec!["models"], vec!["models", "list"]] {
+        chap_in(&sandbox, sandbox.home.path(), &args)
+            .assert()
+            .success();
+    }
 
     // Inside a deployment the group's help is the right answer again.
     sandbox.init(&["--models", "none"]).assert().success();

@@ -13,8 +13,8 @@
 #   scripts/release-notes.sh v0.2.3 | less
 #
 # What changed is taken from the commit subjects, grouped by their Conventional
-# Commit type. This repository pushes to `main` rather than merging pull
-# requests, so GitHub's own generated notes have nothing to list and are turned
+# Commit type. A pull request is squashed into one commit, so GitHub's own
+# generated notes would list the same lines without the groups. They are turned
 # off in the workflow.
 #
 # MACOS_SIGNED=true says that the macOS archives are signed and notarized; the
@@ -167,7 +167,7 @@ bullets_for() {
     case "${word%,}" in
       models | components | ps | status | dhis2 | backup | init | up | down | \
         logs | jobs | api | doctor | cleanup | auth | self | completions | \
-        top | ui | registry)
+        top | registry | configs | bench)
         rest="chap-devops ${rest}"
         ;;
       # A verb that is also a command reads as the command only at the head

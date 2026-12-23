@@ -167,7 +167,10 @@ fn registration_is_info_and_its_absence_a_warning() {
 /// An empty `chap-devops ps` says so in one line; the next command is a hint.
 #[test]
 fn an_empty_ps_says_so() {
-    let report = ps::PsReport { models: Vec::new() };
+    let report = ps::PsReport {
+        models: Vec::new(),
+        warnings: Vec::new(),
+    };
     let said = |scope: &[(Option<String>, PathBuf)], group: Option<&str>| {
         let mut lines = Report::default();
         ps::say(&report, scope, group, &mut lines);
@@ -184,7 +187,10 @@ fn an_empty_ps_says_so() {
 /// group, or every group.
 #[test]
 fn an_empty_ps_names_the_scope_it_looked_at() {
-    let report = ps::PsReport { models: Vec::new() };
+    let report = ps::PsReport {
+        models: Vec::new(),
+        warnings: Vec::new(),
+    };
     let said = |scope: &[(Option<String>, PathBuf)], group: Option<&str>| {
         let mut lines = Report::default();
         ps::say(&report, scope, group, &mut lines);

@@ -1,14 +1,15 @@
 //! What `chap-devops models add` accepts, and what it derives from it.
 //!
-//! Two forms, and only two: a GitHub repository URL, which follows the
-//! default branch, and an image reference on ghcr, which pins exactly. A bare
-//! image name (`chapkit_ghr_model`) is refused rather than guessed at, and so
-//! is a registry this CLI cannot read anonymously.
+//! Three forms: a GitHub repository URL, which follows the default branch; an
+//! image reference on any registry, which pins exactly; and an image in the
+//! local image store, which has no registry host in its name. An image name
+//! without a tag or a digest (`chapkit_ghr_model`) is refused rather than
+//! guessed at.
 
 use crate::error::Result;
 
-/// The container registry the Chap models are published to, and the only one
-/// `models add` reads.
+/// The container registry the Chap models are published to, and the one a
+/// repository URL is resolved against.
 pub const GHCR_HOST: &str = "ghcr.io";
 /// Host of the repository URLs `models add` accepts.
 pub const GITHUB_HOST: &str = "github.com";
@@ -80,8 +81,8 @@ impl Source {
                 "name a GitHub repository URL, an image reference such as `quay.io/org/model:v1`, or a local image such as `my-model:dev`"
             ));
         }
-        if is_github(text) {
-            return parse_repo(text).map(Source::Repo);
+        if let Some(path) = github_path(text) {
+            return parse_repo(text, path).map(Source::Repo);
         }
         if crate::compose::is_local_image(text) {
             return parse_local(text).map(Source::Local);
@@ -132,39 +133,35 @@ impl Source {
     }
 }
 
-/// Whether this looks like a GitHub repository rather than an image.
-fn is_github(text: &str) -> bool {
-    let lower = text.to_lowercase();
-    lower.starts_with("git@github.com:")
-        || lower.starts_with(GITHUB_HOST)
-        || lower.starts_with("www.github.com")
-        || lower.contains("://github.com/")
-        || lower.contains("://www.github.com/")
+/// What follows the host of a GitHub URL, or `None` when `text` names no
+/// GitHub repository. A host has no case, so `GitHub.com` is the same one.
+fn github_path(text: &str) -> Option<&str> {
+    if let Some(path) = strip_prefix_any_case(text, "git@github.com:") {
+        return Some(path);
+    }
+    let rest = text.split_once("://").map_or(text, |(_, rest)| rest);
+    let rest = strip_prefix_any_case(rest, "www.").unwrap_or(rest);
+    let path = strip_prefix_any_case(rest, GITHUB_HOST)?;
+    (path.is_empty() || path.starts_with('/')).then_some(path)
 }
 
-/// `https://github.com/<owner>/<repo>` and the spellings around it.
+/// `str::strip_prefix` that takes the prefix in any case.
+fn strip_prefix_any_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    let start = text.get(..prefix.len())?;
+    start
+        .eq_ignore_ascii_case(prefix)
+        .then(|| &text[prefix.len()..])
+}
+
+/// The repository in `path`, the part of a GitHub URL after the host.
 ///
 /// A URL copied out of a browser carries more than the two segments
-/// (`/tree/main`, `/blob/...`); everything after the repository is dropped,
-/// because the repository is the whole of what is being named.
-fn parse_repo(text: &str) -> Result<Repo> {
-    let rest = text
-        .strip_prefix("git@github.com:")
-        .map(str::to_string)
-        .unwrap_or_else(|| {
-            let without_scheme = text
-                .split_once("://")
-                .map(|(_, rest)| rest)
-                .unwrap_or(text)
-                .trim_start_matches("www.");
-            without_scheme
-                .strip_prefix(GITHUB_HOST)
-                .unwrap_or(without_scheme)
-                .trim_start_matches('/')
-                .to_string()
-        });
-    let rest = rest.trim_end_matches('/');
-    let mut parts = rest.split('/').filter(|p| !p.is_empty());
+/// (`/tree/main`, `?tab=readme-ov-file`, `#install`); everything after the
+/// repository is dropped, because the repository is the whole of what is being
+/// named.
+fn parse_repo(text: &str, path: &str) -> Result<Repo> {
+    let path = path.split(['?', '#']).next().unwrap_or_default();
+    let mut parts = path.split('/').filter(|p| !p.is_empty());
     let owner = parts.next().unwrap_or_default().to_string();
     let repo = parts
         .next()
@@ -179,69 +176,59 @@ fn parse_repo(text: &str) -> Result<Repo> {
     Ok(Repo { owner, repo })
 }
 
-/// `<registry host>/<repository>:<tag>` or the same with `@sha256:<digest>`,
-/// such as `ghcr.io/<owner>/<repo>:<tag>` or `quay.io/<org>/<repo>:<tag>`.
-/// Only a reference with a registry host gets here; one without is local.
-fn parse_image(text: &str) -> Result<Image> {
-    if let Some((image, digest)) = text.split_once('@') {
-        let digest = digest.trim();
-        if !crate::compose::is_digest(digest) {
+/// Split a reference into the image and its pin: `:<tag>`, `@sha256:<digest>`
+/// or both, as `models info` prints them. Docker pulls a reference with both
+/// by the digest, so the digest is then the pin. `None` for no pin at all.
+fn split_pin(text: &str) -> Result<Option<Image>> {
+    let (name, digest) = match text.split_once('@') {
+        Some((name, digest)) => (name, Some(digest.trim())),
+        None => (text, None),
+    };
+    // A colon inside the host's port (`host:5000/x`) is not a tag, so only a
+    // colon after the last `/` counts.
+    let last_slash = name.rfind('/').map(|i| i + 1).unwrap_or(0);
+    let (image, tag) = match name[last_slash..].find(':') {
+        Some(i) => (&name[..last_slash + i], Some(&name[last_slash + i + 1..])),
+        None => (name, None),
+    };
+    let tag = match (digest, tag) {
+        (Some(digest), _) if !crate::compose::is_digest(digest) => {
             return Err(anyhow::anyhow!(
                 "`{digest}` is not a digest; the form is @sha256:<64 hex characters>"
             ));
         }
-        return Ok(Image {
-            image: image.trim_end_matches(':').to_lowercase(),
-            tag: format!("@{digest}"),
-        });
-    }
+        (Some(digest), _) => format!("@{digest}"),
+        (None, Some("")) => return Err(anyhow::anyhow!("`{text}` ends in an empty tag")),
+        (None, Some(tag)) => tag.to_string(),
+        (None, None) => return Ok(None),
+    };
+    Ok(Some(Image {
+        image: image.to_lowercase(),
+        tag,
+    }))
+}
 
-    // A colon inside the host's port (`host:5000/x`) is not a tag, so only a
-    // colon after the last `/` counts.
-    let last_slash = text.rfind('/').map(|i| i + 1).unwrap_or(0);
-    match text[last_slash..].find(':') {
-        Some(i) => {
-            let (image, tag) = text.split_at(last_slash + i);
-            let tag = &tag[1..];
-            if tag.is_empty() {
-                return Err(anyhow::anyhow!("`{text}` ends in an empty tag"));
-            }
-            Ok(Image {
-                image: image.to_lowercase(),
-                tag: tag.to_string(),
-            })
-        }
-        None => Err(anyhow::anyhow!(
+/// `<registry host>/<repository>` with a pin, such as
+/// `ghcr.io/<owner>/<repo>:<tag>` or `quay.io/<org>/<repo>@sha256:<digest>`.
+/// Only a reference with a registry host gets here; one without is local.
+fn parse_image(text: &str) -> Result<Image> {
+    split_pin(text)?.ok_or_else(|| {
+        anyhow::anyhow!(
             "`{text}` names no tag, so there is nothing to pin; \
              add `:<tag>` or `@sha256:<digest>`"
-        )),
-    }
+        )
+    })
 }
 
 /// `my-model:dev`, `org/my-model:dev` or the same `@sha256:...`: an image
 /// with no registry host, which only the local image store can have.
 fn parse_local(text: &str) -> Result<Image> {
-    if let Some((image, digest)) = text.split_once('@') {
-        if !crate::compose::is_digest(digest.trim()) {
-            return Err(anyhow::anyhow!(
-                "`{digest}` is not a digest; the form is @sha256:<64 hex characters>"
-            ));
-        }
-        return Ok(Image {
-            image: image.to_lowercase(),
-            tag: format!("@{}", digest.trim()),
-        });
-    }
-    match text.rsplit_once(':') {
-        Some((image, tag)) if !tag.is_empty() && !tag.contains('/') => Ok(Image {
-            image: image.to_lowercase(),
-            tag: tag.to_string(),
-        }),
-        _ => Err(anyhow::anyhow!(
+    split_pin(text)?.ok_or_else(|| {
+        anyhow::anyhow!(
             "`{text}` names no tag, so there is nothing to pin; build it with a tag \
              (`docker build -t {text}:dev .`) and add `{text}:dev`"
-        )),
-    }
+        )
+    })
 }
 
 /// `GHRmodel-chapkit` -> `ghrmodel_chapkit`: the shape of a marketplace id.
@@ -279,18 +266,33 @@ pub fn check_id(id: &str) -> Result<()> {
             "`{id}` is not a usable id; use lowercase letters, digits and underscores"
         ));
     }
-    if BASELINE_IDS.contains(&id) {
+    check_not_baseline(id, "--id")
+}
+
+/// The models built into chap-core: the first three since v2.5.0,
+/// `seasonal_shift_persistence` since v2.7.0, and the last two on `master`.
+/// chap-core refuses to store a template from a service whose id is one of
+/// these.
+pub const BASELINE_IDS: &[&str] = &[
+    "persistence",
+    "global_median",
+    "seasonal_median",
+    "seasonal_shift_persistence",
+    "recent_mean",
+    "seasonal_shift_recent_mean",
+];
+
+/// The error for a name chap-core keeps for a model of its own, or `Ok`.
+/// `option` is the option that gives another name.
+fn check_not_baseline(name: &str, option: &str) -> Result<()> {
+    if BASELINE_IDS.contains(&name) {
         return Err(anyhow::anyhow!(
-            "`{id}` is the name of a model built into chap-core, which refuses a service of \
-             that name; pass `--id <another>`"
+            "`{name}` is the name of a model built into chap-core, which refuses a service of \
+             that name; pass `{option} <another>`"
         ));
     }
     Ok(())
 }
-
-/// The models built into chap-core v2.5.0 and later. chap-core refuses to
-/// store a template from a service with one of these ids.
-pub const BASELINE_IDS: &[&str] = &["persistence", "global_median", "seasonal_median"];
 
 /// Names a model's service id must not take: the services chap-core and the
 /// components run as, which a model of that name would be merged into, and
@@ -307,6 +309,7 @@ pub const RESERVED_SERVICE_IDS: &[&str] = &[
     "s3-init",
     "dhis2",
     "dhis2-db",
+    "dhis2-dump",
     "dhis2-prep",
     "chap-devops",
     "marketplace",
@@ -329,6 +332,7 @@ pub fn check_service_id(service_id: &str) -> Result<()> {
         return Err(anyhow::anyhow!("the service id is empty"));
     }
     check_not_reserved(service_id)?;
+    check_not_baseline(service_id, "--service-id")?;
     let first = service_id.chars().next().unwrap_or('-');
     if !first.is_ascii_lowercase() && !first.is_ascii_digit() {
         return Err(anyhow::anyhow!(
