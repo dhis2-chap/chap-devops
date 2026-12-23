@@ -101,8 +101,7 @@ the one-liner installs the Linux binary, and `chap-devops doctor` checks that do
 answers from inside WSL.
 
 The release also carries native Windows builds (`chap-devops-*-pc-windows-msvc.zip`
-in the table below). They are published untested: CI runs on Linux and macOS
-only. WSL with the Linux binary is the supported way on Windows.
+in the table below). They are published untested: CI runs on Linux only. WSL with the Linux binary is the supported way on Windows.
 
 ## Which version
 
