@@ -1148,3 +1148,15 @@ fn down_volumes_forgets_the_modeling_app_build_with_dhis2_home() {
     let kept = Project::load(temp.path()).unwrap().state.components.dhis2;
     assert!(kept.modeling_app_build.is_none());
 }
+
+#[test]
+fn an_up_of_other_services_leaves_the_worker_and_its_volumes() {
+    let starts = |extra: &[&str]| {
+        let extra: Vec<String> = extra.iter().map(|arg| arg.to_string()).collect();
+        super::owners::starts_worker(&extra)
+    };
+    assert!(starts(&[]));
+    assert!(starts(&["--build"]));
+    assert!(starts(&["chap", "worker"]));
+    assert!(!starts(&["ogs"]));
+}

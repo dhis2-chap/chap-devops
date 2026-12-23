@@ -11,6 +11,7 @@ mod images;
 mod labels;
 mod leftovers;
 mod oneshot;
+pub mod owners;
 mod plain;
 mod ps;
 mod query;

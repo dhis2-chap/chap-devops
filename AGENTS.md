@@ -77,8 +77,9 @@ This file holds the rules that are not derivable from the code.
 - Rust 2024, clap derive, yaml_serde, ureq 3 (blocking), ratatui. Keep the
   binary static and dependency-light; a server install is Docker plus this
   one file.
-- chap-devops is tested on Linux and macOS; the Windows builds are published
-  untested, and Windows users are pointed at WSL with the Linux binary.
+- CI tests chap-devops on Linux only. The macOS and Windows builds are published
+  without a test in CI, and Windows users are pointed at WSL with the Linux
+  binary.
 - A code file stays under about 600 lines; past that it becomes a folder
   module split by concern (`foo.rs` + `foo/<concern>.rs`, never `mod.rs`).
   Unit tests always go in `foo/tests.rs` behind `#[cfg(test)] mod tests;`,
@@ -184,12 +185,12 @@ steps and its "It worked when" lines in the same commit.
   secrets are set). Every push to main also publishes the `dev`
   pre-release. Release notes are generated from the commit types by
   `scripts/release-notes.sh`, so commit subjects are the changelog.
-- The `main` ruleset requires the CI checks `test (ubuntu-latest)`,
-  `test (macos-latest)` and `shell scripts` by name. A change that renames a
+- The `main` ruleset requires the CI checks `test (ubuntu-latest)` and
+  `shell scripts` by name. A change that renames a
   CI job or changes its matrix also changes those required checks, in the
   same change. Otherwise every pull request waits for a check that never
   runs, and GitHub shows no error.
-- If a required check is stuck, for example a macOS job with no runner, run
+- If a required check is stuck, for example a job with no runner, run
   it again. A repository admin can merge past it with `gh pr merge --admin`;
   nobody can push to `main` directly.
 
