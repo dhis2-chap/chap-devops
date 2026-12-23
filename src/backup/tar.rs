@@ -64,6 +64,20 @@ pub fn tar_list(archive: &Path) -> Result<Vec<String>> {
         .collect())
 }
 
+/// The names of the folders at the top of a volume, from its tar.
+pub fn volume_folders(tar: &Path) -> Result<Vec<String>> {
+    let mut cmd = tar_command();
+    cmd.arg("-tf").arg(tar);
+    let out = finish_tar(cmd, &format!("reading {}", tar.display()))?;
+    Ok(out
+        .lines()
+        .map(|line| line.trim_start_matches("./"))
+        .filter_map(|line| line.strip_suffix('/'))
+        .filter(|name| !name.is_empty() && !name.contains('/'))
+        .map(str::to_string)
+        .collect())
+}
+
 /// One member's bytes as text, without unpacking the archive.
 pub fn tar_read_member(archive: &Path, member: &str) -> Result<String> {
     let mut cmd = tar_command();

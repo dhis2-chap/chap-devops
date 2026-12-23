@@ -77,7 +77,7 @@ fn a_restore_keeps_the_credentials_of_the_volume_it_keeps() {
 
 fn manifest() -> Manifest {
     Manifest {
-        schema_version: SCHEMA_VERSION,
+        schema_version: 1,
         created_by: "chap-devops 0.1.0".into(),
         created_at: "2026-09-23T07:10:00Z".into(),
         project: "e2e".into(),
@@ -89,6 +89,7 @@ fn manifest() -> Manifest {
             name: "chap_core".into(),
             server_version: Some("17.6".into()),
             size_bytes: 2048,
+            datasets: None,
         }),
         models: vec![ManifestModel {
             id: "chapkit_ewars_model".into(),
@@ -147,6 +148,32 @@ fn a_manifest_without_the_optional_parts_still_parses() {
     assert!(parsed.models.is_empty());
     assert!(parsed.components.is_empty());
     assert_eq!(parsed.content_bytes(), 0);
+}
+
+fn datasets() -> ManifestDatasets {
+    ManifestDatasets {
+        path: DATASETS_MEMBER.into(),
+        volume: "datasets".into(),
+        data_dir: "/data/datasets".into(),
+        size_bytes: 8192,
+        quiesce: Some("chap paused for 0.4 s, worker paused for 0.4 s".into()),
+    }
+}
+
+#[test]
+fn the_datasets_go_in_the_manifest_with_the_database_and_count_in_its_size() {
+    // A chap-core that keeps its datasets in the database has no volume, and
+    // its manifest has no key for it.
+    let body = render_manifest(&manifest()).unwrap();
+    assert!(!body.contains("datasets"), "{body}");
+
+    let mut with = manifest();
+    with.database.as_mut().unwrap().datasets = Some(datasets());
+    let body = render_manifest(&with).unwrap();
+    assert!(body.contains("path: db/datasets.tar"), "{body}");
+    let back = parse_manifest(&body, Path::new("/tmp/a.tar.gz")).unwrap();
+    assert_eq!(back, with);
+    assert_eq!(back.content_bytes(), 2048 + 8192 + 40960 + 4096);
 }
 
 #[test]
@@ -564,6 +591,7 @@ fn plan(start: bool, stop: Vec<&str>) -> RestorePlan {
         files: vec![".env".into(), ".chap-devops/models.yaml".into()],
         removes: Vec::new(),
         database: true,
+        datasets: false,
         models: vec![PlannedModel {
             service_id: "chapkit-ewars-model".into(),
             data_dir: "/app/data".into(),
@@ -585,6 +613,22 @@ fn plan(start: bool, stop: Vec<&str>) -> RestorePlan {
         adopt_identity: false,
         shared_with: Vec::new(),
     }
+}
+
+#[test]
+fn the_plan_names_the_datasets_volume_only_when_it_refills_it() {
+    let mut planned = plan(true, vec!["chap", "worker"]);
+    planned.manifest.database.as_mut().unwrap().datasets = Some(datasets());
+    assert!(!plan_text(&planned).contains("datasets"));
+
+    planned.datasets = true;
+    let text = plan_text(&planned);
+    assert!(
+        text.contains(
+            "  database    chap_core on postgres, replaced by the one in the archive (pg_restore)\n  datasets    /data/datasets emptied and refilled (volume datasets)\n"
+        ),
+        "{text}"
+    );
 }
 
 #[test]
@@ -1431,4 +1475,36 @@ fn a_restored_database_replaces_the_current_one_only_when_it_is_complete() {
         sql_drop_database("a\"b"),
         ["DROP DATABASE IF EXISTS \"a\"\"b\" WITH (FORCE)"]
     );
+}
+
+/// A chap-devops from before the datasets refuses an archive that has them.
+#[test]
+fn only_an_archive_with_datasets_has_the_newer_schema() {
+    let mut with = manifest();
+    assert_eq!(schema_version(with.database.as_ref()), 1);
+    assert_eq!(schema_version(None), 1);
+    with.database.as_mut().unwrap().datasets = Some(datasets());
+    assert_eq!(schema_version(with.database.as_ref()), 2);
+}
+
+#[test]
+fn the_folders_of_a_volume_are_the_ones_at_its_top() {
+    let dir = tempfile::tempdir().unwrap();
+    for folder in ["v/848a/sub", "v/b6b6"] {
+        std::fs::create_dir_all(dir.path().join(folder)).unwrap();
+    }
+    std::fs::write(dir.path().join("v/848a/observations.parquet"), "x").unwrap();
+    let tar = dir.path().join("v.tar");
+    let made = std::process::Command::new("tar")
+        .arg("-cf")
+        .arg(&tar)
+        .arg("-C")
+        .arg(dir.path().join("v"))
+        .arg(".")
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let mut folders = volume_folders(&tar).unwrap();
+    folders.sort();
+    assert_eq!(folders, ["848a", "b6b6"]);
 }

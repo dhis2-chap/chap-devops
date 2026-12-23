@@ -7,6 +7,8 @@
 //! for the base stack, so a deployment can be pinned to a release and still
 //! carry exactly the compose file that release shipped.
 
+pub mod datasets;
+
 use crate::error::{ChapError, Result};
 use serde::Deserialize;
 use std::time::Duration;

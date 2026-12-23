@@ -29,6 +29,16 @@ pub const AMD64_PLATFORM: &str = "linux/amd64";
 /// and therefore in every rendered `compose.yml`.
 pub const API_SERVICE: &str = "chap";
 
+/// Compose service name of chap-core's worker, beside [`API_SERVICE`].
+pub const WORKER_SERVICE: &str = "worker";
+
+/// Named volume chap-core keeps its datasets in, as files the database
+/// points at.
+pub const DATASETS_VOLUME: &str = "datasets";
+
+/// Where the API and the worker mount [`DATASETS_VOLUME`].
+pub const DATASETS_DATA_DIR: &str = "/data/datasets";
+
 /// Whether a service does one task and ends, rather than stays up: the `-init`
 /// container of a model or of the object store, and the two that prepare the
 /// DHIS2 seed and its files.

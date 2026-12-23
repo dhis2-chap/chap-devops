@@ -47,6 +47,11 @@ pub(super) fn plan(
 ) -> RestorePlan {
     let want_files = !args.db_only;
     let want_db = !args.files_only && manifest.database.is_some();
+    let datasets = want_db
+        && manifest
+            .database
+            .as_ref()
+            .is_some_and(|db| db.datasets.is_some());
     let want_models = !args.files_only && !args.db_only && !args.no_models;
     let want_components = !args.files_only && !args.db_only && !args.no_components;
 
@@ -134,6 +139,7 @@ pub(super) fn plan(
         files,
         removes,
         database: want_db,
+        datasets,
         models,
         components,
         stop,
@@ -169,7 +175,13 @@ pub(super) fn check_members(plan: &RestorePlan, members: &BTreeSet<String>) -> R
         .map(|db| (db.path.as_str(), "--files-only"))
         .chain(models.filter_map(|m| Some((m.path.as_deref()?, "--no-models"))))
         .chain(components.filter_map(|c| Some((c.path.as_deref()?, "--no-components"))));
+    let datasets = manifest
+        .database
+        .iter()
+        .filter(|_| plan.datasets)
+        .filter_map(|db| Some((db.datasets.as_ref()?.path.as_str(), "--files-only")));
     let missing: Vec<(&str, &str)> = wanted
+        .chain(datasets)
         .filter(|(member, _)| !members.contains(*member))
         .collect();
     let Some((_, flag)) = missing.first() else {

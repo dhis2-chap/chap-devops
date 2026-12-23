@@ -925,6 +925,38 @@ root image), so this is fixed by construction. If you see it anyway:
 A model that crash-loops right after starting is almost always one of the last
 two.
 
+## `Chap stores datasets in /data/datasets, which it cannot write to`
+
+chap-core does not start, and `chap-devops logs chap` ends with:
+
+```text
+OSError: Chap stores datasets in /data/datasets, which it cannot write to: [Errno 30] Read-only file system
+```
+
+A newer chap-core stores its datasets as files, and needs a `datasets` volume
+for them. The image is new, but `compose.yml` is from an older version and does
+not have the volume. No data is lost: chap-core stops before it changes the
+database. Get the compose file that belongs to the image, then start again:
+
+```sh
+chap-devops update
+chap-devops up
+```
+
+## `None of the N stored datasets has its folder in /data/datasets`
+
+The database names the files of its datasets, and the `datasets` volume has none
+of them, so chap-core does not start. Usually the database is from a backup that
+chap-devops 0.130.0 or older made, which does not have the files. The restore
+of such a backup gives this warning:
+
+```text
+warning: the archive has 2 datasets without their files, because an older chap-devops made it; chap-core can read them only when its `datasets` volume still has the files
+```
+
+Restore a backup from a newer chap-devops, or one from before chap-core stored
+its datasets as files. See [Backup and restore](./backup.md).
+
 ## `Permission denied` from a model's own binaries
 
 ```text

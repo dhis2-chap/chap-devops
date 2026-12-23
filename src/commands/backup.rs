@@ -1,7 +1,8 @@
 //! `chap-devops backup create` — write a deployment into one `tar.gz`.
 //!
 //! Four parts, each skippable: the project files (a plain copy), the chap-core
-//! database (`pg_dump -Fc` through the running postgres container), one tar
+//! database (`pg_dump -Fc` through the running postgres container, then a tar
+//! of chap-core's datasets volume, whose folders the dataset rows name), one tar
 //! per model data volume (read by the overlay's one-shot init container, which
 //! mounts the same volume the model does) and one tar per component data
 //! volume (read through a busybox container, since no component one-shot
@@ -17,6 +18,7 @@
 //! not running cannot write, so neither is disturbed.
 
 mod capture;
+mod datasets;
 mod quiesce;
 
 use crate::backup::{
@@ -27,7 +29,8 @@ use crate::commands::Ctx;
 use crate::error::Result;
 use crate::output;
 use crate::project::Project;
-use capture::{capture_components, capture_models, dump_database};
+use capture::{capture_components, capture_models};
+use datasets::capture_database;
 use quiesce::Running;
 pub(crate) use quiesce::wait_after_resume;
 use serde::Serialize;
@@ -132,8 +135,9 @@ fn create(
     let database = if args.no_db || no_chap_core {
         None
     } else {
-        let dumped = dump_database(project, &stage, running)?;
-        // The dump is `db/chap_core.dump`; the directory is what tar is given.
+        let dumped = capture_database(project, &stage, running)?;
+        // The dump is `db/chap_core.dump` and the datasets `db/datasets.tar`;
+        // the directory is what tar is given.
         members.push("db".to_string());
         Some(dumped)
     };
@@ -154,7 +158,7 @@ fn create(
     }
 
     let manifest = Manifest {
-        schema_version: backup::SCHEMA_VERSION,
+        schema_version: backup::schema_version(database.as_ref()),
         created_by: format!("chap-devops {}", ctx.cli_version),
         created_at: backup::timestamp(backup::now()),
         project: project_name(&project.dir),
@@ -329,6 +333,17 @@ fn say(report: &BackupReport, lines: &mut output::Report) {
         }
         None => "database: not included (--no-db)".to_string(),
     });
+    if let Some(set) = manifest
+        .database
+        .as_ref()
+        .and_then(|db| db.datasets.as_ref())
+    {
+        lines.hint(format!(
+            "datasets: {} {}",
+            set.data_dir,
+            size_note(set.size_bytes, set.quiesce.as_deref())
+        ));
+    }
     for model in manifest.captured_models() {
         lines.hint(format!(
             "model {}: {} {}",

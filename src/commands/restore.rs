@@ -23,6 +23,7 @@
 //! [`crate::backup::restored_compose_project`].
 
 mod database;
+mod datasets;
 mod dhis2;
 mod files;
 mod lines;
@@ -65,6 +66,8 @@ pub struct RestoreReport {
     pub kept_credentials: Vec<String>,
     /// Whether the database was restored.
     pub database: bool,
+    /// Whether chap-core's datasets volume was refilled with it.
+    pub datasets: bool,
     /// What `pg_restore` complained about while succeeding.
     pub database_warnings: Vec<String>,
     /// Model service ids whose data volume was refilled.
@@ -136,6 +139,7 @@ pub fn run(ctx: &Ctx, args: &RestoreArgs) -> Result<()> {
         env_backup: None,
         kept_credentials: Vec::new(),
         database: false,
+        datasets: false,
         database_warnings: Vec::new(),
         models: Vec::new(),
         components: Vec::new(),

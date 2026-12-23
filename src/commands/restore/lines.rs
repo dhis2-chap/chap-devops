@@ -22,7 +22,10 @@ pub(super) fn restored_line(report: &RestoreReport) -> String {
             .as_ref()
             .map(|d| d.name.as_str())
             .unwrap_or("chap-core");
-        parts.push(format!("the {name} database"));
+        match report.datasets {
+            true => parts.push(format!("the {name} database and its datasets")),
+            false => parts.push(format!("the {name} database")),
+        }
     }
     let volumes: Vec<&str> = report
         .models
