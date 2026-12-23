@@ -62,7 +62,9 @@ fn bench_write_fresh_database_empties_the_database_before_the_run() {
     let stop = calls.find("stop chap worker").expect(&calls);
     let drop = calls.find("DROP DATABASE").expect(&calls);
     let start = calls.find("start chap worker").expect(&calls);
-    assert!(stop < drop && drop < start, "{calls}");
+    let files = calls.find("_datasets:/v ").expect(&calls);
+    assert!(stop < drop && drop < files && files < start, "{calls}");
+    assert!(calls.contains("find /v -mindepth 1 -delete"), "{calls}");
 }
 
 #[test]

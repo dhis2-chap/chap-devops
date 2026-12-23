@@ -128,7 +128,7 @@ pub fn run(ctx: &Ctx, args: &BenchArgs, local: bool) -> Result<()> {
 }
 
 /// Empty chap-core's database: stop `chap` and `worker`, drop the database
-/// and make it again, start them, and wait until chap-core answers. They
+/// and make it again, remove the files of its datasets, start them, and wait until chap-core answers. They
 /// start again after a step that failed too. Ctrl-C ends the wait.
 pub fn fresh_database(ctx: &Ctx, project: &Project) -> Result<()> {
     crate::output::notice("emptying chap-core's database");
@@ -157,6 +157,17 @@ pub fn fresh_database(ctx: &Ctx, project: &Project) -> Result<()> {
              -c \"CREATE DATABASE \\\"$POSTGRES_DB\\\"\"",
         ])
     });
+    // After the database: files that no dataset names are only disk space, and
+    // a dataset without its files cannot be read.
+    if emptied.is_ok()
+        && let Some(volume) = project.prefixed_volume(crate::compose::DATASETS_VOLUME)
+        && crate::docker::volume_found(&volume) == Some(true)
+        && let Err(e) = crate::backup::empty_volume(&volume)
+    {
+        crate::output::warn(&format!(
+            "{e:#}; the files of the old datasets stay on the disk, and nothing reads them"
+        ));
+    }
     let started = compose(&["start", "chap", "worker"]);
     match (emptied, started) {
         (Ok(()), Ok(())) => {}

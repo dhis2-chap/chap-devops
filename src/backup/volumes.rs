@@ -248,6 +248,23 @@ pub fn write_volume(volume: &str, src: &Path) -> Result<crate::docker::Piped> {
     Ok(piped)
 }
 
+/// Remove everything in the named volume `volume`, and keep the volume.
+pub fn empty_volume(volume: &str) -> Result<()> {
+    let mut throwaway = Throwaway::new(THROWAWAY_PREFIX);
+    let mut args = docker_run_args(volume, throwaway.name(), false);
+    args.extend(["find", "/v", "-mindepth", "1", "-delete"].map(str::to_string));
+    let piped = run_docker(&args, None, None)?;
+    if piped.code != 0 {
+        return Err(anyhow::anyhow!(
+            "emptying {volume} failed (exit {}): {}",
+            piped.code,
+            super::first_line(&piped.stderr)
+        ));
+    }
+    throwaway.finished();
+    Ok(())
+}
+
 /// The start of the name of every container that reads or refills a volume.
 const THROWAWAY_PREFIX: &str = "chap-devops-volume";
 

@@ -43,7 +43,8 @@ pub use tar::{
     volume_folders,
 };
 pub use volumes::{
-    COMPONENT_VOLUMES, component_volumes, ensure_volume, read_volume, refill_script, write_volume,
+    COMPONENT_VOLUMES, component_volumes, empty_volume, ensure_volume, read_volume, refill_script,
+    write_volume,
 };
 
 use crate::error::Result;
