@@ -75,10 +75,10 @@ Registry options: `--registry-url <URL>`, `--offline`, `--cache-dir <DIR>` (see 
 
 ## chap-devops components
 
-Show and change what this deployment is made of.
+Show and change the components, in a terminal UI or by command.
 
 ```text
-Usage: chap-devops components [OPTIONS] <COMMAND>
+Usage: chap-devops components [OPTIONS] [COMMAND]
 ```
 
 Subcommands: [`chap-devops components list`](#chap-devops-components-list), [`chap-devops components enable`](#chap-devops-components-enable), [`chap-devops components disable`](#chap-devops-components-disable)

@@ -1420,6 +1420,10 @@ The terminal UI needs a terminal and a deployment. In a pipe, with `--json`, or
 outside a deployment, `chap-devops models` prints the same list as
 [`chap-devops models list`](#looking-at-the-catalogue).
 
+`chap-devops components` with no subcommand opens the same terminal UI on its
+components page. In a pipe or with `--json`, it prints the list of
+[`chap-devops components list`](./components.md).
+
 The models page is the catalogue as one table across the width of the terminal,
 with a strip under it for the row under the cursor:
 
@@ -1604,8 +1608,8 @@ channel.
 
 ### The components page
 
-`Tab` from the models page opens what this deployment is made of, with the same
-columns [`chap-devops components list`](./components.md) prints:
+`Tab` from the models page, or `chap-devops components`, opens what this
+deployment is made of, with the same columns [`chap-devops components list`](./components.md) prints:
 
 ```text
 chap-devops · components                                  registry: cache · 1 min   4 components · 2 enabled · 0 pending

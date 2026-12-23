@@ -107,6 +107,7 @@ GitHub and the image registry to resolve what it was given. See [Models and the 
 
 | Command | What it does |
 | --- | --- |
+| `chap-devops components` | Open the terminal UI on its components page. In a pipe or with `--json`, print the same as `components list`. |
 | `chap-devops components list` | Every component, whether this deployment has it and where it is reached. |
 | `chap-devops components enable NAME [--port N]` | Enable a component, or change the settings of an enabled one, then sync. `ogs` also takes `--ogs-name`, `--ogs-country` and `--ogs-bbox` for the instance config it scaffolds, plus `--base-url` and `--read-only`/`--read-write`. `dhis2` also takes `--tag`, `--image` and `--seed`. A port already in use is a warning, not a refusal. See the [command reference](./reference.md#chap-devops-components-enable) for the other options. |
 | `chap-devops components disable NAME [--purge]` | Turn it off, remove its compose file and sync, keeping its data volumes and naming each one; `--purge` removes them too, and is refused for chap-core. |

@@ -108,8 +108,9 @@ telling the person what to type:
   before you add `--yes`.
 - Credentials go in the `.env` file in the folder. Ask the person to add them
   there themselves, and do not print or read that file.
-- Do not run `chap-devops models` without a subcommand at a terminal (it opens an
-  interactive screen). Use `chap-devops models list`. Do not run `chap-devops up
+- Do not run `chap-devops models` or `chap-devops components` without a subcommand
+  at a terminal (they open an interactive screen). Use `chap-devops models list`
+  and `chap-devops components list`. Do not run `chap-devops up
   --attach` or `chap-devops logs -f` (they never return). `chap-devops logs SERVICE` without `-f`
   prints and returns.
 - `chap-devops open NAME` opens a browser on the machine it runs on. Run

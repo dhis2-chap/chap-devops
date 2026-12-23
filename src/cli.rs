@@ -270,7 +270,7 @@ pub enum Command {
     /// Create a deployment directory: compose files, .env and .chap-devops/
     Init(Box<InitArgs>),
 
-    /// Show and change what this deployment is made of
+    /// Show and change the components, in a terminal UI or by command
     Components(ComponentsArgs),
 
     /// Browse and manage models, in a terminal UI or by command
