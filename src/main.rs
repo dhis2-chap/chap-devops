@@ -45,6 +45,7 @@ use error::ChapError;
 use output::Out;
 use project::Project;
 use std::path::{Path, PathBuf};
+use tui::Page;
 
 /// Commands that need a deployment directory, hidden from `--help` when there
 /// is none. They still run when typed, and say what is missing.
@@ -83,9 +84,9 @@ const OUTSIDE_ONLY: &[&str] = &["init"];
 ///
 /// Outside a deployment that help lists only subcommands that cannot run, so
 /// the missing project is the answer instead - the same one `chap-devops components
-/// list` gives. `jobs` is not here: its bare form is `list`, which already
-/// says so. `models` and `registry` are not project-only at all.
-const PROJECT_ONLY_GROUPS: &[&str] = &["auth", "backup", "components", "dhis2", "docker"];
+/// list` gives. `jobs` and `components` are not here: their bare form is a
+/// command, which already says so. `models` and `registry` are not project-only at all.
+const PROJECT_ONLY_GROUPS: &[&str] = &["auth", "backup", "dhis2", "docker"];
 
 fn main() {
     // Windows cannot rename over a running image, so `chap-devops self update`
@@ -143,7 +144,7 @@ fn dispatch(ctx: &Ctx, cli: &Cli) -> error::Result<()> {
         // No subcommand is the terminal UI, or the list where there is no
         // screen or no deployment to edit.
         Command::Models(m) => match &m.command {
-            None => commands::tui::run(ctx),
+            None => commands::tui::run(ctx, Page::Models),
             Some(ModelsCmd::List(args)) => commands::models::list(ctx, args),
             Some(ModelsCmd::Search(args)) => commands::models::search(ctx, args),
             Some(ModelsCmd::Info(args)) => commands::models::info(ctx, args),
@@ -168,9 +169,10 @@ fn dispatch(ctx: &Ctx, cli: &Cli) -> error::Result<()> {
             Some(ModelsCmd::Unexpose(args)) => commands::enable::unexpose(ctx, args),
         },
         Command::Components(c) => match &c.command {
-            ComponentsCmd::List(args) => commands::components::list(ctx, args),
-            ComponentsCmd::Enable(args) => commands::components::enable(ctx, args),
-            ComponentsCmd::Disable(args) => commands::components::disable(ctx, args),
+            None => commands::tui::run(ctx, Page::Components),
+            Some(ComponentsCmd::List(args)) => commands::components::list(ctx, args),
+            Some(ComponentsCmd::Enable(args)) => commands::components::enable(ctx, args),
+            Some(ComponentsCmd::Disable(args)) => commands::components::disable(ctx, args),
         },
 
         Command::Registry(r) => commands::registry::run(ctx, &r.command),

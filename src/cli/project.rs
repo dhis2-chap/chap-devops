@@ -157,12 +157,12 @@ pub struct OgsConfigArgs {
     pub ogs_bbox: Option<String>,
 }
 
-/// Show and change what this deployment is made of
+/// Show and change the components, in a terminal UI or by command
 #[derive(Debug, Args)]
-#[command(arg_required_else_help = true)]
 pub struct ComponentsArgs {
+    /// The bare command opens the terminal UI on its components page.
     #[command(subcommand)]
-    pub command: ComponentsCmd,
+    pub command: Option<ComponentsCmd>,
 }
 
 #[derive(Debug, Clone, Subcommand)]

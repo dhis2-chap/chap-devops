@@ -504,7 +504,7 @@ fn components_cmd(argv: &[&str]) -> ComponentsCmd {
     let Command::Components(c) = cli.command else {
         panic!("expected components");
     };
-    c.command
+    c.command.expect("a subcommand")
 }
 
 #[test]
@@ -891,11 +891,17 @@ fn open_takes_one_optional_component_name() {
 }
 
 #[test]
-fn the_browser_is_the_bare_models_command() {
+fn the_browser_is_the_bare_models_or_components_command() {
     let Command::Models(models) = Cli::try_parse_from(["chap", "models"]).unwrap().command else {
         panic!("expected models");
     };
     assert!(models.command.is_none(), "no subcommand is the terminal UI");
+    let Command::Components(components) =
+        Cli::try_parse_from(["chap", "components"]).unwrap().command
+    else {
+        panic!("expected components");
+    };
+    assert!(components.command.is_none(), "no subcommand is the UI too");
 }
 
 #[test]

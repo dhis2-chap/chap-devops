@@ -109,11 +109,11 @@ fn a_bare_group_command_outside_a_project_asks_for_a_project() {
 
     // Inside a deployment the group's help is the right answer again.
     sandbox.init(&["--models", "none"]).assert().success();
-    chap_in(&sandbox, &sandbox.project(), &["components"])
+    chap_in(&sandbox, &sandbox.project(), &["backup"])
         .assert()
         .code(2)
-        .stderr(predicates::str::contains("Usage: chap-devops components"))
-        .stderr(predicates::str::contains("enable"));
+        .stderr(predicates::str::contains("Usage: chap-devops backup"))
+        .stderr(predicates::str::contains("restore"));
 }
 
 #[test]

@@ -411,8 +411,8 @@ port or the components of a deployment are rewritten, see
 
 The hidden commands still run if you type them; they just tell you there is no
 project. A group command typed on its own says the same thing rather than
-listing subcommands that cannot run either, so `chap-devops components` outside a
-deployment is the missing-project error, not the components help. `chap-devops
+listing subcommands that cannot run either, so `chap-devops backup` outside a
+deployment is the missing-project error, not the backup help. `chap-devops
 models` is split the same way: `list`, `search` and `info` browse the
 marketplace, `new` makes a model project, and these work anywhere, while `add`, `remove`, `enable`, `disable`,
 `expose`, `unexpose`, `test`, `dev` and `configs` need a deployment and are hidden outside one. The

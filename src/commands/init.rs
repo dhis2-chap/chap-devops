@@ -285,7 +285,7 @@ pub(crate) fn create(ctx: &Ctx, args: &InitArgs, report_it: bool) -> Result<()> 
         adoption.selection()
     } else if args.interactive {
         // Quitting the browser without saving is "no models", not an error.
-        crate::tui::run_tui(ctx, &project, &registry)?.unwrap_or_default()
+        crate::tui::run_tui(ctx, &project, &registry, crate::tui::Page::Models)?.unwrap_or_default()
     } else {
         parse_models(&args.models, &registry)?
     };

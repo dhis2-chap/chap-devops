@@ -1400,3 +1400,23 @@ fn a_pin_on_an_ogs_without_authentication_is_a_warning() {
     std::fs::write(dir.join(".env"), format!("{env}\nOGS_IMAGE_TAG=0.3.0\n")).expect("a pin");
     sync().stderr(predicates::str::contains("accepts changes").not());
 }
+
+/// The bare command is the terminal UI, and its list where there is none.
+#[test]
+fn bare_components_is_the_list_where_there_is_no_terminal() {
+    let sandbox = Sandbox::new();
+    sandbox.init(&["--models", "none"]).assert().success();
+    let dir = sandbox.project();
+    for args in [&["components"][..], &["--json", "components"]] {
+        let list = [args, &["list"]].concat();
+        let of = |args: &[&str]| {
+            let output = chap_in(&sandbox, &dir, args).assert().success();
+            String::from_utf8(output.get_output().stdout.clone()).expect("text")
+        };
+        assert_eq!(of(args), of(&list));
+    }
+    // Outside a deployment there are no components to show.
+    chap_in(&sandbox, sandbox.home.path(), &["components"])
+        .assert()
+        .failure();
+}

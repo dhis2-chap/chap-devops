@@ -1142,7 +1142,8 @@ chap-devops's own again, and `components disable chap-core` forgets it too.
   [Backing it up](./dhis2.md#backing-it-up). `dhis2_dump` is left
   out on purpose - it is a download cache the one-shot refills - so no archive
   carries the seed dump. See [Backup and restore](./backup.md).
-- **The terminal UI** (`chap-devops models`) has a components page beside the models one: `Tab` moves
+- **The terminal UI** has a components page beside the models one, and
+  `chap-devops components` opens it: `Tab` moves
   between them, the rows are the ones `chap-devops components list` prints, and
   `space`, `p` and `P` do there what they do for a model. `o` opens the row's web
   interface, the same page `chap-devops open` opens, and says in the footer when there
