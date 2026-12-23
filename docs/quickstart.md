@@ -41,11 +41,15 @@ created a deployment in /srv/mychap
 components: chap-core
 chap-core: v2.9.0, API on http://localhost:8700
 enabled chapkit_simple_multistep_model v0.1.5 at http://localhost:8700/v2/services/chapkit-simple-multistep-model/run/
+network: only this machine can connect; for other machines, set `CHAP_BIND_ADDRESS=0.0.0.0` in `.env`, then run `chap-devops up`
 run `cd /srv/mychap && chap-devops up` to start the deployment
 ```
 
 `init` writes the compose files, `.env` and the state in `.chap-devops/`, and starts
 nothing. With `-v`, it also names each file it wrote.
+
+The `network` line says who can connect. `--host 0.0.0.0` lets other machines
+connect from the start; see [Who can connect](./ports.md#who-can-connect).
 
 Model services publish no host port. chap-core reaches them over the compose
 network, and you reach them through chap-core at the URL on the `enabled`

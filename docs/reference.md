@@ -47,6 +47,7 @@ Usage: chap-devops init [OPTIONS] [DIR]
 | `--chap-tag <TAG>` | chap-core image tag: latest, master or vX.Y.Z (default: latest). |
 | `--force` | Overwrite an existing deployment in the target directory. |
 | `--api-port <PORT>` | Host port to publish chap-core's API on (default: 8700). |
+| `--host, --bind <ADDR>` | Address to publish on; 0.0.0.0 lets other machines connect. |
 | `--port-base <PORT>` | Lowest host port a model may be published on. Default: `5001`. |
 | `--api-token <TOKEN>` | Protect the API with a token (generated when no value is given). |
 | `--no-env` | Do not write a .env file. |

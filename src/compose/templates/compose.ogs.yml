@@ -10,7 +10,7 @@ services:
       - "{{ container_port }}"
 {% if host_port is not none %}
     ports:
-      - "{{ host_port }}:{{ container_port }}"
+      - "{{ bind }}{{ host_port }}:{{ container_port }}"
 {% endif %}
     environment:
       PORT: "{{ container_port }}"

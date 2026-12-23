@@ -1038,3 +1038,26 @@ fn a_url_with_a_login_in_it_is_refused() {
     // An `@` in the path is not a login.
     assert!(external_url("https://dhis2.example.org/a@b").is_ok());
 }
+
+/// A DHIS2 elsewhere cannot reach a chap-core that is published for this
+/// machine only, except through a proxy here.
+#[test]
+fn an_address_on_the_network_is_noted_when_chap_core_is_closed() {
+    use super::use_external::closed_note;
+    let bind = |text: &str| Some(text.parse().unwrap());
+    let note = closed_note("https://chap.example.org", bind("127.0.0.1")).unwrap();
+    assert!(
+        note.contains("`CHAP_BIND_ADDRESS=0.0.0.0` in `.env`"),
+        "{note}"
+    );
+    assert_eq!(
+        closed_note("https://chap.example.org", bind("0.0.0.0")),
+        None
+    );
+    assert_eq!(closed_note("https://chap.example.org", None), None);
+    // [`loopback_note`] has the words for this one.
+    assert_eq!(
+        closed_note("http://localhost:8700", bind("127.0.0.1")),
+        None
+    );
+}

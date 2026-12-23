@@ -473,7 +473,7 @@ pub(super) fn info_lines<'a>(app: &App, row: &Row, width: usize, theme: &Theme) 
     }
 
     let reach = match app.recorded(row).and_then(|r| r.host_port) {
-        Some(port) => format!("http://localhost:{port}"),
+        Some(port) => app.components.host_url(port),
         None if app.components.has_chap_core_api() => {
             "via chap-core (through chap-core's /run/ proxy)".to_string()
         }

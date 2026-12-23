@@ -209,6 +209,9 @@ pub fn use_external(ctx: &Ctx, args: &Dhis2UseArgs) -> Result<()> {
         ));
     }
     notes.extend(loopback_note(&recorded.url, &recorded.chap_url).map(Note::warning));
+    if project.state.components.chap_core.enabled {
+        notes.extend(closed_note(&recorded.chap_url, project.bind_address()).map(Note::warning));
+    }
     notes.extend(cleartext_note(&recorded.url).map(Note::warning));
     if !project.state.components.has_chap_core_api() {
         notes.push(Note::warning(NO_CHAP_CORE));
@@ -325,6 +328,19 @@ pub(super) fn loopback_note(dhis2_url: &str, chap_url: &str) -> Option<String> {
             "{chap_url} is this machine's own address, and DHIS2 resolves it to its own server; \
              give `--chap-url` the address chap-core is served at on the network"
         ),
+    })
+}
+
+/// What a `--chap-url` on the network means while `.env` publishes chap-core
+/// for this machine only. A reverse proxy on this machine still reaches it.
+pub(super) fn closed_note(chap_url: &str, bind: Option<std::net::IpAddr>) -> Option<String> {
+    let (host, _) = host_and_port(chap_url)?;
+    (bind?.is_loopback() && !is_loopback_host(host)).then(|| {
+        format!(
+            "chap-core answers only on this machine, so {chap_url} works only through a proxy \
+             here; without one, set `{}=0.0.0.0` in `.env`, then run `chap-devops up`",
+            crate::project::BIND_ADDRESS_ENV_VAR
+        )
     })
 }
 

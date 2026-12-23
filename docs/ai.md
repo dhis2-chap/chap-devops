@@ -106,6 +106,10 @@ telling the person what to type:
   ask the person before either. `chap-devops models add --yes` and
   `chap-devops run --yes` run an image that nobody reviewed; ask the person
   before you add `--yes`.
+- Only this computer can connect to a new deployment. If the person wants to
+  use it from other computers, add `--host 0.0.0.0` to the `chap-devops init` line. For
+  a deployment that exists, ask them to set `CHAP_BIND_ADDRESS=0.0.0.0` in
+  `.env`, then run `chap-devops up`. Tell them to run `chap-devops auth enable` too.
 - Credentials go in the `.env` file in the folder. Ask the person to add them
   there themselves, and do not print or read that file.
 - Do not run `chap-devops models` or `chap-devops components` without a subcommand
@@ -319,10 +323,12 @@ More: [Chap with forecasting models](./use-cases/chap-with-models.md#every-model
 ### 5. Chap for a DHIS2 that already exists
 
 The person needs the DHIS2 address, an admin account on it, and an address at
-which that DHIS2 can reach this computer (not `localhost`).
+which that DHIS2 can reach this computer (not `localhost`). `--host 0.0.0.0` lets
+other machines connect. Leave it out if a reverse proxy on this computer serves
+that address.
 
 ```sh
-chap-devops init mychap --models chapkit_simple_multistep_model --api-token
+chap-devops init mychap --models chapkit_simple_multistep_model --api-token --host 0.0.0.0
 cd mychap
 chap-devops up
 chap-devops dhis2 use https://THEIR-DHIS2 --chap-url https://ADDRESS-OF-THIS-MACHINE

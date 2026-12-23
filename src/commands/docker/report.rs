@@ -205,7 +205,7 @@ pub fn web_links(after: &[docker::Container], project: &Project) -> Vec<(String,
                 let port = model.host_port?;
                 Some((
                     model.service_id.clone(),
-                    format!("http://localhost:{port}/docs"),
+                    format!("{}/docs", components.host_url(port)),
                 ))
             }),
     );

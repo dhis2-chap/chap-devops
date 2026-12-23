@@ -86,6 +86,17 @@ impl ExternalChapCore {
 }
 
 impl ExternalChapCore {
+    /// Whether this chap-core calls the models back at an address that a port
+    /// on loopback does not answer. On Linux a container reaches the host
+    /// through the docker bridge; Docker Desktop routes `host.docker.internal`
+    /// to the host's loopback (measured on macOS).
+    pub fn calls_over_network(&self, linux: bool) -> bool {
+        match self.models_host.as_str() {
+            HOST_GATEWAY => linux,
+            host => !is_loopback_host(host),
+        }
+    }
+
     /// The port of a chap-core on this machine: `Some` only for a loopback
     /// URL, which is the one case where a container of this machine can be
     /// what answers it.

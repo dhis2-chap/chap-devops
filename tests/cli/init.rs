@@ -1555,3 +1555,92 @@ fn init_writes_the_seed_password_to_the_env_file_only() {
     assert!(read(".chap-devops/components.yaml").contains("seed_password: true"));
     assert!(read("compose.dhis2.yml").contains("DHIS2_SEED_PASSWORD: ${DHIS2_SEED_PASSWORD:-}"));
 }
+
+fn env_of(dir: &std::path::Path) -> String {
+    std::fs::read_to_string(dir.join(".env")).expect("the .env")
+}
+
+/// A new deployment is for this machine, and `init` says how to change that.
+#[test]
+fn init_publishes_for_this_machine_unless_host_says_otherwise() {
+    let sandbox = Sandbox::new();
+    let new = |name: &str, args: &[&str]| {
+        let dir = sandbox.home.path().join(name);
+        let mut init = sandbox.chap();
+        init.arg("init")
+            .arg(&dir)
+            .args(["--models", "none"])
+            .args(args);
+        (dir, init.assert().success())
+    };
+    let (dir, done) = new("local", &["--with", "ogs"]);
+    done.stdout(predicates::str::contains(
+        "network: only this machine can connect; for other machines, set \
+         `CHAP_BIND_ADDRESS=0.0.0.0` in `.env`",
+    ));
+    assert!(env_of(&dir).contains("\nCHAP_BIND_ADDRESS=127.0.0.1\n"));
+    let ogs = std::fs::read_to_string(dir.join("compose.ogs.yml")).unwrap();
+    assert!(
+        ogs.contains("- \"${CHAP_BIND_ADDRESS:+${CHAP_BIND_ADDRESS}:}8790:9000\""),
+        "{ogs}"
+    );
+
+    let (dir, done) = new("open", &["--host", "0.0.0.0"]);
+    done.stdout(predicates::str::contains(
+        "network: other machines can connect",
+    ))
+    .stderr(predicates::str::contains("`chap-devops auth enable`"));
+    assert!(env_of(&dir).contains("\nCHAP_BIND_ADDRESS=0.0.0.0\n"));
+
+    // With a token there is nothing to warn about.
+    let (_, done) = new("token", &["--host", "0.0.0.0", "--api-token"]);
+    done.stderr(predicates::str::contains("the API has no token").not());
+
+    // One address: `localhost` does not answer, so no line may say it.
+    let (_, done) = new("lan", &["--bind", "10.0.0.7", "--with", "ogs"]);
+    done.stdout(predicates::str::contains("http://10.0.0.7:8790"))
+        .stdout(predicates::str::contains("http://localhost").not());
+}
+
+/// A chap-core that runs as a process here reaches the models on loopback.
+#[test]
+fn init_stays_closed_beside_a_chap_core_on_this_machine() {
+    let sandbox = Sandbox::new();
+    let dir = sandbox.home.path().join("models");
+    let mut init = sandbox.chap();
+    init.arg("init")
+        .arg(&dir)
+        .args(["--models", "chapkit_ewars_model", "--chap-core-url"])
+        .arg("http://localhost:18999");
+    init.assert().success();
+    assert!(env_of(&dir).contains("\nCHAP_BIND_ADDRESS=127.0.0.1\n"));
+}
+
+/// `.env` is the operator's: a run that keeps it says what to edit.
+#[test]
+fn init_force_with_host_keeps_env_and_says_which_line_to_set() {
+    let sandbox = Sandbox::new();
+    sandbox.init(&["--models", "none"]).assert().success();
+    let dir = sandbox.project();
+    let before = env_of(&dir);
+    sandbox
+        .init(&["--models", "none", "--force", "--host", "0.0.0.0"])
+        .assert()
+        .success()
+        .stderr(predicates::str::contains(
+            "set `CHAP_BIND_ADDRESS=0.0.0.0` in `.env`",
+        ));
+    assert_eq!(env_of(&dir), before);
+
+    // A deployment from before the setting stays open to other machines.
+    let old = before.replace("\nCHAP_BIND_ADDRESS=127.0.0.1\n", "\n");
+    std::fs::write(dir.join(".env"), &old).unwrap();
+    sandbox
+        .init(&["--models", "none", "--force"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains(
+            "network: other machines can connect",
+        ));
+    assert_eq!(env_of(&dir), old);
+}

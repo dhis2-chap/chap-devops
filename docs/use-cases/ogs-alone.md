@@ -21,6 +21,10 @@ s3    up   internal
 both components are up
 ```
 
+Only this machine can connect. For a server that other machines use, add
+`--host 0.0.0.0` to `init`, or set `CHAP_BIND_ADDRESS=0.0.0.0` in `.env`: see
+[Who can connect](../ports.md#who-can-connect).
+
 You get OGS on `http://localhost:8790`, with the S3-compatible store beside it.
 OGS keeps its datasets in the store's bucket, and its state database on its own
 `ogs_data` volume ([The object store](../components.md#the-object-store)). Nothing Chap-specific is created: no `compose.yml`, and no chap-core

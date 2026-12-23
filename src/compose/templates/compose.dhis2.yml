@@ -9,7 +9,7 @@ services:
       - "{{ container_port }}"
 {% if host_port is not none %}
     ports:
-      - "{{ host_port }}:{{ container_port }}"
+      - "{{ bind }}{{ host_port }}:{{ container_port }}"
 {% endif %}
 {% if host_gateway %}
     extra_hosts:

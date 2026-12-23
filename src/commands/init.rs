@@ -1,6 +1,7 @@
 //! `chap-devops init` — write a deployment directory.
 
 mod adopt;
+mod bind;
 mod chap_core;
 mod components;
 mod dropped;
@@ -308,6 +309,10 @@ pub(crate) fn create(ctx: &Ctx, args: &InitArgs, report_it: bool) -> Result<()> 
         ));
     }
 
+    if env == EnvAction::Kept {
+        warnings.extend(bind::kept_env_warning(args.host, bind::kept(&dir)));
+    }
+
     if args.api_token.is_some() && !components.has_chap_core_api() {
         return Err(ChapError::Usage(
             "--api-token protects the API of chap-core, and this deployment has none; leave it out"
@@ -422,6 +427,14 @@ pub(crate) fn create(ctx: &Ctx, args: &InitArgs, report_it: bool) -> Result<()> 
                 },
                 chap_image_tag: Some(chap_core.tag.clone()),
                 api_port: wanted_port,
+                bind_address: bind::for_new_env(
+                    args.host,
+                    match &adoption {
+                        Some(a) => a.env.bind_address,
+                        None => bind::kept(&dir),
+                    },
+                    &components,
+                ),
                 api_token: secrets.as_ref().map(|s| s.api_token.clone()),
                 registration_key: secrets.as_ref().map(|s| s.registration_key.clone()),
                 // apply() appends one commented pin per enabled model.
@@ -503,6 +516,7 @@ pub(crate) fn create(ctx: &Ctx, args: &InitArgs, report_it: bool) -> Result<()> 
         written.retain(|path| path != &env_path);
     }
 
+    project.state.components.published_on = project.bind_address();
     let value = serde_json::json!({
         "dir": dir,
         "written": written,
@@ -512,6 +526,7 @@ pub(crate) fn create(ctx: &Ctx, args: &InitArgs, report_it: bool) -> Result<()> 
         "chap_compose_source": chap_core.source,
         "api_port": api_port,
         "api_url": project.api_url(),
+        "bind_address": project.bind_address(),
         "api_port_busy": api_port_busy,
         "busy_ports": ports.busy.iter().map(|c| c.port).collect::<Vec<u16>>(),
         "claimed_ports": ports.claimed.iter().map(|c| c.port).collect::<Vec<u16>>(),

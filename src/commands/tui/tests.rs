@@ -27,7 +27,7 @@ fn model(port: Option<u16>) -> EnabledModel {
 /// The lines of [`summary`], as the tests read them.
 fn human(report: &ApplyReport, notes: &[String]) -> String {
     let mut lines = Report::default();
-    summary(report, notes, &mut lines);
+    summary(report, notes, &Components::default(), &mut lines);
     lines.text()
 }
 

@@ -104,6 +104,7 @@ before a file is written (see
    components: chap-core
    chap-core: v2.9.0, API on http://localhost:8700
    enabled chapkit_simple_multistep_model v0.1.5 at http://localhost:8700/v2/services/chapkit-simple-multistep-model/run/
+   network: only this machine can connect; for other machines, set `CHAP_BIND_ADDRESS=0.0.0.0` in `.env`, then run `chap-devops up`
    run `cd /home/me/mychap && chap-devops up` to start the deployment
    ```
 

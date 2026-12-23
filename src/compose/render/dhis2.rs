@@ -136,6 +136,7 @@ pub fn render_dhis2(spec: &Dhis2Spec) -> String {
             tag_var => DHIS2_TAG_ENV_VAR,
             image_tag => &spec.image_tag,
             container_port => DHIS2_CONTAINER_PORT,
+            bind => super::bind_prefix(),
             host_port => spec.host_port,
             host_gateway => spec.host_gateway.then_some(crate::components::HOST_GATEWAY),
             config_path => format!("{DHIS2_DIR}/{DHIS2_CONFIG_FILE}"),

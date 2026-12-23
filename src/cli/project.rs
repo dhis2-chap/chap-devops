@@ -33,6 +33,15 @@ pub struct InitArgs {
     #[arg(long, value_name = "PORT")]
     pub api_port: Option<u16>,
 
+    /// Address to publish on; 0.0.0.0 lets other machines connect
+    #[arg(
+        long,
+        visible_alias = "bind",
+        value_name = "ADDR",
+        conflicts_with = "no_env"
+    )]
+    pub host: Option<std::net::IpAddr>,
+
     /// Lowest host port a model may be published on
     #[arg(long, value_name = "PORT", default_value_t = 5001)]
     pub port_base: u16,

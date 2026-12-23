@@ -95,7 +95,7 @@ pub fn run(ctx: &Ctx, page: Page) -> Result<()> {
         if let Some(note) = moved {
             lines.warning(note);
         }
-        summary(&report, &stopped, lines);
+        summary(&report, &stopped, &after, lines);
     })
 }
 
@@ -104,7 +104,7 @@ pub fn run(ctx: &Ctx, page: Page) -> Result<()> {
 /// `notes` are what stopping the containers of a switched-off component did,
 /// and which data volumes it left behind. They are info, because they say
 /// what happened to the data.
-fn summary(report: &ApplyReport, notes: &[String], lines: &mut Report) {
+fn summary(report: &ApplyReport, notes: &[String], components: &Components, lines: &mut Report) {
     for warning in &report.warnings {
         lines.warning(warning.as_str());
     }
@@ -117,7 +117,7 @@ fn summary(report: &ApplyReport, notes: &[String], lines: &mut Report) {
                 false => format!("v{}", model.version),
             };
             let place = match model.host_port {
-                Some(port) => format!(" on http://localhost:{port}"),
+                Some(port) => format!(" on {}", components.host_url(port)),
                 None => String::new(),
             };
             lines.info(format!("{verb} {id} {version}{place}"));
@@ -128,7 +128,10 @@ fn summary(report: &ApplyReport, notes: &[String], lines: &mut Report) {
     }
     for (name, port) in &report.components_enabled {
         lines.info(match port {
-            Some(port) => format!("enabled the {name} component on http://localhost:{port}"),
+            Some(port) => format!(
+                "enabled the {name} component on {}",
+                components.host_url(*port)
+            ),
             None => format!("enabled the {name} component"),
         });
     }

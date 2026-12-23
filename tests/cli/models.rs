@@ -150,7 +150,7 @@ fn enable_takes_an_explicit_port_and_rejects_a_taken_one() {
         fixed
     );
     let svc = &yaml(&dir.join("compose.auto-arima-chapkit.yml"))["services"]["auto-arima-chapkit"];
-    let published = format!("{fixed}:8000");
+    let published = format!("${{CHAP_BIND_ADDRESS:+${{CHAP_BIND_ADDRESS}}:}}{fixed}:8000");
     assert_eq!(svc["ports"][0].as_str(), Some(published.as_str()));
     assert_eq!(
         svc["expose"][0].as_str(),
@@ -221,7 +221,7 @@ fn expose_and_unexpose_move_a_models_host_port_without_moving_its_pin() {
     );
     let svc =
         &yaml(&dir.join("compose.chapkit-ewars-model.yml"))["services"]["chapkit-ewars-model"];
-    let published = format!("{base}:8000");
+    let published = format!("${{CHAP_BIND_ADDRESS:+${{CHAP_BIND_ADDRESS}}:}}{base}:8000");
     assert_eq!(svc["ports"][0].as_str(), Some(published.as_str()));
 
     // Only the port moved: the version and the image pin are untouched.
