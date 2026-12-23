@@ -52,7 +52,9 @@ fn ogs_publishes_its_port_and_mounts_the_scaffolded_config() {
     );
     assert_eq!(
         svc["ports"],
-        Value::Sequence(vec![Value::String("8790:9000".into())])
+        Value::Sequence(vec![Value::String(
+            "${CHAP_BIND_ADDRESS:+${CHAP_BIND_ADDRESS}:}8790:9000".into()
+        )])
     );
     // Quoted: an unquoted number is not a string, which is what compose
     // wants of an environment value.
@@ -204,7 +206,9 @@ fn a_custom_ogs_port_moves_only_the_host_side() {
     });
     assert_eq!(
         parse(&text)["services"]["ogs"]["ports"],
-        Value::Sequence(vec![Value::String("9010:9000".into())])
+        Value::Sequence(vec![Value::String(
+            "${CHAP_BIND_ADDRESS:+${CHAP_BIND_ADDRESS}:}9010:9000".into()
+        )])
     );
     // The container port is what chap-core reaches, and it never moves.
     assert_eq!(
@@ -233,7 +237,9 @@ fn the_store_is_internal_until_a_port_is_asked_for() {
     let svc = &parse(&published)["services"]["s3"];
     assert_eq!(
         svc["ports"],
-        Value::Sequence(vec![Value::String("9002:9000".into())])
+        Value::Sequence(vec![Value::String(
+            "${CHAP_BIND_ADDRESS:+${CHAP_BIND_ADDRESS}:}9002:9000".into()
+        )])
     );
     assert_eq!(
         svc["expose"],
@@ -482,7 +488,9 @@ fn dhis2_publishes_a_port_only_when_one_was_asked_for() {
     );
     assert_eq!(
         svc["ports"],
-        Value::Sequence(vec![Value::String("8081:8080".into())])
+        Value::Sequence(vec![Value::String(
+            "${CHAP_BIND_ADDRESS:+${CHAP_BIND_ADDRESS}:}8081:8080".into()
+        )])
     );
 }
 

@@ -495,7 +495,7 @@ pub fn status(
         standalone_model_rows(&enabled_models(project), running, &|port| {
             get(
                 &agent,
-                &format!("http://localhost:{port}"),
+                &project.state.components.host_url(port),
                 MODEL_HEALTH_PATH,
                 None,
             )

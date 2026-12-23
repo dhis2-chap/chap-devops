@@ -213,15 +213,22 @@ pub fn render_chap_devops_overlay(spec: &ChapDevopsOverlaySpec) -> String {
          {labels}\
          {chap_build}\
          \x20   ports: !override\n\
-         \x20     - \"${{{BIND_ADDRESS_ENV_VAR}:+${{{BIND_ADDRESS_ENV_VAR}}}:}}${{{API_PORT_ENV_VAR}:-{}}}:8000\"\n\
+         \x20     - \"{}${{{API_PORT_ENV_VAR}:-{}}}:8000\"\n\
          \x20   environment:\n\
          \x20     {REGISTRATION_KEY_ENV_VAR}: ${{{REGISTRATION_KEY_ENV_VAR}:-}}\n\
          \x20     XDG_RUNTIME_DIR: /tmp\n\
          \x20     WEB_CONCURRENCY: ${{{API_WORKERS_ENV_VAR}:-1}}\n\
          {worker}{rest}",
         project_name_block(project_name),
+        bind_prefix(),
         spec.api_port,
     )
+}
+
+/// What goes in front of a published host port: the address `.env` sets, and
+/// nothing when it sets none, which compose publishes on every address.
+pub(crate) fn bind_prefix() -> String {
+    format!("${{{BIND_ADDRESS_ENV_VAR}:+${{{BIND_ADDRESS_ENV_VAR}}}:}}")
 }
 
 /// The image a chap-core checkout's API is built into, for a deployment
@@ -296,6 +303,7 @@ pub fn render_env(spec: &EnvSpec) -> String {
             ("POSTGRES_DB", &db),
             ("CHAP_IMAGE_TAG_LINE", &chap_image_tag_line),
             ("API_PORT", &spec.api_port.to_string()),
+            ("BIND_ADDRESS", &crate::dotenv::address(spec.bind_address)),
             (
                 "CHAP_API_TOKEN_LINE",
                 &secret_line(API_TOKEN_ENV_VAR, spec.api_token.as_deref()),

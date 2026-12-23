@@ -187,7 +187,7 @@ fn model_docs_url(
     model: &crate::project::EnabledModel,
 ) -> Result<String> {
     match model.host_port {
-        Some(port) => Ok(format!("http://localhost:{port}/docs")),
+        Some(port) => Ok(format!("{}/docs", project.state.components.host_url(port))),
         None if project.state.components.has_chap_core_api() => {
             Ok(format!("{}docs", project.proxy_url(&model.service_id)))
         }

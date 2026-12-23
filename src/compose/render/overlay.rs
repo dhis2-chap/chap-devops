@@ -52,9 +52,8 @@ pub fn render_overlay(spec: &OverlaySpec) -> String {
             container_port => container_port(spec),
             host_port => spec.host_port,
             bind => match spec.bind {
-                Some(std::net::IpAddr::V4(addr)) => format!("{addr}:"),
-                Some(std::net::IpAddr::V6(addr)) => format!("[{addr}]:"),
-                None => String::new(),
+                Some(address) => format!("{}:", crate::dotenv::address(address)),
+                None => super::bind_prefix(),
             },
             external => external.is_some(),
             register_url => external.map(|e| e.register_url.as_str()),

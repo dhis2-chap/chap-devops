@@ -220,9 +220,27 @@ pub struct Components {
         skip_serializing_if = "Option::is_none"
     )]
     pub chap_core_external: Option<ExternalChapCore>,
+    /// The address the host ports are published on, from `.env` and never
+    /// from this file. `None` is every address.
+    #[serde(skip)]
+    pub published_on: Option<std::net::IpAddr>,
 }
 
 impl Components {
+    /// Where this machine reaches a published host port: `localhost`, unless
+    /// the ports are on one other address, because `localhost` does not answer
+    /// then.
+    pub fn host_url(&self, port: u16) -> String {
+        match self.published_on {
+            Some(address)
+                if !address.is_unspecified() && address != std::net::Ipv4Addr::LOCALHOST =>
+            {
+                format!("http://{}:{port}", crate::dotenv::address(address))
+            }
+            _ => format!("http://localhost:{port}"),
+        }
+    }
+
     /// Whether one component is on.
     pub fn is_enabled(&self, component: Component) -> bool {
         match component {
@@ -349,8 +367,7 @@ impl Components {
     /// as [`Components::port_of`]: a recorded port belongs to an instance that
     /// is switched off until something turns it on.
     pub fn ogs_url(&self) -> Option<String> {
-        self.port_of(Component::Ogs)
-            .map(|port| format!("http://localhost:{port}"))
+        self.port_of(Component::Ogs).map(|port| self.host_url(port))
     }
 
     /// The one cell that says how OGS is reached: its own host port, or the
@@ -376,7 +393,7 @@ impl Components {
     /// second copy of it to print here.
     pub fn dhis2_reach(&self) -> String {
         match self.port_of(Component::Dhis2) {
-            Some(port) => format!("http://localhost:{port}"),
+            Some(port) => self.host_url(port),
             None => "internal".to_string(),
         }
     }

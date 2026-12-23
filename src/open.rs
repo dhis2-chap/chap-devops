@@ -127,7 +127,7 @@ pub fn resolve(component: Component, components: &Components, api_base: &str) ->
         // second copy of it here to open.
         Component::Dhis2 => match components.port_of(Component::Dhis2) {
             Some(port) => Openable::Url {
-                url: format!("http://localhost:{port}"),
+                url: components.host_url(port),
                 what: DHIS2_PAGE,
                 proxied: false,
             },

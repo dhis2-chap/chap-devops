@@ -80,6 +80,7 @@ fn the_settings_round_trip_with_their_defaults() {
         },
         dhis2_external: None,
         chap_core_external: None,
+        published_on: None,
     };
     let text = yaml_serde::to_string(&components).unwrap();
     assert!(text.contains("chap-core:\n"), "{text}");
@@ -868,4 +869,36 @@ fn the_modeling_app_follows_the_dhis2_in_use() {
         components.modeling_app_build().unwrap().short_commit(),
         "0c30f8d"
     );
+}
+
+#[test]
+fn a_host_url_is_localhost_unless_the_ports_are_on_one_other_address() {
+    let url = |address: Option<&str>| {
+        Components {
+            published_on: address.map(|a| a.parse().unwrap()),
+            ..Components::default()
+        }
+        .host_url(8790)
+    };
+    for address in [None, Some("127.0.0.1"), Some("0.0.0.0"), Some("::")] {
+        assert_eq!(url(address), "http://localhost:8790", "{address:?}");
+    }
+    assert_eq!(url(Some("10.0.0.7")), "http://10.0.0.7:8790");
+    assert_eq!(url(Some("::1")), "http://[::1]:8790");
+}
+
+#[test]
+fn only_a_chap_core_off_this_machine_calls_over_the_network() {
+    let calls = |host: &str, linux| {
+        let mut external = external_chap_core("http://localhost:8000").unwrap();
+        external.models_host = host.to_string();
+        external.calls_over_network(linux)
+    };
+    assert!(!calls("localhost", true));
+    assert!(calls(HOST_GATEWAY, true));
+    assert!(
+        !calls(HOST_GATEWAY, false),
+        "Docker Desktop reaches loopback"
+    );
+    assert!(calls("models.example.org", false));
 }

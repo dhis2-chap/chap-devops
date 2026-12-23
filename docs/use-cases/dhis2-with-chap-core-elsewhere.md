@@ -10,7 +10,7 @@ checkout on this machine.
    - From a second chap-devops deployment: run the commands below.
 
    ```sh
-   chap-devops init core --only chap-core --models none --api-port 8000
+   chap-devops init core --only chap-core --models none --api-port 8000 --host 0.0.0.0
    cd core
    chap-devops up
    chap-devops status                 # wait for the chap-core line to say up
@@ -59,8 +59,10 @@ for the DHIS2 beside it:
   https target in `route.remote_servers_allowed`, so the chap-core elsewhere is
   covered wherever it runs.
 - **chap-core has to listen on more than the loopback** (`0.0.0.0`), since the
-  route arrives from a container. A chap-core in a container publishes its
-  port on all addresses already.
+  route arrives from a container. For a chap-core from chap-devops, that is
+  `--host 0.0.0.0` at `init`. Docker Desktop on macOS also reaches the
+  loopback; Docker on Linux does not. See
+  [Who can connect](../ports.md#who-can-connect).
 
 On the seed database, `chap-devops dhis2 connect` printed this:
 

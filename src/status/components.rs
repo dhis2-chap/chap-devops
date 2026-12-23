@@ -174,7 +174,7 @@ pub(super) fn component_rows(
             name: crate::compose::S3_SERVICE.to_string(),
             state: component_state(up, up),
             reach: match components.s3.port {
-                Some(port) => format!("http://localhost:{port}"),
+                Some(port) => components.host_url(port),
                 None => "internal".to_string(),
             },
             health_url: None,
@@ -205,7 +205,7 @@ pub(super) fn component_rows(
         // `/api/ping` has established exactly that already, for one request.
         let url = components
             .port_of(crate::components::Component::Dhis2)
-            .map(|port| format!("http://localhost:{port}"));
+            .map(|port| components.host_url(port));
         let up = running.contains(crate::compose::DHIS2_SERVICE);
         // `dhis2` is created only when `dhis2-db` is healthy, and on a seeded
         // deployment that is after the restore, which can take many minutes.

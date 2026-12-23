@@ -85,7 +85,8 @@ pub fn disable(ctx: &Ctx, args: &ComponentsDisableArgs) -> Result<()> {
             notes.extend(applied.updated.iter().filter_map(|(id, e)| {
                 e.host_port.map(|port| {
                     Note::info(format!(
-                        "{id} now registers nowhere and is published on http://localhost:{port}"
+                        "{id} now registers nowhere and is published on {}",
+                        after.host_url(port)
                     ))
                 })
             }));

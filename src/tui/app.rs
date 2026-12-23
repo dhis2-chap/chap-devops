@@ -428,7 +428,7 @@ impl<'a> App<'a> {
             initial: state.models.clone(),
             port_range: state.port_range,
             api_port: state.api_port,
-            api_url: format!("http://localhost:{}", state.api_port),
+            api_url: state.components.host_url(state.api_port),
             port_input: String::new(),
             port_error: None,
             channel_cursor: 0,
@@ -497,7 +497,7 @@ impl<'a> App<'a> {
             Component::ChapCore => self.api_url.clone(),
             Component::Ogs => self.components.ogs_reach(),
             Component::S3 => match self.components.s3.port {
-                Some(port) => format!("http://localhost:{port}"),
+                Some(port) => self.components.host_url(port),
                 None => "internal".to_string(),
             },
             Component::Dhis2 => self.components.dhis2_reach(),

@@ -193,7 +193,10 @@ fn a_model_runs_on_its_own_in_a_deployment_without_chap_core() {
         .success()
         .stdout(predicates::str::contains("http://localhost:18110"));
     let overlay = read(&dir.join("compose.chapkit-ewars-model.yml"));
-    assert!(overlay.contains("\"18110:8000\""), "{overlay}");
+    assert!(
+        overlay.contains("\"${CHAP_BIND_ADDRESS:+${CHAP_BIND_ADDRESS}:}18110:8000\""),
+        "{overlay}"
+    );
     assert!(
         !overlay.contains("SERVICEKIT_ORCHESTRATOR_URL"),
         "{overlay}"
@@ -210,7 +213,10 @@ fn a_model_runs_on_its_own_in_a_deployment_without_chap_core() {
     let overlay = read(&dir.join("compose.chapkit-ewars-model.yml"));
     assert!(overlay.contains("SERVICEKIT_ORCHESTRATOR_URL"), "{overlay}");
     assert!(overlay.contains("      chap:\n"), "{overlay}");
-    assert!(overlay.contains("\"18110:8000\""), "{overlay}");
+    assert!(
+        overlay.contains("\"${CHAP_BIND_ADDRESS:+${CHAP_BIND_ADDRESS}:}18110:8000\""),
+        "{overlay}"
+    );
 
     // And off again with the model still on: allowed, the model stays.
     sandbox

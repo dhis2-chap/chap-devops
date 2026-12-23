@@ -496,7 +496,7 @@ pub(super) fn kept_ports_line(project: &Project) -> Option<String> {
         .filter_map(|(id, model)| {
             model
                 .host_port
-                .map(|port| format!("{id} on http://localhost:{port}"))
+                .map(|port| format!("{id} on {}", project.state.components.host_url(port)))
         })
         .collect();
     if kept.is_empty() {

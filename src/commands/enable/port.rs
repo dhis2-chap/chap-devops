@@ -149,7 +149,7 @@ fn set_host_port(
         running,
         id,
         url: match host_port {
-            Some(port) => format!("http://localhost:{port}"),
+            Some(port) => project.state.components.host_url(port),
             None => project.proxy_url(&service_id),
         },
         service_id,
@@ -173,9 +173,9 @@ pub(super) fn port_summary(
     // apply.
     if change.host_port == change.previous && change.written.is_empty() {
         match change.host_port {
-            Some(port) => lines.info(format!(
-                "{} is already exposed on http://localhost:{port}; nothing changed",
-                change.service_id
+            Some(_) => lines.info(format!(
+                "{} is already exposed on {}; nothing changed",
+                change.service_id, change.url
             )),
             None => lines.info(format!(
                 "{} was already unexposed; nothing changed, and it is reachable at {}",
@@ -204,9 +204,9 @@ pub(super) fn port_summary(
         false => "",
     };
     match change.host_port {
-        Some(port) => lines.info(format!(
-            "exposed {} on http://localhost:{port}{same}",
-            change.service_id
+        Some(_) => lines.info(format!(
+            "exposed {} on {}{same}",
+            change.service_id, change.url
         )),
         None => lines.info(format!(
             "unexposed {}{same}; it stays registered with chap-core and reachable at {}",

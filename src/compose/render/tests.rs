@@ -206,7 +206,11 @@ fn an_external_chap_core_overlay_moves_an_image_that_reads_port_to_its_host_port
     let text = render_overlay(&spec);
     let doc: Value = yaml_serde::from_str(&text).unwrap();
     let svc = service(&doc, "chapkit-simple-multistep-model");
-    assert_eq!(svc["ports"][0].as_str(), Some("5001:5001"), "{text}");
+    assert_eq!(
+        svc["ports"][0].as_str(),
+        Some("${CHAP_BIND_ADDRESS:+${CHAP_BIND_ADDRESS}:}5001:5001"),
+        "{text}"
+    );
     assert_eq!(svc["expose"][0].as_str(), Some("5001"));
     assert_eq!(svc["environment"]["PORT"].as_str(), Some("5001"));
     assert_eq!(svc["environment"]["SERVICEKIT_PORT"].as_str(), Some("5001"));
@@ -215,7 +219,10 @@ fn an_external_chap_core_overlay_moves_an_image_that_reads_port_to_its_host_port
     // listens on 8000 on the compose network.
     spec.external_chap_core = None;
     let text = render_overlay(&spec);
-    assert!(text.contains("\"5001:8000\""), "{text}");
+    assert!(
+        text.contains("\"${CHAP_BIND_ADDRESS:+${CHAP_BIND_ADDRESS}:}5001:8000\""),
+        "{text}"
+    );
     assert!(!text.contains("PORT: \"5001\""), "{text}");
 }
 
@@ -357,7 +364,9 @@ fn an_overlay_publishes_a_port_only_when_one_was_asked_for() {
     );
     assert_eq!(
         svc["ports"],
-        Value::Sequence(vec![Value::String("5002:8000".into())])
+        Value::Sequence(vec![Value::String(
+            "${CHAP_BIND_ADDRESS:+${CHAP_BIND_ADDRESS}:}5002:8000".into()
+        )])
     );
 }
 
@@ -834,6 +843,7 @@ fn env_spec() -> EnvSpec {
         postgres_db: "chap_core".into(),
         chap_image_tag: None,
         api_port: crate::project::DEFAULT_API_PORT,
+        bind_address: std::net::Ipv4Addr::LOCALHOST.into(),
         api_token: None,
         registration_key: None,
         model_tag_pins: Vec::new(),
@@ -860,6 +870,7 @@ fn env_writes_the_postgres_credentials() {
     assert!(text.contains("\n# SERVICEKIT_REGISTRATION_KEY=\n"));
     assert!(text.contains("\n# CHAP_DATABASE_URL=\n"));
     assert!(text.contains("\n# CHAP_API_WORKERS=1\n"));
+    assert!(text.contains("\nCHAP_BIND_ADDRESS=127.0.0.1\n"));
     assert!(text.ends_with('\n'));
 }
 

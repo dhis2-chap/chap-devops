@@ -77,7 +77,10 @@ fn init_with_ogs_writes_the_component_and_its_scaffold() {
         Some("ghcr.io/dhis2/open-geo-service:${OGS_IMAGE_TAG:-main}")
     );
     assert_eq!(svc["expose"][0].as_str(), Some("9000"));
-    assert_eq!(svc["ports"][0].as_str(), Some("8790:9000"));
+    assert_eq!(
+        svc["ports"][0].as_str(),
+        Some("${CHAP_BIND_ADDRESS:+${CHAP_BIND_ADDRESS}:}8790:9000")
+    );
     assert!(svc.get("platform").is_none());
     assert!(svc["environment"].get("S3_ACCESS_KEY").is_none());
     assert!(svc.get("depends_on").is_none());
@@ -257,7 +260,7 @@ fn a_component_port_is_recorded_and_published() {
         .stdout(predicates::str::contains("http://localhost:9010"));
     assert_eq!(
         yaml(&dir.join("compose.ogs.yml"))["services"]["ogs"]["ports"][0].as_str(),
-        Some("9010:9000")
+        Some("${CHAP_BIND_ADDRESS:+${CHAP_BIND_ADDRESS}:}9010:9000")
     );
 
     sandbox
@@ -266,7 +269,7 @@ fn a_component_port_is_recorded_and_published() {
         .success();
     assert_eq!(
         yaml(&dir.join("compose.s3.yml"))["services"]["s3"]["ports"][0].as_str(),
-        Some("9002:9000")
+        Some("${CHAP_BIND_ADDRESS:+${CHAP_BIND_ADDRESS}:}9002:9000")
     );
 
     let listed = sandbox.components(&["list"]).assert().success();
@@ -626,7 +629,7 @@ fn ogs_can_be_put_behind_a_proxy_and_made_read_only() {
         .stdout(predicates::str::contains("http://localhost:9010"));
     assert_eq!(
         yaml(&dir.join("compose.ogs.yml"))["services"]["ogs"]["ports"][0].as_str(),
-        Some("9010:9000")
+        Some("${CHAP_BIND_ADDRESS:+${CHAP_BIND_ADDRESS}:}9010:9000")
     );
 }
 

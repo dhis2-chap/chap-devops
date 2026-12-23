@@ -34,6 +34,7 @@ const CARRIED_KEYS: &[&str] = &[
     "CHAP_API_TOKEN",
     "SERVICEKIT_REGISTRATION_KEY",
     "CHAP_IMAGE_TAG",
+    crate::project::BIND_ADDRESS_ENV_VAR,
     "COMPOSE_PROJECT_NAME",
 ];
 
@@ -71,6 +72,7 @@ pub(super) struct OldEnv {
     pub(super) postgres_db: String,
     pub(super) api_token: Option<String>,
     pub(super) registration_key: Option<String>,
+    pub(super) bind_address: Option<std::net::IpAddr>,
 }
 
 /// One model of the old overlay.
@@ -235,6 +237,7 @@ pub(super) fn plan(
         postgres_db: postgres("POSTGRES_DB", "chap_core"),
         api_token: crate::dotenv::non_empty(env, "CHAP_API_TOKEN"),
         registration_key: crate::dotenv::non_empty(env, "SERVICEKIT_REGISTRATION_KEY"),
+        bind_address: crate::dotenv::bind_address(env),
     };
     // The new `.env` quotes them, but some characters it cannot hold at all.
     for (key, value) in [

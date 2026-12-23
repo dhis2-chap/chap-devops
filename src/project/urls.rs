@@ -1,7 +1,7 @@
 //! Where chap-core and the model services are reached from this machine.
 
-use super::{BIND_ADDRESS_ENV_VAR, ENV_FILE, Project, ROOT_PATH_ENV_VAR};
-use std::net::{IpAddr, Ipv4Addr};
+use super::{ENV_FILE, Project, ROOT_PATH_ENV_VAR};
+use std::net::IpAddr;
 
 impl Project {
     /// Base URL of chap-core's API on this machine: the one this deployment
@@ -9,25 +9,19 @@ impl Project {
     pub fn api_url(&self) -> String {
         match &self.state.components.chap_core_external {
             Some(external) => external.url.trim_end_matches('/').to_string(),
-            None => format!("http://{}:{}", self.api_host(), self.effective_api_port()),
+            None => {
+                let mut components = self.state.components.clone();
+                components.published_on = self.bind_address();
+                components.host_url(self.effective_api_port())
+            }
         }
     }
 
-    /// The host part of [`Project::api_url`]: `localhost`, unless `.env`
-    /// publishes the API on one other address, because `localhost` does not
-    /// answer then.
-    fn api_host(&self) -> String {
-        std::fs::read_to_string(self.dir.join(ENV_FILE))
-            .ok()
-            .and_then(|body| crate::dotenv::non_empty(&body, BIND_ADDRESS_ENV_VAR))
-            .and_then(|value| {
-                let address: IpAddr = value.trim_matches(['[', ']']).parse().ok()?;
-                (!address.is_unspecified() && address != Ipv4Addr::LOCALHOST).then_some(address)
-            })
-            .map_or("localhost".to_string(), |address| match address {
-                IpAddr::V4(v4) => v4.to_string(),
-                IpAddr::V6(v6) => format!("[{v6}]"),
-            })
+    /// The address `.env` publishes the host ports on, `None` when it sets
+    /// none.
+    pub fn bind_address(&self) -> Option<IpAddr> {
+        let body = std::fs::read_to_string(self.dir.join(ENV_FILE)).ok()?;
+        crate::dotenv::bind_address(&body)
     }
 
     /// The path prefix chap-core mounts its whole API under, from this
@@ -78,7 +72,7 @@ impl Project {
     /// there is no chap-core either: only the compose network reaches it.
     pub fn model_url(&self, service_id: &str, host_port: Option<u16>) -> Option<String> {
         match host_port {
-            Some(port) => Some(format!("http://localhost:{port}")),
+            Some(port) => Some(self.state.components.host_url(port)),
             None => self
                 .state
                 .components

@@ -13,6 +13,7 @@ read and never written, so you can go back to it.
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` in `.env` | The same values in the new `.env`, so the password matches the database. |
 | `CHAP_API_TOKEN` and `SERVICEKIT_REGISTRATION_KEY` | The same token and key. A token without a key gets a new key. |
 | `CHAP_IMAGE_TAG` | The chap-core tag, unless `--chap-tag` names another. |
+| `CHAP_BIND_ADDRESS` in `.env` | The same address. If the old `.env` does not set it, only this machine can connect; `--host 0.0.0.0` lets other machines connect. See [Who can connect](../ports.md#who-can-connect). |
 | Port 8000, where chap-core's compose files publish the API | Port 8000, unless `--api-port` names another. |
 | Each model in `compose.marketplace.yml` | A model of the new deployment, with its data copied (see below). |
 

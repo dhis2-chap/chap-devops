@@ -167,10 +167,12 @@ impl Project {
             }
         };
         check_file_names(&state)?;
-        Ok(Project {
+        let mut project = Project {
             dir: dir.to_path_buf(),
             state,
-        })
+        };
+        project.state.components.published_on = project.bind_address();
+        Ok(project)
     }
 
     /// Write `.chap-devops/project.yaml` and `.chap-devops/models.yaml`.

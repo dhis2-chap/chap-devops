@@ -51,6 +51,23 @@ pub fn non_empty(body: &str, key: &str) -> Option<String> {
     value(body, key).filter(|value| !value.is_empty())
 }
 
+/// The address of `CHAP_BIND_ADDRESS`, `None` when it is not set or no
+/// address. Compose needs an IPv6 address in brackets.
+pub fn bind_address(body: &str) -> Option<std::net::IpAddr> {
+    non_empty(body, crate::project::BIND_ADDRESS_ENV_VAR)?
+        .trim_matches(['[', ']'])
+        .parse()
+        .ok()
+}
+
+/// An address as a `.env` line, a compose port and a URL write it.
+pub fn address(address: std::net::IpAddr) -> String {
+    match address {
+        std::net::IpAddr::V4(v4) => v4.to_string(),
+        std::net::IpAddr::V6(v6) => format!("[{v6}]"),
+    }
+}
+
 /// The host port `key` sets, or `None` when its value is not one.
 ///
 /// Port 0 means "any free port" to the kernel and nothing at all to compose,

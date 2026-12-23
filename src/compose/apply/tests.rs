@@ -591,7 +591,10 @@ fn turning_chap_core_off_publishes_the_models_it_leaves_behind() {
         "{overlay}"
     );
     assert!(!overlay.contains("chap:\n"), "waits for no chap: {overlay}");
-    assert!(overlay.contains("\"5001:8000\""), "{overlay}");
+    assert!(
+        overlay.contains("\"${CHAP_BIND_ADDRESS:+${CHAP_BIND_ADDRESS}:}5001:8000\""),
+        "{overlay}"
+    );
 }
 
 /// A model enabled into a deployment without chap-core is published on a
