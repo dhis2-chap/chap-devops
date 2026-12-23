@@ -10,7 +10,7 @@
 //!    `.chap-devops/` that just arrived. Everything after this step works from the
 //!    project as it now is - its compose file list, its components, its
 //!    credentials - and not from the one this process started with,
-//! 3. `pg_restore --clean --if-exists` into a postgres started just for this,
+//! 3. `pg_restore` into a new database of a postgres started just for this,
 //!    after `select 1` has proved the connection works,
 //! 4. empty and refill each model's data volume through its init container,
 //!    then hand it back to the model's numeric uid:gid,
