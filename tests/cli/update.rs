@@ -113,8 +113,7 @@ fn update_switches_chap_core_to_a_moving_tag_and_back() {
         .assert()
         .success()
         .stderr(predicates::str::contains(
-            "moving chap-core from dev to v2.3.1 can run an older schema against a database \
-             migrated by the newer one; run `chap-devops backup create` first",
+            "moving chap-core from dev to v2.3.1 does not move its database back",
         ))
         .stdout(predicates::str::contains("chap-core  dev -> v2.3.1"))
         .stdout(predicates::str::contains("updated chap-core dev -> v2.3.1"));

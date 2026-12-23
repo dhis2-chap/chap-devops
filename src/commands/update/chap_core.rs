@@ -382,8 +382,9 @@ pub fn pull_failed_after_switch(old: &str, new: &str) -> String {
 /// invention.
 pub fn backwards_warning(old: &str, new: &str) -> String {
     format!(
-        "moving chap-core from {old} to {new} can run an older schema against a database \
-         migrated by the newer one; run `chap-devops backup create` first"
+        "moving chap-core from {old} to {new} does not move its database back, so {new} can fail \
+         to start or to read its data; to go back with the data, run `chap-devops backup restore` \
+         with a backup from before the move to {old}"
     )
 }
 

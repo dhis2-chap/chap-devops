@@ -845,8 +845,9 @@ fn a_pull_that_fails_after_a_switch_says_where_the_pin_is() {
 fn the_backwards_warning_names_the_move_and_the_way_out() {
     assert_eq!(
         backwards_warning("dev", "v2.3.1"),
-        "moving chap-core from dev to v2.3.1 can run an older schema against a database \
-             migrated by the newer one; run `chap-devops backup create` first"
+        "moving chap-core from dev to v2.3.1 does not move its database back, so v2.3.1 can \
+             fail to start or to read its data; to go back with the data, run `chap-devops backup \
+             restore` with a backup from before the move to dev"
     );
 }
 
