@@ -277,6 +277,8 @@ A tool that drives chap-devops reads stdout and branches on one field:
   `error`, with `hint: null`, because each line has its own way out. A usage error - an unknown flag, a
   missing argument - is the same document, with clap's message as `error` and
   the command's `--help` as `hint`, and exits 2.
+- `models list` and `models search` print `{"models": [...]}`, and `jobs` prints
+  `{"jobs": [...]}`. If nothing matches, the list is empty.
 - `models enable` and `models add` list what they enabled under `models`, one
   object per model with `id`, `service_id`, `port`, `bind` and `url` (the
   model's own port, else chap-core's proxy to it, else `null`), next to the

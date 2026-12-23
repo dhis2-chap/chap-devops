@@ -50,7 +50,9 @@ pub fn list(ctx: &Ctx, args: &JobsListArgs) -> Result<()> {
         crate::output::print_text(&human_list(&jobs, now, &ctx.out))?;
     }
     ctx.out
-        .report(&raw, |lines| say_list(&jobs, filtered, lines))
+        .report(&serde_json::json!({ "jobs": raw }), |lines| {
+            say_list(&jobs, filtered, lines)
+        })
 }
 
 /// The table, with a blank line under it; nothing for an empty list.

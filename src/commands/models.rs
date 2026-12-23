@@ -96,9 +96,10 @@ pub fn list(ctx: &Ctx, args: &ModelsListArgs) -> Result<()> {
             proxied(project.as_ref()),
         ));
     }
-    ctx.out.report(&rows, |lines| {
-        list_lines(&rows, args.enabled, project.is_some(), lines)
-    })
+    ctx.out
+        .report(&serde_json::json!({ "models": rows }), |lines| {
+            list_lines(&rows, args.enabled, project.is_some(), lines)
+        })
 }
 
 /// The lines under a `models list` table, or in place of an empty one.
@@ -135,24 +136,25 @@ pub fn search(ctx: &Ctx, args: &ModelsSearchArgs) -> Result<()> {
     if !ctx.out.json && !rows.is_empty() {
         crate::output::print_line(&table(&ctx.out, &rows, true, proxied(project.as_ref())));
     }
-    ctx.out.report(&rows, |lines| {
-        if rows.is_empty() {
-            lines.info(format!("no model matches `{}`", args.query));
-            return;
-        }
-        lines.info(format!(
-            "{} {} `{}`{}",
-            rows.len(),
-            if rows.len() == 1 {
-                "model matches"
-            } else {
-                "models match"
-            },
-            args.query,
-            enabled_clause(rows.as_slice(), project.is_some())
-        ));
-        enable_hint(&rows, project.is_some(), lines);
-    })
+    ctx.out
+        .report(&serde_json::json!({ "models": rows }), |lines| {
+            if rows.is_empty() {
+                lines.info(format!("no model matches `{}`", args.query));
+                return;
+            }
+            lines.info(format!(
+                "{} {} `{}`{}",
+                rows.len(),
+                if rows.len() == 1 {
+                    "model matches"
+                } else {
+                    "models match"
+                },
+                args.query,
+                enabled_clause(rows.as_slice(), project.is_some())
+            ));
+            enable_hint(&rows, project.is_some(), lines);
+        })
 }
 
 /// The line under a `models list` table: how many rows, and how many of them
