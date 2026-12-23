@@ -69,3 +69,19 @@ fn every_script_also_completes_the_short_form() {
             .contains("arg-completer[cdx] = $edit:completion:arg-completer[chap-devops]")
     );
 }
+
+/// Each subcommand that the bash script selects has its options in the script
+/// under the same name.
+#[test]
+fn every_subcommand_that_bash_selects_has_its_options() {
+    let script = script(Shell::Bash);
+    let selected: Vec<&str> = script
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("cmd=\"")?.strip_suffix('"'))
+        .filter(|name| !name.is_empty())
+        .collect();
+    assert!(selected.contains(&"chap__devops__subcmd__models__subcmd__enable"));
+    for name in selected {
+        assert!(script.contains(&format!("\n        {name})\n")), "{name}");
+    }
+}
