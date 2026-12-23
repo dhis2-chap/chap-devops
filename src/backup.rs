@@ -160,7 +160,7 @@ pub struct ManifestDatabase {
     #[serde(default)]
     pub server_version: Option<String>,
     pub size_bytes: u64,
-    /// chap-core's datasets volume, read after the dump. `None` when the
+    /// chap-core's datasets volume, read with the dump. `None` when the
     /// deployment has no such volume: a chap-core that keeps its datasets in
     /// the database, or one that has never started.
     #[serde(default, skip_serializing_if = "Option::is_none")]
