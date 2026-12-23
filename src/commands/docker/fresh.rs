@@ -67,6 +67,15 @@ pub(super) fn pulls(
     out
 }
 
+/// Whether chap-core's database does not exist yet, so that this start creates
+/// it. `false` when docker could not be asked.
+pub(super) fn chap_db_is_new(project: &Project) -> bool {
+    project.state.components.is_enabled(Component::ChapCore)
+        && project
+            .prefixed_volume(CHAP_DB_VOLUME)
+            .is_some_and(|volume| crate::docker::volume_found(&volume) == Some(false))
+}
+
 /// Whether this deployment runs its own chap-core from published images, on a
 /// moving tag, with no container of it yet.
 fn chap_core_is_new(project: &Project, before: &[Container]) -> bool {
@@ -116,10 +125,7 @@ pub(super) fn record_dhis2_db(project: &mut Project, locked: bool) -> Result<()>
 /// Pull the images of the first start on a moving tag; see the module docs. A
 /// failed pull is a warning: the images on this machine still run.
 pub(super) fn pull_first(ctx: &Ctx, project: &Project, before: &[Container], new_dhis2_db: bool) {
-    let new_chap_db = project.state.components.is_enabled(Component::ChapCore)
-        && project
-            .prefixed_volume(CHAP_DB_VOLUME)
-            .is_some_and(|volume| crate::docker::volume_found(&volume) == Some(false));
+    let new_chap_db = chap_db_is_new(project);
     let first = pulls(
         project,
         before,

@@ -370,7 +370,9 @@ warning saying what Chap will actually run.
 `--chap-tag latest|master` keeps a moving tag instead. There is nothing to
 move, so `update` only re-pulls it. Compose never re-pulls a tag it already
 has, so the image is refreshed by `chap-devops docker pull`, `chap-devops update` or
-`chap-devops up --pull`. The first `chap-devops up` of a deployment is the
+`chap-devops up --pull`. Each of them also brings the `compose.yml` that
+belongs to the tag today, because a new image can need a volume that only the
+new file has. The first `chap-devops up` of a deployment is the
 exception: when the database of chap-core does not exist yet, it pulls the chap
 and worker images first, and says so:
 
