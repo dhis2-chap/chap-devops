@@ -596,7 +596,9 @@ fn the_plan_says_what_it_overwrites_and_what_it_stops() {
     assert!(text.contains(
         "files       2 file(s) in the deployment directory: .env, .chap-devops/models.yaml"
     ));
-    assert!(text.contains("database    chap_core on postgres, replaced by the one in the archive (pg_restore)"));
+    assert!(text.contains(
+        "database    chap_core on postgres, replaced by the one in the archive (pg_restore)"
+    ));
     assert!(text.contains("chapkit-ewars-model /app/data emptied and refilled"));
     assert!(text.contains("components  ogs /app/data emptied and refilled (volume ogs_data)"));
     assert!(text.contains("stops first  chap, worker"));
