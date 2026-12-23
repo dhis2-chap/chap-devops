@@ -58,6 +58,20 @@ bug that is fixed leaves the file.
 
 ## chap-core (`master`)
 
+### Every job fails after an update from v2.9.0 to v2.10.0
+
+- Seen: chap-core v2.10.0 over a deployment of v2.9.0, 2026-12-23.
+- The worker image of v2.9.0 runs as uid 1002, and the one of v2.10.0 as 1000,
+  since the image without R-INLA (dhis2-chap/chap-core#989). The `logs` volume
+  belongs to 1002, so each job ends with `PermissionError: [Errno 13]
+  Permission denied: '/data/logs/task_<id>.debug.txt'`. `/health` stays 200.
+  A move back to v2.9.0 fails the same way in the other direction.
+- A new deployment of v2.10.0 works.
+- Fix: run the worker as 1002 again, or change the owner of the volumes when the
+  worker starts. dhis2-chap/chap-core#991 sets both images to 1000, which keeps
+  the problem for each update from v2.9.0 or older. `chap-devops up` changes the
+  owner itself; a deployment without chap-devops has to do it by hand.
+
 ### Plot requests grow with the locations
 
 - Seen: chap-core `master` `sha256:d1c31a63198239f1f44037fc0e9b`, worker
