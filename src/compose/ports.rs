@@ -278,6 +278,8 @@ fn service_host_ports(doc: &Value) -> Vec<(String, u16)> {
 /// a wrong guess.
 fn host_port_of_short_form(entry: &str) -> Option<u16> {
     let entry = entry.split('/').next().unwrap_or(entry);
+    let prefix = crate::compose::render::bind_prefix();
+    let entry = entry.strip_prefix(prefix.as_str()).unwrap_or(entry);
     // An IPv6 host address is bracketed and full of colons of its own.
     let entry = match entry.strip_prefix('[') {
         Some(rest) => return rest.split_once("]:")?.1.split(':').next()?.parse().ok(),

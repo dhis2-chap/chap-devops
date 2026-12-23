@@ -5,7 +5,7 @@ use crate::commands::Ctx;
 use crate::docker;
 use crate::error::Result;
 use crate::output::{Out, Report};
-use crate::status::{ApiHealth, ModelState, ModelStatus, StatusReport, exit_failure, status};
+use crate::status::{ApiHealth, ModelState, ModelStatus, StatusReport, exit_failure};
 use std::collections::BTreeSet;
 use std::time::Duration;
 
@@ -31,27 +31,15 @@ const CHAP_CORE_LABEL: &str = "chap-core";
 /// about that API and not about the containers on this machine.
 pub fn run(ctx: &Ctx, args: &StatusArgs) -> Result<()> {
     let project = ctx.project()?;
-    // Without --url the API is wherever this project publishes it, which is
-    // not 8000 for a deployment created with `init --api-port`.
-    let url = args.url.clone().unwrap_or_else(|| project.api_url());
 
     // Docker is asked first: the containers decide both what the STATE column
     // says and whether there is a deployment here to report on at all. It is
     // best-effort, as everywhere - `None` means docker could not be asked,
     // which is not the same as a project with no containers.
     let mut warnings = Vec::new();
-    let containers = match docker::all_containers_or_why(&project) {
-        Ok(containers) => Some(containers),
-        // A docker that is not installed is nothing to say a word about here:
-        // `status --url` is a question about an API. A docker that answered
-        // and refused is, because the report is about to be silent about the
-        // containers and this is the only place that can say why.
-        Err(why) => {
-            if why.ran() {
-                warnings.push(format!("could not ask docker about this deployment: {why}"));
-            }
-            None
-        }
+    let (containers, unasked) = match docker::all_containers_or_why(&project) {
+        Ok(containers) => (Some(containers), None),
+        Err(why) => (None, Some(why)),
     };
     let running: BTreeSet<String> = containers
         .as_deref()
@@ -69,68 +57,24 @@ pub fn run(ctx: &Ctx, args: &StatusArgs) -> Result<()> {
             &project, &up,
         ));
     }
-    // A protected deployment needs the token for `/v2/services`; `.env` is
-    // where it lives, `CHAP_API_TOKEN` the fallback every request to chap-core
-    // shares (`api::token_for`), and a deployment without either reads as
-    // `None`. `--url`
-    // does not change that: the token belongs to this project either way, and
-    // an API that does not want it ignores it.
-    ctx.out.verbose(&format!("asking chap-core at {url}"));
-    let token = crate::api::token_for(Some(&project.dir));
-    let mut report = status(
+    let found = gather(
         &project,
-        &url,
+        args.url.as_deref(),
         Duration::from_secs(args.timeout),
-        &running,
-        token.as_deref(),
-        args.url.is_none() && containers.is_some(),
+        containers.as_deref(),
     );
-    if let Some(containers) = containers.as_deref() {
-        let unhealthy: BTreeSet<String> = containers
-            .iter()
-            .filter(|c| c.is_unhealthy())
-            .map(|c| c.service.clone())
-            .collect();
-        crate::status::mark_unhealthy(&mut report.components, &unhealthy);
-        let paused: BTreeSet<String> = containers
-            .iter()
-            .filter(|c| c.state.eq_ignore_ascii_case("paused"))
-            .map(|c| c.service.clone())
-            .collect();
-        crate::status::mark_paused(&mut report, &paused);
-        if let Some(line) = crate::status::paused_line(&paused) {
-            warnings.push(line);
-        }
+    let mut report = found.report;
+    warnings.extend(found.warnings);
+    // A docker that is not installed is worth a word only when the report has
+    // a row that needs it: `status --url` is a question about an API. A docker
+    // that did not answer always is.
+    if let Some(why) = unasked
+        && (crate::status::mark_unasked(&mut report) || why.ran())
+    {
+        warnings.push(format!("could not ask docker about this deployment: {why}"));
     }
-    if report.api_elsewhere.is_some() {
-        let port = report.api_port;
-        let holder = crate::ports::other_deployments(&project.dir, &docker::compose_ls_json)
-            .into_iter()
-            .find(|other| other.holds(port));
-        crate::status::name_elsewhere(&mut report, holder.as_ref());
-    }
-    // Which unmanaged row is one of our own models under another name is the
-    // caller's to settle as well: it takes the container ids.
-    if let Some(containers) = containers.as_deref() {
-        let ids: Vec<(String, String)> = containers
-            .iter()
-            .map(|c| (c.service.clone(), c.id.clone()))
-            .collect();
-        crate::status::link_strays(&mut report.models, &ids);
-        for row in &mut report.models {
-            row.added_from = project
-                .state
-                .manual
-                .iter()
-                .find(|(_, model)| model.service_id == row.id)
-                .map(|(id, model)| (id.clone(), model.source()));
-            row.young = containers
-                .iter()
-                .any(|c| c.service == row.id && c.is_running() && c.is_young());
-        }
-    }
-    // Which build a moving tag is on is the caller's to fill in too: `dev` is
-    // the same name whatever it points at today, and the digest the image was
+    // Which build a moving tag is on is the caller's to fill in too: `master`
+    // is the same name whatever it points at today, and the digest the image was
     // pulled at is the only thing on the line that says which one that is.
     if report.chap_tag_moving
         && let Some(containers) = containers.as_deref()
@@ -150,42 +94,12 @@ pub fn run(ctx: &Ctx, args: &StatusArgs) -> Result<()> {
     {
         row.data_bytes = docker::ogs_data_bytes(&project);
     }
-    // When the API does not answer, its container usually knows why and has
-    // been saying so in its log. Only asked for when the API is down: a
-    // healthy deployment has nothing to diagnose.
-    // A refused token is not a container fault: it answered.
-    if matches!(report.api, ApiHealth::Down { .. })
-        && let Some(containers) = containers.as_deref()
-    {
-        report.unhealthy = crate::diagnose::failing_containers(
-            &project,
-            containers,
-            Some(crate::compose::API_SERVICE),
-        );
-    }
     let up = matches!(report.api, ApiHealth::Up { .. });
-    // A chap-core that started moments ago is not down, it is starting: with no
-    // model depending on its healthcheck, `chap-devops up` returns before it answers.
-    let chap_starting = containers.as_deref().is_some_and(|containers| {
-        containers.iter().any(|c| {
-            c.service == crate::compose::API_SERVICE
-                && c.is_running()
-                && (c.is_young() || c.health.eq_ignore_ascii_case("starting"))
-        })
-    });
-    report.api_starting = chap_starting;
-    // A chap-core of this deployment that has no container at all has no
-    // log to read either, so the error names `chap-devops up` instead.
-    let chap_absent = args.url.is_none()
-        && project.state.components.chap_core_external.is_none()
-        && containers.as_deref().is_some_and(|containers| {
-            !containers
-                .iter()
-                .any(|c| c.service == crate::compose::API_SERVICE)
-        });
-
+    // A chap-core elsewhere is not this deployment's to start, so its error
+    // line is the answer, not `chap-devops up`.
     let never_started = args.url.is_none()
         && !up
+        && !report.chap_core_elsewhere
         && matches!(containers.as_deref(), Some(containers) if containers.is_empty());
     let warn = |lines: &mut Report| {
         for warning in &warnings {
@@ -196,7 +110,7 @@ pub fn run(ctx: &Ctx, args: &StatusArgs) -> Result<()> {
         // The JSON report is the same document either way; only the human
         // rendering collapses to what matters when nothing has run.
         if !ctx.out.json {
-            print!("{}", not_running_rows(&report, &ctx.out));
+            crate::output::print_text(&not_running_rows(&report, &ctx.out))?;
         }
         ctx.out.report(&report, |lines| {
             warn(lines);
@@ -206,35 +120,22 @@ pub fn run(ctx: &Ctx, args: &StatusArgs) -> Result<()> {
     }
 
     if !ctx.out.json {
-        print!("{}", rows(&report, &ctx.out));
+        crate::output::print_text(&rows(&report, &ctx.out))?;
     }
     let external = project.state.components.chap_core_external.is_some();
+    let error = api_error(&report);
     ctx.out.report(&report, |lines| {
         warn(lines);
         closing(&report, external, lines);
+        // Under --json a second document on stdout would break a parser of
+        // one, so the error line is one of the messages.
+        if let Some(error) = error.as_deref().filter(|_| ctx.out.json) {
+            lines.warning(error);
+        }
     })?;
 
-    match &report.api {
-        // The single error line for an API that is not answering as
-        // chap-core. Under --json the report already carries it, and a second
-        // document on stdout would break single-document parsers.
-        ApiHealth::Down { .. } if ctx.out.json => std::process::exit(1),
-        // Not "not responding": something did respond, and the sentence says
-        // whose it was and how to swap.
-        ApiHealth::Down { .. } if report.api_elsewhere.is_some() => Err(anyhow::anyhow!(
-            report.api_elsewhere.clone().unwrap_or_default()
-        )),
-        ApiHealth::Down { error } => Err(anyhow::anyhow!(down_message(
-            &report,
-            error,
-            chap_starting,
-            chap_absent
-        ))),
-        ApiHealth::Rejected { .. } if ctx.out.json => std::process::exit(1),
-        ApiHealth::Rejected { error } => Err(anyhow::anyhow!(
-            "chap-core at {} is up and did not accept the API token: {error}",
-            report.api_url
-        )),
+    match error {
+        Some(error) if !ctx.out.json => Err(anyhow::anyhow!(error)),
         // Everything else is the one rule, and it is silent: the model table
         // said which models are missing and the component lines said which
         // component is not up, so an error line would be the third telling.
@@ -255,46 +156,6 @@ pub(crate) fn edited_config_line(service: &str) -> String {
         "`{file}` changed after the {service} container started, so {service} may still use \
          the old settings; run `chap-devops restart {service}` to apply it"
     )
-}
-
-/// The error line for an API that is not answering, plus what its own
-/// container said about why.
-///
-/// `chap-core is not responding` is the symptom; the lines under it are the
-/// cause, which is otherwise a `chap-devops logs chap` away and forty lines long.
-/// When there are none, the line itself carries the way out: a chap-core that
-/// is still `starting` is waited for, anything else is read in its log.
-fn down_message(report: &StatusReport, error: &str, starting: bool, absent: bool) -> String {
-    let mut text = format!("chap-core at {} is not responding: {error}", report.api_url);
-    let lines = crate::diagnose::lines(&report.unhealthy);
-    if report.chap_core_elsewhere {
-        // No container of this deployment runs it, so no `chap-devops logs` can say
-        // why; the way out is where it does run.
-        text.push_str(
-            "; this deployment does not run it, so start it there, or set another URL with \
-             `chap-devops components enable chap-core --url URL`",
-        );
-    } else if starting {
-        text.push_str(
-            "; its container started moments ago and is still starting, so run `chap-devops status` \
-             again in a moment",
-        );
-    } else if absent {
-        text.push_str(&format!(
-            "; this deployment has no `{}` container yet, so start it with `chap-devops up`",
-            crate::compose::API_SERVICE
-        ));
-    } else if lines.is_empty() {
-        text.push_str(&format!(
-            "; `chap-devops logs {}` says why",
-            crate::compose::API_SERVICE
-        ));
-    }
-    for line in lines {
-        text.push('\n');
-        text.push_str(&line);
-    }
-    text
 }
 
 /// The rows a deployment with no containers at all still prints, above the
@@ -340,12 +201,7 @@ fn service_lines(report: &StatusReport, out: &Out) -> String {
     let pad = |name: &str| " ".repeat(width.saturating_sub(name.chars().count()));
     // The STATE column the same way: measured on what is printed, so `up`
     // under `starting` leaves the addresses in one column.
-    let api_state = api_cell(
-        out,
-        &report.api,
-        report.api_container_unhealthy(),
-        report.api_starting,
-    );
+    let api_state = api_cell(out, report);
     let states: Vec<String> = report
         .components
         .iter()
@@ -410,7 +266,8 @@ fn service_lines(report: &StatusReport, out: &Out) -> String {
             pad(&component.name),
             state_pad(state),
             match component.state {
-                crate::status::ComponentState::NotRunning => out.dim(&component.reach),
+                crate::status::ComponentState::NotRunning
+                | crate::status::ComponentState::Unknown => out.dim(&component.reach),
                 _ => out.value(&component.reach),
             }
         ));
@@ -449,6 +306,7 @@ fn service_lines(report: &StatusReport, out: &Out) -> String {
 fn rows(report: &StatusReport, out: &Out) -> String {
     let mut text = service_lines(report, out);
 
+    let has_api = !matches!(report.api, ApiHealth::Off);
     // A refused token hides the registry, so every row would be a guess.
     let registry_unread = matches!(report.api, ApiHealth::Rejected { .. });
     if !report.models.is_empty() && !registry_unread {
@@ -459,7 +317,7 @@ fn rows(report: &StatusReport, out: &Out) -> String {
                 vec![
                     m.id.clone(),
                     state_cell(out, m.state),
-                    reach_cell(out, m),
+                    reach_cell(out, m, has_api),
                     out.dim(&m.last_ping.clone().unwrap_or_else(|| "-".to_string())),
                 ]
             })
@@ -484,11 +342,15 @@ fn rows(report: &StatusReport, out: &Out) -> String {
 /// A container that is up and failing its healthcheck is a different answer
 /// from a port nobody is listening on, and it is the one that says where to
 /// look: the container is there, and it is the container that is wrong.
-fn api_cell(out: &Out, api: &ApiHealth, unhealthy: bool, starting: bool) -> String {
-    match (api, unhealthy) {
+///
+/// A container that is stopped or not there is `not running`, as for a
+/// component; `down` is a container that runs and does not answer.
+fn api_cell(out: &Out, report: &StatusReport) -> String {
+    match (&report.api, report.api_container_unhealthy()) {
         (ApiHealth::Up { .. }, _) => out.ok("up"),
         (ApiHealth::Rejected { .. }, _) => out.bad("up, token rejected"),
-        (ApiHealth::Down { .. }, false) if starting => out.warn("starting"),
+        (ApiHealth::Down { .. }, false) if report.api_starting => out.warn("starting"),
+        (ApiHealth::NotRunning { .. }, _) => out.bad("not running"),
         (_, true) => out.bad("down (container unhealthy)"),
         (_, false) => out.bad("down"),
     }
@@ -520,7 +382,9 @@ fn component_cell(out: &Out, state: crate::status::ComponentState) -> String {
     let label = state.label();
     match state {
         ComponentState::Up => out.ok(label),
-        ComponentState::Starting | ComponentState::Paused => out.warn(label),
+        ComponentState::Starting | ComponentState::Paused | ComponentState::Unknown => {
+            out.warn(label)
+        }
         ComponentState::Unhealthy | ComponentState::NotRunning => out.bad(label),
     }
 }
@@ -533,24 +397,26 @@ fn state_cell(out: &Out, state: ModelState) -> String {
         ModelState::RunningNotRegistered
         | ModelState::RunningNotAnswering
         | ModelState::NotConfigured
-        | ModelState::Paused => out.warn(label),
-        ModelState::NotRunning | ModelState::Unreachable => out.bad(label),
+        | ModelState::Paused
+        | ModelState::Unknown => out.warn(label),
+        ModelState::NotRunning | ModelState::Unreachable | ModelState::Unhealthy => out.bad(label),
         ModelState::Unmanaged => out.dim(label),
     }
 }
 
 /// The REACH cell: the host port this deployment published, or the fact that
-/// there is none and chap-core's proxy is the way in.
+/// there is none and chap-core's proxy is the way in, when there is a
+/// chap-core.
 ///
 /// `--json` keeps saying `internal` and `http://localhost:5001`, which is
 /// what a script already matches on; this is the column a human reads, and it
 /// says the same thing as `chap-devops models list` and the browser.
-fn reach_cell(out: &Out, model: &ModelStatus) -> String {
+fn reach_cell(out: &Out, model: &ModelStatus, has_api: bool) -> String {
     if let Some(port) = model.host_port {
         return out.key(&format!("port {port}"));
     }
     if model.reach == INTERNAL {
-        return out.dim(VIA_CHAP_CORE);
+        return out.dim(crate::status::no_port_label(has_api));
     }
     // An unmanaged service: whatever URL chap-core has for it.
     dash(&model.reach)
@@ -559,9 +425,6 @@ fn reach_cell(out: &Out, model: &ModelStatus) -> String {
 /// What [`crate::status::ModelStatus::reach`] says for a model that publishes
 /// no host port.
 const INTERNAL: &str = "internal";
-
-/// What the table says for it.
-const VIA_CHAP_CORE: &str = "via chap-core";
 
 /// Empty cells read badly in a table; a dash says "the API did not tell us".
 fn dash(value: &str) -> String {
@@ -573,9 +436,15 @@ fn dash(value: &str) -> String {
 }
 
 mod closing;
+mod down;
+mod gather;
+mod stale;
 #[cfg(test)]
 mod tests;
 
 #[cfg(test)]
 use closing::nothing_running_line;
 use closing::{closing, not_running_lines};
+use down::api_error;
+pub(crate) use down::way_out;
+pub(crate) use gather::gather;

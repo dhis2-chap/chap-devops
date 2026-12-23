@@ -11,6 +11,7 @@
 
 use crate::cli::ChapkitArgs;
 use crate::commands::Ctx;
+use crate::commands::chap::host_user;
 use crate::commands::run::target;
 use crate::docker;
 use crate::error::{ChapError, Result};
@@ -30,7 +31,7 @@ pub(super) use image::list;
 use image::{amd64_only, default_flavour, ensure_image, image_for};
 
 /// The file names chapkit looks for in an MLproject directory.
-const MLPROJECT_FILES: &[&str] = &["MLproject", "MLproject.yaml", "MLproject.yml"];
+pub(crate) const MLPROJECT_FILES: &[&str] = &["MLproject", "MLproject.yaml", "MLproject.yml"];
 
 /// The port the service listens on in the container.
 const SERVICE_PORT: u16 = 8000;
@@ -51,6 +52,14 @@ const VALUE_OPTIONS: &[&str] = &[
     "--config-format",
     "--database",
     "--log-level",
+];
+
+/// Where a library writes its caches when the user of the container has no
+/// home directory.
+const SCRATCH: [&str; 3] = [
+    "HOME=/tmp",
+    "MPLCONFIGDIR=/tmp",
+    "XDG_CACHE_HOME=/tmp/.cache",
 ];
 
 /// How long to wait between two checks of `/health`.
@@ -175,6 +184,11 @@ pub(super) struct Serve {
     pub registration: Option<Registration>,
     pub tty: bool,
     pub pass: Vec<String>,
+    /// `uid:gid` to run as, so that a `--database` file in the model directory
+    /// belongs to the person who ran it; `None` keeps the image's own user.
+    pub user: Option<(u32, u32)>,
+    /// Whether docker may not pull the image: `--offline`.
+    pub offline: bool,
     /// The git commit of the model directory: chapkit reports it, and
     /// chap-core stores a model template only with a revision.
     pub revision: Option<String>,
@@ -189,6 +203,16 @@ pub(super) fn docker_args(serve: &Serve) -> Vec<String> {
     out.extend(["--init", "--name", &serve.name].map(str::to_string));
     if amd64_only(&serve.image) {
         out.extend(["--platform", crate::compose::AMD64_PLATFORM].map(str::to_string));
+    }
+    if serve.offline {
+        out.extend(docker::NEVER_PULL.map(str::to_string));
+    }
+    if let Some((uid, gid)) = serve.user {
+        out.extend(["--user".to_string(), format!("{uid}:{gid}")]);
+        // As the Dockerfiles of chapkit set them for a user with no home.
+        for value in SCRATCH {
+            out.extend(["-e", value].map(str::to_string));
+        }
     }
     out.push("-p".to_string());
     out.push(format!("{}:{SERVICE_PORT}", serve.port));
@@ -235,7 +259,7 @@ pub(super) fn run(ctx: &Ctx, args: &ChapkitArgs, rest: &[String]) -> Result<()> 
     }
     let request = parse(rest).map_err(ChapError::Usage)?;
     if request.help {
-        return help(args.image.as_deref());
+        return help(ctx, args.image.as_deref());
     }
     let cwd = std::env::current_dir()
         .map_err(|e| anyhow::anyhow!("reading the current directory: {e}"))?;
@@ -268,7 +292,7 @@ pub(super) fn run(ctx: &Ctx, args: &ChapkitArgs, rest: &[String]) -> Result<()> 
         "serving {} with `chapkit mlproject run` in {image} ({why})",
         dir.display()
     ));
-    ensure_image(&image)?;
+    ensure_image(ctx, &image)?;
 
     let place = target(ctx, None)?;
     let project = match place.group.is_none() && place.dir.join(CHAP_DEVOPS_DIR).is_dir() {
@@ -307,6 +331,8 @@ pub(super) fn run(ctx: &Ctx, args: &ChapkitArgs, rest: &[String]) -> Result<()> 
         }),
         tty: std::io::stdin().is_terminal() && std::io::stdout().is_terminal(),
         pass: request.pass,
+        user: host_user(),
+        offline: ctx.registry.offline,
         revision: revision.map(|revision| revision.commit),
     };
     let url = format!("http://localhost:{port}");
@@ -330,15 +356,17 @@ pub(super) fn run(ctx: &Ctx, args: &ChapkitArgs, rest: &[String]) -> Result<()> 
         if code == 0 && !interrupt::requested() {
             guard.finished();
         }
-        output::notice(&format!("stopped the MLproject service on {url}"));
-        return Ok(());
+        return ctx.out.report_stderr(|lines| {
+            lines.info(format!("stopped the MLproject service on {url}"));
+        });
     }
     if code == STOPPED_BY_SIGTERM {
-        output::notice(&format!(
-            "the MLproject service on {url} stopped, because its container got SIGTERM \
-             (from `docker stop` or a restart of docker)"
-        ));
-        return Ok(());
+        return ctx.out.report_stderr(|lines| {
+            lines.info(format!(
+                "the MLproject service on {url} stopped, because its container got SIGTERM \
+                 (from `docker stop` or a restart of docker)"
+            ));
+        });
     }
     match code {
         DOCKER_RUN_FAILED => Err(ChapError::Exited {
@@ -366,66 +394,39 @@ pub(super) fn run(ctx: &Ctx, args: &ChapkitArgs, rest: &[String]) -> Result<()> 
 }
 
 /// Wait for the container to stop, and say once when the service answers.
-///
-/// A Ctrl-C in a terminal reaches `docker run` too, but a signal sent to
-/// chap-devops alone (`kill -INT`, a process manager) does not: so on a request
-/// to stop, chap-devops stops the container itself.
 fn watch(child: &mut std::process::Child, url: &str, registers: bool, name: &str) -> Result<i32> {
     let started = Instant::now();
+    let health = format!("{url}{}", crate::status::HEALTH_PATH);
     let mut answered = false;
     let mut slow = false;
-    let mut stopping = false;
-    loop {
-        if let Some(status) = child
-            .try_wait()
-            .map_err(|e| anyhow::anyhow!("waiting for docker: {e}"))?
-        {
-            return Ok(status.code().unwrap_or(interrupt::EXIT_CODE));
+    docker::wait_or_stop(child, name, &mut || {
+        if answered {
+            return Duration::MAX;
         }
-        if !stopping && interrupt::requested() {
-            stopping = true;
-            stop_container(name);
-            continue;
+        if crate::chapcore::get_raw(&health, POLL).is_ok() {
+            answered = true;
+            let joined = match registers {
+                true => format!(
+                    "; it registers with chap-core in this deployment, which reaches it at \
+                     http://{name}:{SERVICE_PORT}"
+                ),
+                false => String::new(),
+            };
+            output::notice(&format!("the MLproject service answers at {url}{joined}"));
+        } else if !slow && started.elapsed() > SLOW_START {
+            slow = true;
+            output::warn(&format!(
+                "the MLproject service does not answer at {url} yet; read the logs above"
+            ));
         }
-        if !answered && !interrupt::requested() {
-            let health = format!("{url}{}", crate::status::HEALTH_PATH);
-            if crate::chapcore::get_raw(&health, POLL).is_ok() {
-                answered = true;
-                let joined = match registers {
-                    true => format!(
-                        "; it registers with chap-core in this deployment, which reaches it at \
-                         http://{name}:{SERVICE_PORT}"
-                    ),
-                    false => String::new(),
-                };
-                output::notice(&format!("the MLproject service answers at {url}{joined}"));
-            } else if !slow && started.elapsed() > SLOW_START {
-                slow = true;
-                output::warn(&format!(
-                    "the MLproject service does not answer at {url} yet; read the logs above"
-                ));
-            }
-        }
-        std::thread::sleep(POLL);
-    }
-}
-
-/// `docker stop <name>`, best-effort and silent: chapkit gets SIGTERM and
-/// shuts down, and `--rm` removes the container.
-fn stop_container(name: &str) {
-    output::verbose(&format!("$ docker stop {name}"));
-    let _ = Command::new("docker")
-        .args(["stop", name])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
+        POLL
+    })
 }
 
 /// Run `chapkit mlproject run --help` in the image, so the help matches it.
-fn help(choice: Option<&str>) -> Result<()> {
+fn help(ctx: &Ctx, choice: Option<&str>) -> Result<()> {
     let image = image_for(choice.unwrap_or("py"));
-    ensure_image(&image)?;
+    ensure_image(ctx, &image)?;
     let mut args: Vec<String> = ["run", "--rm"].map(str::to_string).to_vec();
     if amd64_only(&image) {
         args.extend(["--platform", crate::compose::AMD64_PLATFORM].map(str::to_string));
@@ -445,14 +446,14 @@ fn help(choice: Option<&str>) -> Result<()> {
 
 /// The git commit of a model directory, and whether it has changes that
 /// are not committed.
-struct Revision {
-    commit: String,
-    dirty: bool,
+pub(crate) struct Revision {
+    pub commit: String,
+    pub dirty: bool,
 }
 
 /// The revision of `dir`; `None` when it is not a git checkout, or git is
 /// not there.
-fn git_revision(dir: &Path) -> Option<Revision> {
+pub(crate) fn git_revision(dir: &Path) -> Option<Revision> {
     let git = |args: &[&str]| {
         Command::new("git")
             .arg("-C")
@@ -504,7 +505,7 @@ fn registration_of(project: &Project) -> Option<Registration> {
 }
 
 /// The registration key that `.env` of the deployment sets, if any.
-fn registration_key(project: &Project) -> Option<String> {
+pub(crate) fn registration_key(project: &Project) -> Option<String> {
     let body = std::fs::read_to_string(project.dir.join(".env")).ok()?;
     crate::auth::active_value(&body, crate::auth::REGISTRATION_KEY_ENV_VAR)
 }

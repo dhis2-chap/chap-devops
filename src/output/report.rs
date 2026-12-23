@@ -99,7 +99,7 @@ impl Report {
     pub(crate) fn render(&self, verbose: bool, color: bool) -> (String, String) {
         let mut stdout = String::new();
         let mut stderr = String::new();
-        for (stream, line) in self.lines(verbose, color) {
+        for (stream, line) in self.lines(verbose, color, color) {
             match stream {
                 Stream::Stdout => stdout.push_str(&line),
                 Stream::Stderr => stderr.push_str(&line),
@@ -111,8 +111,11 @@ impl Report {
     /// The human rendering, one line at a time and in the order the lines were
     /// added, each with the stream it goes to. A warning is printed where it
     /// stands, so it never comes before the line it is about.
-    pub(crate) fn lines(&self, verbose: bool, color: bool) -> Vec<(Stream, String)> {
-        let paint = |text: &str, style: Style| match color {
+    ///
+    /// `stdout` and `stderr` say which stream shows color: one of them can be a
+    /// terminal while the other is a file.
+    pub(crate) fn lines(&self, verbose: bool, stdout: bool, stderr: bool) -> Vec<(Stream, String)> {
+        let paint = |color: bool, text: &str, style: Style| match color {
             true => style.force_styling(true).apply_to(text).to_string(),
             false => text.to_string(),
         };
@@ -124,7 +127,11 @@ impl Report {
                     Stream::Stdout,
                     format!(
                         "{}\n",
-                        paint(&format!("hint: {}", message.text), Style::new().dim())
+                        paint(
+                            stdout,
+                            &format!("hint: {}", message.text),
+                            Style::new().dim()
+                        )
                     ),
                 )),
                 Level::Hint => None,
@@ -132,7 +139,7 @@ impl Report {
                     Stream::Stderr,
                     format!(
                         "{} {}\n",
-                        paint("warning:", Style::new().yellow().bold()),
+                        paint(stderr, "warning:", Style::new().yellow().bold()),
                         message.text
                     ),
                 )),
@@ -183,7 +190,8 @@ impl Out {
             writeln!(w, "{value}")?;
             return Ok(());
         }
-        for (_, line) in report.lines(self.shows_hints(), self.color) {
+        let color = self.on_stderr().color;
+        for (_, line) in report.lines(self.shows_hints(), color, color) {
             write!(w, "{line}")?;
         }
         w.flush()?;
@@ -213,12 +221,11 @@ impl Out {
         }
         // Each line is flushed before the next, so a terminal that shows both
         // streams shows them in the order of the report.
-        for (stream, line) in report.lines(self.shows_hints(), self.color) {
+        let stderr = self.on_stderr().color;
+        for (stream, line) in report.lines(self.shows_hints(), self.color, stderr) {
             match stream {
                 Stream::Stdout => {
-                    let mut w = std::io::stdout().lock();
-                    write!(w, "{line}")?;
-                    w.flush()?;
+                    super::print_text(&line.to_string())?;
                 }
                 Stream::Stderr => {
                     let mut w = std::io::stderr().lock();

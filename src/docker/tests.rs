@@ -1,6 +1,6 @@
 use super::images::{
     image_config_with, parse_command, parse_container_builds, parse_image_config,
-    parse_repo_digest, parse_uid_gid, short_digest,
+    parse_repo_digest, parse_uid_gid, pull_args, pull_file, short_digest,
 };
 use super::plain::strip_ansi;
 use super::ps::{containers, parse_ps_json};
@@ -385,6 +385,17 @@ fn a_docker_that_is_not_there_never_answered() {
     );
 }
 
+/// A docker that hangs is there, so the reader gets a word about it.
+#[test]
+fn a_docker_that_does_not_answer_in_time_is_named() {
+    let failure = QueryFailure::silent("ps -a", std::time::Duration::from_secs(30));
+    assert!(failure.ran());
+    assert_eq!(
+        failure.to_string(),
+        "`docker compose ps -a` did not answer within 30 seconds"
+    );
+}
+
 #[test]
 fn other_spawn_failures_are_plain_errors() {
     let err = spawn_error(&std::io::Error::other("boom"));
@@ -546,7 +557,7 @@ fn the_image_config_is_asked_for_amd64_and_retried_without_the_flag() {
         })
     };
     assert_eq!(
-        image_config_with("img:tag", &answer),
+        image_config_with("img:tag", "linux/amd64", &answer),
         Some(("chap".to_string(), "/app".to_string()))
     );
     let asked = runs.borrow().clone();
@@ -584,7 +595,7 @@ fn the_image_config_is_asked_for_amd64_and_retried_without_the_flag() {
         })
     };
     assert_eq!(
-        image_config_with("img:tag", &old),
+        image_config_with("img:tag", "linux/amd64", &old),
         Some(("chap".to_string(), "/app".to_string()))
     );
     let asked = runs.borrow().clone();
@@ -616,7 +627,7 @@ fn the_image_config_is_asked_for_amd64_and_retried_without_the_flag() {
         })
     };
     assert_eq!(
-        image_config_with("img:tag", &old_api),
+        image_config_with("img:tag", "linux/amd64", &old_api),
         Some(("chap".to_string(), "/app".to_string()))
     );
     assert_eq!(runs.borrow().len(), 2);
@@ -635,7 +646,7 @@ fn the_image_config_is_asked_for_amd64_and_retried_without_the_flag() {
                 .to_string(),
         })
     };
-    assert_eq!(image_config_with("img:tag", &missing), None);
+    assert_eq!(image_config_with("img:tag", "linux/amd64", &missing), None);
     assert_eq!(runs.borrow().len(), 1);
 
     // And no docker at all is one `None`, not a retry loop.
@@ -644,7 +655,10 @@ fn the_image_config_is_asked_for_amd64_and_retried_without_the_flag() {
         *runs.borrow_mut() += 1;
         None
     };
-    assert_eq!(image_config_with("img:tag", &no_docker), None);
+    assert_eq!(
+        image_config_with("img:tag", "linux/amd64", &no_docker),
+        None
+    );
     assert_eq!(*runs.borrow(), 1);
 }
 
@@ -715,13 +729,15 @@ fn docker_desktop_port_labels_are_keys_of_their_own() {
 }
 
 #[test]
-fn labeled_containers_say_their_health() {
+fn labeled_containers_say_their_health_and_their_exit_code() {
     let text = r#"{"ID":"abc","Names":"demo-chap-1","State":"running","Status":"Up 5 minutes (healthy)","Labels":"io.github.dhis2-chap.chap-devops.role=chap-core"}
 {"ID":"def","Names":"demo-m-1","State":"exited","Status":"Exited (1) 2 minutes ago","Labels":"io.github.dhis2-chap.chap-devops.role=model,io.github.dhis2-chap.chap-devops.model=m"}"#;
     let rows = super::labels::parse_labeled(text);
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].health(), Some("healthy"));
     assert_eq!(rows[1].health(), None);
+    assert_eq!(rows[0].exit_code(), None);
+    assert_eq!(rows[1].exit_code(), Some(1));
     assert_eq!(
         rows[1].label("io.github.dhis2-chap.chap-devops.model"),
         Some("m")
@@ -755,6 +771,40 @@ fn compose_prints_no_progress_without_a_terminal() {
         "a terminal keeps the progress"
     );
     assert!(!quiet_progress(false, true), "-vv keeps the lines");
+}
+
+/// A pull is a compose pull of one service, read from stdin, so it draws the
+/// progress `up` draws.
+#[test]
+fn a_pull_is_a_compose_pull_of_one_service() {
+    assert_eq!(
+        pull_args(),
+        ["compose", "-p", "chap-devops-pull", "-f", "-", "pull"].map(str::to_string)
+    );
+    let file: serde_json::Value = serde_json::from_str(&pull_file(
+        "ghcr.io/dhis2-chap/chap-core:v2.9.0",
+        Some("linux/amd64"),
+    ))
+    .expect("the pull file is JSON, which is YAML");
+    assert_eq!(
+        file,
+        serde_json::json!({ "services": { "pull": {
+            "image": "ghcr.io/dhis2-chap/chap-core:v2.9.0",
+            "platform": "linux/amd64",
+        } } })
+    );
+    // Without a platform, compose pulls the one of this machine.
+    let file: serde_json::Value =
+        serde_json::from_str(&pull_file("chapkit-py-data:latest", None)).expect("JSON");
+    assert_eq!(file["services"]["pull"].get("platform"), None);
+}
+
+/// A teed run draws its progress in place on a terminal; a log gets compose's
+/// own choice.
+#[test]
+fn a_teed_run_draws_progress_in_place_on_a_terminal() {
+    assert_eq!(teed_progress(true), ["--progress", "tty"]);
+    assert!(teed_progress(false).is_empty());
 }
 
 /// `Publishers` lists a binding per address family; a port of 0 is a

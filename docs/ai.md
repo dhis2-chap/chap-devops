@@ -38,7 +38,7 @@ A few words the person will see:
 ## How to help
 
 1. **Ask what they want to do**, in one question, and match the answer to a
-   group in [The options](#the-options). Do not show all nineteen options.
+   group in [The options](#the-options). Do not show all the options.
    - *Learn Chap, try forecasting, see what it does* (a student, an analyst, a
      public health person): **option 1**. It is the only one with a user
      interface they can click through. If their computer cannot give Docker
@@ -48,6 +48,8 @@ A few words the person will see:
    - *Develop a model, chap-core or DHIS2*: options 11 to 18.
    - *Two deployments at once*: option 19.
    - *Evaluate a model on their own data file, without DHIS2*: option 20.
+   - *Use a model that has an `MLproject` file*: option 22 to serve it with no
+     build, option 21 to make it a chapkit service.
 
    If they are unsure, recommend option 1.
 2. **Check the machine** with [Before any option](#before-any-option).
@@ -104,10 +106,16 @@ telling the person what to type:
   ask the person before either. `chap-devops models add --yes` and
   `chap-devops run --yes` run an image that nobody reviewed; ask the person
   before you add `--yes`.
+- Only this computer can connect to a new deployment. If the person wants to
+  use it from other computers, add `--host 0.0.0.0` to the `chap-devops init` line. For
+  a deployment that exists, ask them to set `CHAP_BIND_ADDRESS=0.0.0.0` in
+  `.env`, then run `chap-devops up`. Tell them to run `chap-devops auth enable` too.
 - Credentials go in the `.env` file in the folder. Ask the person to add them
   there themselves, and do not print or read that file.
-- Do not run `chap-devops ui` (an interactive screen), `chap-devops up --attach` or
-  `chap-devops logs -f` (they never return). `chap-devops logs SERVICE` without `-f`
+- Do not run `chap-devops models` or `chap-devops components` without a subcommand
+  at a terminal (they open an interactive screen). Use `chap-devops models list`
+  and `chap-devops components list`. Do not run `chap-devops up
+  --attach` or `chap-devops logs -f` (they never return). `chap-devops logs SERVICE` without `-f`
   prints and returns.
 - `chap-devops open NAME` opens a browser on the machine it runs on. Run
   `chap-devops open NAME --no-browser` instead: it prints the address and opens nothing,
@@ -121,10 +129,12 @@ Linux. On Windows, chap-devops runs inside WSL 2: Docker Desktop with its WSL
 integration turned on for the distribution, and every command below typed in
 the WSL shell. Check two numbers before they start:
 
-| | With DHIS2 (options 1, 8, 9, 10, 17, and 3 or 4 with `dhis2` added) | Without DHIS2 |
+| | With DHIS2 (options 1, 8, 9, 10, 18, and 3 or 4 with `dhis2` added) | Without DHIS2 |
 | --- | --- | --- |
 | Memory for Docker | 8 GB or more | 6 GB or more |
 | Free disk | about 30 GB | about 25 GB |
+
+Option 4 needs about 45 GB of free disk.
 
 Most of the disk is the model and worker images, which the first `chap-devops up`
 downloads: expect it to take a while on a slow connection. On Docker Desktop
@@ -142,8 +152,8 @@ binary; do not use the native Windows zip, which is published untested. See
 It worked when `chap-devops doctor` shows no `fail` lines, and its `disk space`
 line shows at least the number in the table above. `chap-devops doctor` passes with
 less, so compare the number yourself. On an Apple Silicon Mac a `warn` line
-about `linux/amd64` and emulation is normal and can be ignored: the models
-run, only slower.
+about `linux/amd64` in a deployment folder is normal and can be ignored: the
+services it names run, only slower.
 
 `chap-devops doctor` shows the `memory` line only in a folder with DHIS2. For an
 option with DHIS2, run `chap-devops doctor` again in the new folder after
@@ -276,8 +286,8 @@ More: [Chap with climate data from OGS](./use-cases/chap-with-ogs.md).
 
 ### 4. Chap with every model
 
-Like option 2, with every marketplace model. The model images are 1 to 7 GB
-each. `chap-devops init` pulls one of them to read its user, and the first
+Like option 2, with every marketplace model. The model images are 2 to 5 GB
+each. `chap-devops init` pulls two of them to read their user, and the first
 `chap-devops up` pulls the others. Both can take many minutes on a slow connection.
 
 ```sh
@@ -288,12 +298,15 @@ chap-devops status
 chap-devops models test --all
 ```
 
-It worked when `chap-devops status` ends with `all 4 models registered` (one per
-marketplace model; `all` leaves out the two starters) and
-`chap-devops models test --all` ends with `4 of 4 models pass`. When the
-marketplace has more models, the numbers are higher.
-The tests take one to two minutes. If some models say `not registered`, wait
-a minute and run `chap-devops status` again.
+It worked when `chap-devops status` ends with `all 7 models registered` (one per
+marketplace model; `all` leaves out the two starters). When the marketplace has
+more models, the number is higher. If some models say `not registered`, wait a
+minute and run `chap-devops status` again.
+
+`chap-devops models test --all` then tests each model, which takes some minutes.
+`deep_auto_regressive` 0.1.0 can fail this test with `each location's history must
+have at least context_length=36 periods`. That is a known fault of the model, not
+of the deployment. The other models must say `pass`.
 
 After a plain `chap-devops up`, the table shows each model as
 `registered, not configured`, and that is normal. `chap-devops models test --all`
@@ -310,10 +323,12 @@ More: [Chap with forecasting models](./use-cases/chap-with-models.md#every-model
 ### 5. Chap for a DHIS2 that already exists
 
 The person needs the DHIS2 address, an admin account on it, and an address at
-which that DHIS2 can reach this computer (not `localhost`).
+which that DHIS2 can reach this computer (not `localhost`). `--host 0.0.0.0` lets
+other machines connect. Leave it out if a reverse proxy on this computer serves
+that address.
 
 ```sh
-chap-devops init mychap --models chapkit_simple_multistep_model --api-token
+chap-devops init mychap --models chapkit_simple_multistep_model --api-token --host 0.0.0.0
 cd mychap
 chap-devops up
 chap-devops dhis2 use https://THEIR-DHIS2 --chap-url https://ADDRESS-OF-THIS-MACHINE
@@ -372,8 +387,8 @@ chap-devops run chapkit_simple_multistep_model
 ```
 
 It worked when the last lines say `running chapkit_simple_multistep_model on
-http://localhost:5001 (answered in ...)` and name the `chap-devops stop` that stops
-it. With `-a`, chap-devops stays in the foreground and shows the model's log, and
+http://localhost:5001 (answered in ...)`. `chap-devops stop
+chapkit_simple_multistep_model` stops it. With `-a`, chap-devops stays in the foreground and shows the model's log, and
 Ctrl-C stops the model. The model's API is at that URL, and its documentation at `/docs` under it.
 It is reachable from this machine only. A first run pulls the image, which can
 take several minutes; the command waits for it. Other models: `chap-devops models
@@ -480,7 +495,9 @@ More: [Combinations](./use-cases/combinations.md#climate-data-and-a-dhis2-no-cha
 
 For someone who wants to write a new model. Ask which language they use: Python
 or R. `chap-devops models new` makes the project. Docker builds it, so Python, uv
-and R are not necessary on their machine.
+and R are not necessary on their machine. If they have uv (and R for an R
+model), option 13 runs the new project with no build, which is faster while they
+write the model: commit the project first.
 
 ```sh
 chap-devops models new my-model
@@ -516,7 +533,7 @@ the project lists the files.
 
 After a change, raise `version` in `main.py` (or in `MLproject`) first:
 chap-core stores each version only once. Then commit, build the image again
-with the same `docker build` line, and run `chap-devops restart` and the
+with the same `docker build` line, and run `chap-devops up --wait` and the
 `chap-devops models test` line in the `mychap` folder. If the test says
 `is stored from revision`, the version was not raised.
 
@@ -528,6 +545,10 @@ The model has to be a chapkit model whose GitHub repository publishes a public
 image on ghcr.io (most do, through their publish workflow). If `chap-devops models
 add` says the repository `publishes no public image`, use option 14 instead:
 build the image from their checkout and add that.
+
+`chap-devops run` and `chap-devops models add` ask `Add it? [y/N]` for a repository
+that the marketplace does not list, because nobody reviewed it. The person answers
+`y`. If you run the command yourself, ask the person first, then add `--yes`.
 
 To try it, with no folder:
 
@@ -546,10 +567,6 @@ chap-devops up
 chap-devops status
 ```
 
-`chap-devops models add` asks `Add it? [y/N]` for a repository that the
-marketplace does not list, because nobody reviewed it. The person answers `y`.
-If you run the command yourself, ask the person first, then add `--yes`.
-
 It worked when `chap-devops status` shows the model as `up`, on the port in its
 REACH column. A repository the marketplace already lists is enabled as that
 marketplace model, with its reviewed version; the line `... is the marketplace
@@ -559,31 +576,38 @@ More: [Models outside the marketplace](./models.md#models-outside-the-marketplac
 
 ### 13. My own model, while I work on it
 
-For someone developing a chapkit model in its folder. chap-devops runs chap-core;
-they run the model from the folder.
+For someone developing a chapkit model in its folder, with no image to build.
+chap-devops runs chap-core in Docker, and `models dev` runs the model with uv.
+
+Check first that they have uv (`uv --version`), and R for a model with R scripts
+(`Rscript --version`). If uv is missing, ask before you install it. If they do
+not want uv, use option 14. The folder must be a git checkout with a commit.
 
 ```sh
 chap-devops init mychap --models none
 cd mychap
-chap-devops up
+chap-devops up --wait
+chap-devops models dev /path/to/my-model
 ```
 
-Then, in the model's folder (keep the single quotes):
+The last command does not end: it shows the logs until Ctrl-C. Run it in the
+background or in a terminal of its own. The first run installs the packages,
+which can take some minutes. It worked when a line says `SERVICE_ID VERSION is
+ready in chap-core`. Then, in another terminal, in the `mychap` folder:
 
 ```sh
-export SERVICEKIT_ORCHESTRATOR_URL='http://localhost:8700/v2/services/$register'
-export SERVICEKIT_HOST=host.docker.internal
-export SERVICEKIT_PORT=8001
-uv run uvicorn main:app --host 0.0.0.0 --port 8001
+chap-devops models test SERVICE_ID --backtest
 ```
 
-`main:app` is right for a model with `main.py` at the top of its folder, which
-is how chapkit models are laid out. If `main.py` is inside a package folder
-instead, use `PACKAGE.main:app`.
+It worked when the last line says `1 of 1 model passes`. `chap-devops status` shows
+the model as `unmanaged`, which is expected.
 
-It worked when `chap-devops status`, run in the `mychap` folder, lists the model with
-the state `unmanaged` and a LAST PING of a few seconds (unmanaged because chap-devops
-did not start it, which is expected).
+- If a package does not build, run the command again with the Python version of
+  the model's `Dockerfile`: `UV_PYTHON=3.13 chap-devops models dev ...`.
+- If it says `is an MLproject model with no chapkit app`, run the command that
+  the message gives.
+- If it warns `from another git revision`, raise `version` in `main.py` and
+  start it again.
 
 More: [Your model from its checkout, with Chap](./use-cases/model-on-host.md).
 
@@ -692,7 +716,9 @@ chap-devops dhis2 use http://localhost:8080 --chap-url http://localhost:8700
 chap-devops dhis2 connect
 ```
 
-If it runs in Docker, it reaches Chap through `host.docker.internal`:
+If it runs in Docker, it reaches Chap through `host.docker.internal`. On Linux,
+first give the DHIS2 service `extra_hosts: ["host.docker.internal:host-gateway"]`
+in its own compose file, and start it again:
 
 ```sh
 chap-devops init mychap --models chapkit_simple_multistep_model
@@ -845,17 +871,18 @@ and use a second terminal for the next steps. Ctrl-C stops it.
 
 If the train job stops with `No module named`, the image does not have a
 package that the model needs. Run `chap-devops chapkit --image`, and show them the
-list. Then run the command again with `--image NAME`.
+list. Then run `chap-devops chapkit --image NAME mlproject run my-model`.
 
 To evaluate it, give the same port at `host.docker.internal`:
 
 ```sh
 chap-devops chap eval --model-name http://host.docker.internal:PORT \
-  --dataset-csv laos_subset.csv --output-file my-model.nc
+  --dataset-csv data.csv --output-file my-model.nc
 ```
 
-It worked when the line says `chap finished; it wrote my-model.nc`. For the
-data, see option 20.
+Use their own CSV in place of `data.csv`, with a GeoJSON of the same name beside
+it, as in option 20. It worked when the line says `chap finished; it wrote
+my-model.nc`.
 
 To test it through chap-core, commit the model directory first. Then start
 it from a deployment directory, such as `mychap` from option 2, with
@@ -931,7 +958,9 @@ After `chap-devops down --volumes --yes` the folder can be deleted.
 All the options use the same ports, so only one of them runs at a time
 (option 19 is the exception). While another deployment is up, `chap-devops init`
 warns that a port `is already in use on this machine`. You can ignore that
-warning if you stop the other one before `chap-devops up`.
+warning if you stop the other one before `chap-devops up`. While the other one is
+down, the warning says `is also used by` and `which is not running`. This warning
+is normal when only one of the two runs at a time.
 
 When `chap-devops up` says a port is used by another deployment and asks whether to
 stop it, answer `y`. The other one keeps its data, and `chap-devops up` in its

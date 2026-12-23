@@ -77,7 +77,10 @@ fn init_with_ogs_writes_the_component_and_its_scaffold() {
         Some("ghcr.io/dhis2/open-geo-service:${OGS_IMAGE_TAG:-main}")
     );
     assert_eq!(svc["expose"][0].as_str(), Some("9000"));
-    assert_eq!(svc["ports"][0].as_str(), Some("8790:9000"));
+    assert_eq!(
+        svc["ports"][0].as_str(),
+        Some("${CHAP_BIND_ADDRESS:+${CHAP_BIND_ADDRESS}:}8790:9000")
+    );
     assert!(svc.get("platform").is_none());
     assert!(svc["environment"].get("S3_ACCESS_KEY").is_none());
     assert!(svc.get("depends_on").is_none());
@@ -257,7 +260,7 @@ fn a_component_port_is_recorded_and_published() {
         .stdout(predicates::str::contains("http://localhost:9010"));
     assert_eq!(
         yaml(&dir.join("compose.ogs.yml"))["services"]["ogs"]["ports"][0].as_str(),
-        Some("9010:9000")
+        Some("${CHAP_BIND_ADDRESS:+${CHAP_BIND_ADDRESS}:}9010:9000")
     );
 
     sandbox
@@ -266,7 +269,7 @@ fn a_component_port_is_recorded_and_published() {
         .success();
     assert_eq!(
         yaml(&dir.join("compose.s3.yml"))["services"]["s3"]["ports"][0].as_str(),
-        Some("9002:9000")
+        Some("${CHAP_BIND_ADDRESS:+${CHAP_BIND_ADDRESS}:}9002:9000")
     );
 
     let listed = sandbox.components(&["list"]).assert().success();
@@ -438,6 +441,35 @@ fn open_outside_a_deployment_says_there_is_none() {
         .stderr(predicates::str::contains("not a chap-devops deployment"));
 }
 
+/// A chap-core that runs elsewhere is what `open chap-core` opens.
+#[test]
+fn open_goes_to_a_chap_core_that_runs_elsewhere() {
+    let sandbox = Sandbox::new();
+    let url = format!("http://127.0.0.1:{}", free_port());
+    sandbox
+        .init(&["--models", "none", "--chap-core-url", &url])
+        .assert()
+        .success();
+    let report = json_of(
+        sandbox
+            .open(&["chap-core", "--no-browser", "--json"])
+            .env("PATH", ""),
+    );
+    assert_eq!(report["url"], format!("{url}/docs"), "{report}");
+    assert_eq!(report["running"], "external", "{report}");
+
+    // The list names it too, with the command that recorded it.
+    sandbox
+        .open(&[])
+        .env("PATH", "")
+        .assert()
+        .success()
+        .stdout(predicates::str::contains(format!("{url}/docs")))
+        .stdout(predicates::str::contains(
+            "external, recorded by `chap-devops components enable chap-core --url`",
+        ));
+}
+
 /// A western extent starts with a minus sign, and the spelling without `=` is
 /// the one anyone types first.
 #[test]
@@ -597,7 +629,7 @@ fn ogs_can_be_put_behind_a_proxy_and_made_read_only() {
         .stdout(predicates::str::contains("http://localhost:9010"));
     assert_eq!(
         yaml(&dir.join("compose.ogs.yml"))["services"]["ogs"]["ports"][0].as_str(),
-        Some("9010:9000")
+        Some("${CHAP_BIND_ADDRESS:+${CHAP_BIND_ADDRESS}:}9010:9000")
     );
 }
 
@@ -984,11 +1016,9 @@ fn status_reports_every_enabled_component() {
     sandbox.components(&["enable", "s3"]).assert().success();
 
     // Nothing is running, so this exits non-zero; the document is the point.
-    let out = sandbox
-        .chap()
-        .arg("-C")
-        .arg(sandbox.project())
-        .args(["status", "--json", "--timeout", "1"])
+    let (_fake, bin) = docker_running_services(&[]);
+    let args = ["status", "--json", "--timeout", "1"];
+    let out = chap_with_docker(&sandbox, &sandbox.project(), &bin, &args)
         .assert()
         .get_output()
         .stdout
@@ -1033,11 +1063,9 @@ fn status_does_not_call_a_component_up_because_something_else_answers_its_port()
         .assert()
         .success();
 
-    let out = sandbox
-        .chap()
-        .arg("-C")
-        .arg(sandbox.project())
-        .args(["status", "--json", "--timeout", "5"])
+    let (_fake, bin) = docker_running_services(&[]);
+    let args = ["status", "--json", "--timeout", "5"];
+    let out = chap_with_docker(&sandbox, &sandbox.project(), &bin, &args)
         .assert()
         .get_output()
         .stdout
@@ -1230,9 +1258,8 @@ fn enable_chap_core_names_the_api_port() {
     assert!(!text.contains("publishes no host port"), "{text}");
 }
 
-/// The volumes of chap-core are declared in `compose.yml`, so after a disable
-/// `chap-devops down --volumes` does not reach them: the hint names the way that
-/// does.
+/// `down --volumes` removes every volume of the deployment, also the kept ones
+/// of a disabled chap-core, so the hint does not say that they are safe.
 #[test]
 fn disable_chap_core_names_a_way_to_remove_its_volumes() {
     let sandbox = Sandbox::new();
@@ -1250,8 +1277,8 @@ fn disable_chap_core_names_a_way_to_remove_its_volumes() {
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(
         text.contains(
-            "hint: kept the volumes of chap-core; to remove them, run `chap-devops components enable \
-             chap-core`, then `chap-devops down --volumes`"
+            "hint: kept the volumes of chap-core; `chap-devops down --volumes` removes them, with \
+             every other volume of this deployment"
         ),
         "{text}"
     );
@@ -1338,8 +1365,8 @@ fn read_only_leaves_an_authentication_block_of_the_operator_alone() {
         .assert()
         .success()
         .stderr(predicates::str::contains(
-            "warning: ogs/geoservice.yaml has an authentication block of your own, so chap-devops \
-             did not change it; set `enabled: true` in that block",
+            "warning: ogs/geoservice.yaml has an authentication value of your own, so chap-devops \
+             did not change it; set `enabled: true` in it",
         ));
     assert_eq!(read(&path), block);
     assert_eq!(
@@ -1347,4 +1374,52 @@ fn read_only_leaves_an_authentication_block_of_the_operator_alone() {
         Yaml::Bool(false),
         "the record follows the file, which did not change"
     );
+}
+
+/// OGS 0.2.0 reads neither `authentication` nor `storage`, and says nothing.
+#[test]
+fn a_pin_on_an_ogs_without_authentication_is_a_warning() {
+    let sandbox = Sandbox::new();
+    let dir = sandbox.project();
+    sandbox
+        .init(&["--only", "ogs", "--models", "none", "--ogs-read-only"])
+        .assert()
+        .success();
+    let env = sandbox.env();
+    let expected = "OGS 0.2.0 accepts changes from everyone, although it is set to read-only";
+    let sync = || chap_in(&sandbox, &dir, &["sync", "--check"]).assert();
+    sync().stderr(predicates::str::contains("accepts changes").not());
+
+    std::fs::write(dir.join(".env"), format!("{env}\nOGS_IMAGE_TAG=0.2.0\n")).expect("a pin");
+    sync().stderr(predicates::str::contains(expected));
+    chap_in(&sandbox, &dir, &["doctor"])
+        .assert()
+        .failure()
+        .stdout(predicates::str::contains(expected))
+        .stdout(predicates::str::contains(
+            "remove `OGS_IMAGE_TAG` from `.env`",
+        ));
+
+    std::fs::write(dir.join(".env"), format!("{env}\nOGS_IMAGE_TAG=0.3.0\n")).expect("a pin");
+    sync().stderr(predicates::str::contains("accepts changes").not());
+}
+
+/// The bare command is the terminal UI, and its list where there is none.
+#[test]
+fn bare_components_is_the_list_where_there_is_no_terminal() {
+    let sandbox = Sandbox::new();
+    sandbox.init(&["--models", "none"]).assert().success();
+    let dir = sandbox.project();
+    for args in [&["components"][..], &["--json", "components"]] {
+        let list = [args, &["list"]].concat();
+        let of = |args: &[&str]| {
+            let output = chap_in(&sandbox, &dir, args).assert().success();
+            String::from_utf8(output.get_output().stdout.clone()).expect("text")
+        };
+        assert_eq!(of(args), of(&list));
+    }
+    // Outside a deployment there are no components to show.
+    chap_in(&sandbox, sandbox.home.path(), &["components"])
+        .assert()
+        .failure();
 }

@@ -15,10 +15,10 @@ chap-devops api GET /v1/jobs        # the same list, unrendered
 ## What `chap-devops jobs` reports
 
 One row per job, newest first, with a running job ahead of a finished one that
-started in the same second:
+was queued in the same second:
 
 ```text
-ID           TYPE             NAME                                   STATUS   STARTED  DURATION
+ID           TYPE             NAME                                   STATUS   QUEUED   DURATION
 e3e9f243...  create_backtest  eval-chapkit-rwanda-malaria-bym-model  FAILURE  30m ago  10s
 501d5b5d...  create_backtest  eval-chapkit-ghr-model                 SUCCESS  33m ago  2m 9s
 0fa57ec9...  create_dataset   eval-chapkit-5ou-202101-202312         SUCCESS  47m ago  2s
@@ -31,7 +31,7 @@ After the evaluations and the forecast of [the Modeling App walk](./modeling-app
 the list was:
 
 ```text
-ID           TYPE                       NAME                                       STATUS   STARTED  DURATION
+ID           TYPE                       NAME                                       STATUS   QUEUED   DURATION
 9d70cffa...  create_prediction          Multistep Laos dengue forecast prediction  SUCCESS  2m ago   6s
 cfa5a546...  create_backtest_from_data  Multistep Laos dengue (Copy)               SUCCESS  4m ago   21s
 dca52fb6...  create_backtest_from_data  Multistep Laos dengue                      SUCCESS  6m ago   24s
@@ -39,7 +39,10 @@ dca52fb6...  create_backtest_from_data  Multistep Laos dengue                   
 3 jobs: 3 done
 ```
 
-`chap-devops jobs show <id>` prints the fields of one job. A failed job adds the
+`chap-devops jobs show <id>` prints the fields of one job: for a failed job the
+error, then the times in local time, and what chap-core v2.4.0 and later record
+about the dataset, the configured model, its parameters and who created it.
+`--json` gives every field that chap-core sent. A failed job adds the
 `chap-devops jobs logs` step. For the other statuses, the next commands are hints,
 shown with `-v`: for a finished job, the row in chap-core's database and the
 `chap-devops api` request that reads it.
@@ -50,22 +53,29 @@ shown with `-v`: for a finished job, the row in chap-core's database and the
 | `TYPE` | chap-core's own job type: `create_dataset`, `create_backtest`, `create_backtest_from_data`, `create_prediction`, `run_baseline`. |
 | `NAME` | The name whoever started the job gave it, which is the only field a person chose. |
 | `STATUS` | The worker's state, unchanged. See the table below. |
-| `STARTED` | How long ago the job began, or `queued` for one that has not. |
-| `DURATION` | How long it took, for a job that has finished. `-` while it runs. |
+| `QUEUED` | How long ago chap-core queued the job. |
+| `DURATION` | The time from the queue to the end, for a job that has finished. `-` until then. |
+
+chap-core does not record when a worker starts a job: its `start_time` is the
+time when it queued the job (`BUGS.md`). Thus `DURATION` is the wait and the run
+together.
 
 From chap-core v2.5.0, a backtest also starts one `run_baseline` job for
-each model built into chap-core, named `baseline/<model>`. chap-core starts
-them once for each backtest setup, so that every model can be compared with
-the baselines. Thus one backtest can show as four jobs.
+each model built into chap-core, named `baseline/<model>`
+(`<dataset>/baseline/<model>` on `master`). chap-core starts them once for each
+backtest setup, so that every model can be compared with the baselines. Thus
+one backtest can show as five jobs (four before chap-core v2.7.0).
 
 `--status` filters (repeat it for more than one), `--type` filters by job type
 and `--limit` keeps the newest N after the ordering, so `chap-devops jobs --limit 5`
 is the five most recent. The filters work with or without the `list` verb:
 `chap-devops jobs --status FAILURE` and `chap-devops jobs list --status FAILURE` are the
-same command.
+same command. If a filter leaves nothing, the command says `no job matches the
+filters`.
 
-`--json` hands back the list chap-core sent, in the order the table was in,
-with the fields this CLI does not render still in it.
+`--json` prints `{"jobs": [...], "messages": [...]}`, with or without a filter.
+`jobs` has the documents that chap-core sent, in the order of the table, with
+the fields that this CLI does not show still in them.
 
 ## The status values
 
@@ -74,11 +84,11 @@ chap-core passes its worker's states through untouched, so the set is Celery's.
 
 | Status | Counted as | Meaning |
 | --- | --- | --- |
-| `PENDING` | running | Queued; no worker has picked it up. The `STARTED` cell reads `queued`. |
+| `PENDING` | running | Queued; no worker has started it. |
 | `STARTED` | running | A worker is on it. |
 | `RETRY` | running | It failed and the worker is trying again. |
 | `SUCCESS` | done | Finished, and its result is in chap-core's database. |
-| `FAILURE` | failed | It raised. The reason is in the log, not here. |
+| `FAILURE` | failed | It raised. `jobs show` gives the error, and `jobs logs` the whole text. |
 | `REVOKED` | cancelled | Stopped by `chap-devops jobs cancel` or by the Modeling App. |
 
 A status this CLI has never seen is counted as running: a new state is far more
@@ -86,13 +96,12 @@ likely to be a new way of being in flight than a new way of being finished.
 
 ## Where the error text lives
 
-A job description carries a status and nothing else, so `FAILURE` says only
-that something went wrong. The message is in `GET /v1/jobs/{id}/logs`, which
-holds chap-core's own log lines, then the model container's stdout, then its
-stderr behind a `--- stderr ---` line, and finally the Python traceback. That
-is the only place the real error text exists - it is not in the job list, and
-it is not in `chap-devops logs`, because the model wrote it inside a chapkit job that
-chap-core polled.
+From chap-core v2.4.0, a failed job has an `error`: the message of chap-core's
+own exception. `chap-devops jobs show` prints it. What the model said is in
+`GET /v1/jobs/{id}/logs`, which holds chap-core's own log lines, then the model
+container's stdout, then its stderr behind a `--- stderr ---` line, and finally
+the Python traceback. It is not in `chap-devops logs`, because the model wrote it
+inside a chapkit job that chap-core polled.
 
 ```sh
 chap-devops jobs logs e3e9f243 --tail 20
@@ -154,10 +163,8 @@ The answer goes to stdout, rendered the way it reads best:
 
 - A JSON object or list is pretty-printed, two spaces per level.
 - A JSON *string* is printed as its text, so
-  `chap-devops api GET /v1/jobs/<id>/logs` reads like a log and
-  `chap-devops api GET /v1/jobs/<id>` prints `SUCCESS` rather than `"SUCCESS"`.
-  `--json` turns that off, because a caller piping into a parser wants the
-  document.
+  `chap-devops api GET /v1/jobs/<id>/logs` reads like a log. `--json` turns that
+  off, because a caller piping into a parser wants the document.
 - Anything that is not JSON is written as it arrived.
 
 Exit codes are the point of the command being a command rather than a shell
@@ -166,7 +173,7 @@ function:
 | Code | Meaning |
 | --- | --- |
 | 0 | A 2xx. The body is on stdout; an empty body gets its status line on stderr so the run is never silent. |
-| 1 | A 4xx or 5xx. The status line (`HTTP 404 Not Found`) is on stderr and the body is *still* on stdout, because a 422 from chap-core names the field it did not like. |
+| 1 | A 3xx that was not followed, a 4xx or a 5xx. The status line (`HTTP 404 Not Found`) is on stderr and the body is *still* on stdout, because a 422 from chap-core names the field it did not like. |
 | 2 | chap-core could not be reached at all, with the sentence [`chap-devops status`](./status.md) uses, or the command line was wrong (an unknown method, a path with no leading slash, a `--data` that is not JSON). |
 
 `-vv` narrates the request line and the headers that were sent. The token's
@@ -192,14 +199,13 @@ chap-devops api POST /v1/analytics/create-backtest \
 # -> {"id": "59159ad4-893b-4bbf-a855-70a38c3fb787"}
 
 # 4. poll it, then read what it produced
-chap-devops api GET /v1/jobs/59159ad4-893b-4bbf-a855-70a38c3fb787     # SUCCESS
-chap-devops jobs show 59159ad4                                        # Database result  3
+chap-devops jobs show 59159ad4            # Status  SUCCESS, Database result  3
 chap-devops api GET /v1/crud/backtests/3 | head -30
 chap-devops api GET /v1/visualization/metrics/3
 chap-devops api GET '/v1/analytics/evaluation-entry?backtestId=3&quantiles=0.1&quantiles=0.5&quantiles=0.9'
 ```
 
-Which model ids exist is `chap-devops api GET /v1/crud/models` (or the Modeling App's
+Which model ids exist is `chap-devops api GET /v1/crud/configured-models` (or the Modeling App's
 model list); `chap-devops status` is what says whether the model service behind an id
 has registered at all, which is the first thing to check when a backtest fails
 immediately.
@@ -241,9 +247,11 @@ Every command that asks chap-core - `jobs`, `models test`, `status`, `doctor`
 and `api` - takes the token from `.env` first and, when `.env` sets none, from
 `CHAP_API_TOKEN` in the environment. Outside a deployment, and inside one
 when `--url` names another server, `chap-devops api --url` reads only the
-environment, which is the same variable `.env` sets. A redirect is followed,
-and the token goes along only when it stays on the same host, on the same or
-a more secure scheme (`http://` to `https://`):
+environment, which is the same variable `.env` sets. A `GET` follows a
+redirect, and the token goes along only when it stays on the same host, on the
+same or a more secure scheme (`http://` to `https://`). Another method does not
+follow it: the command gives the address that chap-core named, so that you can
+send the request there.
 
 ```sh
 CHAP_API_TOKEN=$(chap-devops -C ~/mychap auth token) \
@@ -257,8 +265,8 @@ CHAP_API_TOKEN=$(chap-devops -C ~/mychap auth token) \
 | `chap-devops jobs list` | `GET /v1/jobs`, with `status` and `type` as query parameters. |
 | `chap-devops jobs show` | `GET /v1/jobs`, then `GET /v1/jobs/{id}` for the current status and `GET /v1/jobs/{id}/database_result` for a finished one. |
 | `chap-devops jobs logs` | `GET /v1/jobs` to resolve the id, then `GET /v1/jobs/{id}/logs`. |
-| `chap-devops jobs cancel` | `POST /v1/jobs/{id}/cancel`. |
-| `chap-devops jobs delete` | `DELETE /v1/jobs/{id}`. |
+| `chap-devops jobs cancel` | `GET /v1/jobs` to resolve the id, then `POST /v1/jobs/{id}/cancel`. |
+| `chap-devops jobs delete` | `GET /v1/jobs` to resolve the id, then `DELETE /v1/jobs/{id}`. |
 | `chap-devops api` | Exactly the one request you asked for, and nothing else. |
 
 Every one of them sends the API token when `.env` sets one, and every one of

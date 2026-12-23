@@ -26,8 +26,8 @@ pub const COMPOSE_FILE: &str = "compose.ghcr.yml";
 pub const LATEST_TAG: &str = "latest";
 
 /// The moving tags chap-core publishes, newest build first. `latest` follows
-/// the newest release; the other two follow their branches.
-pub const MOVING_TAGS: &[&str] = &["dev", "master", LATEST_TAG];
+/// the newest release, and `master` follows its branch.
+pub const MOVING_TAGS: &[&str] = &["master", LATEST_TAG];
 
 /// How many releases `chap-devops update --list-tags` lists.
 pub const LIST_LIMIT: usize = 10;
@@ -222,7 +222,7 @@ pub fn parse_releases(body: &str) -> Result<Vec<Release>> {
 pub enum TagKind {
     /// `vX.Y.Z`: a point on the version line, and what `update` moves forward.
     Release,
-    /// `latest`, `master`, `dev`: the same name, a different image tomorrow.
+    /// `latest`, `master`: the same name, a different image tomorrow.
     Moving,
     /// A `sha-` build or anything else: an exact pin nothing here moves.
     Other,
@@ -254,8 +254,8 @@ pub fn tag_kind(tag: &str) -> TagKind {
 /// direction that can run an older schema against a newer database.
 ///
 /// Two cases, and only two: an older release than the one that is pinned, and
-/// a release after a moving tag, because `dev` and `master` are ahead of
-/// every release and `latest` is the newest of them. Everything else - a
+/// a release after a moving tag, because `master` is ahead of every release
+/// and `latest` is the newest of them. Everything else - a
 /// newer release, a release to a moving tag, one moving tag to another, and
 /// anything involving a `sha-` build that is not on the version line at all -
 /// is not something this can call backwards, so it does not.

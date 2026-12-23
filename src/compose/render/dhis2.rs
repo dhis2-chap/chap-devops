@@ -27,16 +27,14 @@ pub const DHIS2_REWRITE_SCRIPT: &str = "chap-devops-rewrite.sed";
 
 /// The init script that gives every DHIS2 user one password. The postgres
 /// entrypoint runs the files in `/docker-entrypoint-initdb.d/` in name order,
-/// so this name sorts after `dump.sql.gz`.
+/// so this name sorts after [`DHIS2_RESTORE_SCRIPT`].
 pub const DHIS2_PASSWORD_SCRIPT: &str = "zz-chap-devops-passwords.sql";
 
 /// [`crate::components::DHIS2_OLDEST_MINOR`] as the number the shell
 /// compares: `2.41` is 2041.
-fn oldest_number() -> String {
-    match crate::dhis2::version_parts(crate::components::DHIS2_OLDEST_MINOR).as_slice() {
-        [major, minor, ..] => (major * 1000 + minor).to_string(),
-        _ => "0".to_string(),
-    }
+fn oldest_number() -> u64 {
+    2000 + crate::components::dhis2_version_number(crate::components::DHIS2_OLDEST_MINOR)
+        .unwrap_or_default()
 }
 
 /// The init script that empties the data values analytics cannot read.
@@ -106,7 +104,7 @@ pub const DHIS2_DEFAULT_SEED_URL: &str =
 /// Render `compose.dhis2.yml`: the `dhis2` component.
 ///
 /// Four services and three volumes when the database is seeded from a dump, and
-/// three of each without one. `dhis2` is the web service and everything else is
+/// three services and two volumes without one. `dhis2` is the web service and everything else is
 /// `dhis2-<something>`, so one glance at a container name says which component
 /// owns it.
 ///
@@ -138,6 +136,7 @@ pub fn render_dhis2(spec: &Dhis2Spec) -> String {
             tag_var => DHIS2_TAG_ENV_VAR,
             image_tag => &spec.image_tag,
             container_port => DHIS2_CONTAINER_PORT,
+            bind => super::bind_prefix(),
             host_port => spec.host_port,
             host_gateway => spec.host_gateway.then_some(crate::components::HOST_GATEWAY),
             config_path => format!("{DHIS2_DIR}/{DHIS2_CONFIG_FILE}"),

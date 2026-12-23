@@ -167,6 +167,98 @@ fn update_refuses_a_chap_tag_that_was_never_released() {
     .stderr(predicates::str::contains("cannot be used with"));
 }
 
+/// A deployment that `init` made without the network has the compose file built
+/// into this binary. A plain update gets the one of its tag, once.
+#[cfg(unix)]
+#[test]
+fn a_plain_update_replaces_the_built_in_compose_file() {
+    let sandbox = Sandbox::new();
+    let dir = sandbox.project();
+    sandbox.init(&["--models", "none"]).assert().success();
+    assert_eq!(state(&dir)["chap_compose_source"]["kind"], "embedded");
+    let port = Hub::new().start();
+    let (_temp, bin, _) = quiet_docker();
+
+    online_update(&sandbox, port, &bin, &["--dry-run"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains(
+            "would update the chap-core compose file to v2.3.1",
+        ));
+    assert_eq!(state(&dir)["chap_compose_source"]["kind"], "embedded");
+
+    online_update(&sandbox, port, &bin, &[])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("(compose.ghcr.yml too)"))
+        .stdout(predicates::str::contains(
+            "updated the chap-core compose file to v2.3.1",
+        ));
+    // `latest` stays the tag; the file is the one of the release behind it.
+    assert_eq!(state(&dir)["chap_image_tag"], "latest");
+    assert_eq!(state(&dir)["chap_compose_source"]["tag"], "v2.3.1");
+    assert!(read(&dir.join("compose.yml")).contains("CHAP_DEVOPS_TEST_REF: v2.3.1"));
+
+    online_update(&sandbox, port, &bin, &[])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("already up to date"));
+}
+
+/// A moving tag gets a new image from every update, so it gets the compose file
+/// that goes with it too: the one of a new release, or a new one on the branch.
+#[cfg(unix)]
+#[test]
+fn a_plain_update_on_a_moving_tag_follows_its_compose_file() {
+    let (sandbox, dir, port, _temp, bin) = pinned_sandbox();
+    let update = |port: u16, args: &[&str]| {
+        let out = online_update(&sandbox, port, &bin, args).assert().success();
+        String::from_utf8_lossy(&out.get_output().stdout).to_string()
+    };
+    update(port, &["--chap-tag", "latest"]);
+    assert_eq!(state(&dir)["chap_compose_source"]["tag"], "v2.3.1");
+    assert!(!update(port, &[]).contains("compose file"));
+
+    // A newer release is what `latest` points at from now on.
+    let mut hub = Hub::new();
+    hub.releases
+        .insert(0, ("v2.4.0".into(), "2026-10-01T10:00:00Z".into()));
+    let newer = hub.start();
+    assert!(
+        update(newer, &["--dry-run"]).contains("would update the chap-core compose file to v2.4.0")
+    );
+    assert!(update(newer, &[]).contains("updated the chap-core compose file to v2.4.0"));
+    assert_eq!(state(&dir)["chap_image_tag"], "latest");
+    assert!(read(&dir.join("compose.yml")).contains("CHAP_DEVOPS_TEST_REF: v2.4.0"));
+    assert!(update(newer, &[]).contains("already up to date"));
+
+    // The file of a branch keeps its name, so its content decides.
+    update(newer, &["--chap-tag", "master"]);
+    assert!(update(newer, &[]).contains("already up to date"));
+    let state_file = dir.join(".chap-devops/project.yaml");
+    let cached = dir.join(".chap-devops/compose.chap-core.master.yml");
+    let now = read(&cached);
+    std::fs::write(&cached, now.replace("REF: master", "REF: mine")).expect("an edited copy");
+    assert!(
+        !update(newer, &[]).contains("compose file"),
+        "an edited copy stays"
+    );
+    assert!(read(&dir.join("compose.yml")).contains("CHAP_DEVOPS_TEST_REF: mine"));
+
+    let sha = state(&dir)["chap_compose_source"]["sha256"]
+        .as_str()
+        .expect("a checksum")
+        .to_string();
+    std::fs::remove_file(&cached).expect("no cached copy to compare");
+    std::fs::write(
+        &state_file,
+        read(&state_file).replace(&sha, &"0".repeat(64)),
+    )
+    .expect("the checksum of an older file");
+    assert!(update(newer, &[]).contains("updated the chap-core compose file to master"));
+    assert_eq!(read(&cached), now);
+}
+
 /// `latest` is the newest release, so `--pin-chap-core` from it pins the same
 /// image and asks nothing. From `dev`, the refusal names the flag it came from.
 #[cfg(unix)]
@@ -333,7 +425,7 @@ fn the_exact_pin_warning_comes_only_with_a_move() {
     assert_eq!(state(&dir)["chap_image_tag"], "sha-fa880a1");
 }
 
-/// `dev` is a branch of chap-core, but ghcr has no image for it. The tag is
+/// A tag that ghcr has no image for. The tag is
 /// refused before the pin moves, and the dry run says the same.
 #[cfg(unix)]
 #[test]
@@ -420,7 +512,6 @@ fn list_tags_names_the_moving_tags_the_releases_and_the_pin() {
         "{text}"
     );
     for row in [
-        "dev     moving   2026-09-24  -",
         "master  moving   2026-09-24  -",
         "latest  moving   2026-09-21  -",
         "v2.3.1  release  2026-09-21  newest",
@@ -447,14 +538,35 @@ fn list_tags_names_the_moving_tags_the_releases_and_the_pin() {
         .iter()
         .map(|row| row["tag"].as_str().unwrap())
         .collect();
-    assert_eq!(tags, vec!["dev", "master", "latest", "v2.3.1", "v2.3.0"]);
-    assert_eq!(list["tags"][3]["newest"], true);
-    assert_eq!(list["tags"][4]["pinned"], true);
+    assert_eq!(tags, vec!["master", "latest", "v2.3.1", "v2.3.0"]);
+    assert_eq!(list["tags"][2]["newest"], true);
+    assert_eq!(list["tags"][3]["pinned"], true);
     assert_eq!(list["messages"][0]["level"], "info");
     assert_eq!(list["messages"][0]["text"], "chap-core is pinned to v2.3.0");
 
     // It writes nothing: the listing is a question, not a change.
     assert_eq!(state(&sandbox.project())["chap_image_tag"], "v2.3.0");
+}
+
+/// The tags are chap-core's, so a deployment without chap-core gets no list,
+/// and the line says how to add one.
+#[test]
+fn list_tags_needs_a_chap_core() {
+    let sandbox = Sandbox::new();
+    sandbox
+        .init(&["--models", "none", "--without", "chap-core"])
+        .assert()
+        .success();
+    sandbox
+        .chap()
+        .arg("-C")
+        .arg(sandbox.project())
+        .args(["update", "--list-tags"])
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains(
+            "this deployment has no chap-core; `chap-devops components enable chap-core` adds it",
+        ));
 }
 
 #[test]
@@ -474,7 +586,7 @@ fn list_tags_works_offline_with_what_it_has() {
         .stderr(predicates::str::contains(
             "--offline: the chap-core releases were not listed",
         ))
-        .stdout(predicates::str::contains("dev     moving   -          -"))
+        .stdout(predicates::str::contains("master  moving   -          -"))
         .stdout(predicates::str::contains(
             "v1.2.3  release  -          pinned",
         ))
@@ -691,4 +803,108 @@ fn update_names_a_newer_unstable_modeling_app() {
         .stdout(predicates::str::contains(
             "hint: the unstable Modeling App 9a1b2c3 is the newest build",
         ));
+}
+
+/// A prediction setup belongs to one version of its model, so an update that
+/// moves the model names the setups before the new version starts. The dry run
+/// says it too, and a chap-core that does not answer is a hint.
+#[cfg(unix)]
+#[test]
+fn update_warns_about_the_prediction_setups_of_a_model_that_moves() {
+    let sandbox = Sandbox::new();
+    let dir = sandbox.project();
+    let hub = Hub::new().start();
+    let chap_core = chap_core_server().to_string();
+    let init = ["--models", "chapkit_ewars_model", "--api-port", &chap_core];
+    sandbox.online_init(hub, &init).assert().success();
+    let (_temp, bin, _) = quiet_docker();
+
+    // The deployment runs an older version, as the service that the stand-in
+    // has a configured model and a setup for.
+    let models = dir.join(".chap-devops/models.yaml");
+    let old = read(&models)
+        .replace("version: 1.0.0", "version: 0.9.0")
+        .replace("image_tag: sha-fa880a1", "image_tag: sha-0000001")
+        .replace(
+            "service_id: chapkit-ewars-model",
+            &format!("service_id: {FAILING_MODEL}"),
+        );
+    assert!(
+        old.contains("0.9.0") && old.contains(FAILING_MODEL),
+        "{old}"
+    );
+    std::fs::write(&models, &old).expect("the older pin");
+
+    let expected = "1 prediction setup uses chapkit_ewars_model 0.9.0, and chap-core can refuse \
+                    to run it when 1.0.0 starts; to keep it, run `chap-devops models enable \
+                    chapkit_ewars_model --version 0.9.0` before you start the new version";
+    online_update(&sandbox, hub, &bin, &["--dry-run"])
+        .assert()
+        .success()
+        .stderr(predicates::str::contains(expected));
+    assert_eq!(read(&models), old, "a dry run writes nothing");
+    online_update(&sandbox, hub, &bin, &[])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("updated 1 model pin"))
+        .stderr(predicates::str::contains(expected));
+    // The second run moves nothing, so it has nothing to warn about.
+    online_update(&sandbox, hub, &bin, &[])
+        .assert()
+        .success()
+        .stderr(predicates::str::contains("prediction setup").not());
+
+    // `models enable` moves a model to the newest version too.
+    std::fs::write(&models, &old).expect("the older pin");
+    sandbox
+        .models(&["enable", "chapkit_ewars_model"])
+        .assert()
+        .success()
+        .stderr(predicates::str::contains(expected));
+
+    // With no chap-core to ask, the update goes on, and only `-v` says it.
+    std::fs::write(&models, &old).expect("the older pin");
+    let env = sandbox
+        .env()
+        .replace(&format!("CHAP_API_PORT={chap_core}"), "CHAP_API_PORT=1");
+    std::fs::write(dir.join(".env"), env).expect("a port nothing answers on");
+    online_update(&sandbox, hub, &bin, &["-v"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains(
+            "could not check for prediction setups",
+        ))
+        .stderr(predicates::str::contains("warning: could not check for prediction").not());
+}
+
+/// A newer OGS can refuse the datasets that an older one keeps in the object
+/// store, so the pull says to make a backup first. Not for a pinned OGS.
+#[cfg(unix)]
+#[test]
+fn update_warns_before_a_newer_ogs_reads_the_store_of_an_older_one() {
+    let sandbox = Sandbox::new();
+    let dir = sandbox.project();
+    let hub = Hub::new().start();
+    let init = ["--only", "ogs,s3", "--models", "none"];
+    sandbox.online_init(hub, &init).assert().success();
+    let expected = "a newer OGS can refuse the datasets that an older one keeps in the object \
+                    store: run `chap-devops backup create` first";
+
+    let (_new, bin) = docker_script("'volume '*) exit 1;;");
+    online_update(&sandbox, hub, &bin, &["--dry-run"])
+        .assert()
+        .success()
+        .stderr(predicates::str::contains(expected).not());
+
+    let (_used, bin) = docker_script("*) ;;");
+    online_update(&sandbox, hub, &bin, &["--dry-run"])
+        .assert()
+        .success()
+        .stderr(predicates::str::contains(expected));
+    let env = format!("{}\nOGS_IMAGE_TAG=main@sha256:00\n", sandbox.env());
+    std::fs::write(dir.join(".env"), env).expect("a pinned OGS");
+    online_update(&sandbox, hub, &bin, &["--dry-run"])
+        .assert()
+        .success()
+        .stderr(predicates::str::contains(expected).not());
 }

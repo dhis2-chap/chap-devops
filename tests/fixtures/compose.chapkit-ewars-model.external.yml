@@ -13,7 +13,7 @@ services:
     expose:
       - "8000"
     ports:
-      - "5001:8000"
+      - "${CHAP_BIND_ADDRESS:+${CHAP_BIND_ADDRESS}:}5001:8000"
     environment:
       SERVICEKIT_ORCHESTRATOR_URL: http://host.docker.internal:8000/v2/services/$$register
       SERVICEKIT_HOST: localhost

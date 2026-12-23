@@ -2,26 +2,27 @@
 //! for docker to do.
 
 use super::down::{
-    DownVolumes, down_lines, down_next, forget_dhis2_connect, forget_modeling_app_build,
+    DownVolumes, down_lines, down_next, forget_dhis2_connect, forget_dhis2_volumes,
     remove_leftovers, removed_volumes, still_there_line,
 };
 use crate::cli::DockerCmd;
 use crate::commands::Ctx;
-use crate::components::{Components, dhis2_connect_hint};
+use crate::components::{Component, Components, dhis2_connect_hint};
 use crate::docker;
 use crate::error::Result;
+use crate::open::{Openable, resolve};
 use crate::output::{Out, Report};
 use crate::project::Project;
 
 /// What `logs` and `docker ps` say for a project that has no containers at
 /// all. Both would otherwise print nothing whatsoever.
 pub(super) const NOTHING_RUNNING: &str =
-    "nothing is running for this deployment; start Chap with `chap-devops up`";
+    "nothing is running for this deployment; start it with `chap-devops up`";
 
 /// What `restart` says when there is nothing to recreate. Recreating is not
 /// starting: a deployment that is down is `chap-devops up`'s to bring up, the same
 /// answer `chap-devops status` gives.
-const NOT_RUNNING: &str = "Chap is not running; start it with `chap-devops up`";
+const NOT_RUNNING: &str = "this deployment is not running; start it with `chap-devops up`";
 
 /// The hint that closes a detached `up` and a `restart`.
 const AFTER_UP: &str = "run `chap-devops status` to check that everything answers";
@@ -29,7 +30,8 @@ const AFTER_UP: &str = "run `chap-devops status` to check that everything answer
 /// Say what the wrapper did, now that docker has finished.
 ///
 /// `volumes` are the ones docker held before a `down --volumes`, and empty
-/// for every other wrapper. A detached `up` is not here: it may wait first,
+/// for every other wrapper. `interrupted` is the warning for a `down` that
+/// stopped DHIS2 while it built its database. A detached `up` is not here: it may wait first,
 /// and [`super::finish_up`] reports it.
 pub(super) fn report_what_changed(
     ctx: &Ctx,
@@ -37,6 +39,7 @@ pub(super) fn report_what_changed(
     cmd: &DockerCmd,
     before: &[docker::Container],
     volumes: &[String],
+    interrupted: Option<String>,
 ) -> Result<()> {
     match cmd {
         DockerCmd::Restart(args) => {
@@ -72,7 +75,7 @@ pub(super) fn report_what_changed(
             // Said after the line that names what went, because it is a
             // consequence of it.
             if let Some(names) = removed.as_deref() {
-                forget_modeling_app_build(project, names);
+                forget_dhis2_volumes(project, names);
             }
             let forgot = removed
                 .as_deref()
@@ -88,6 +91,9 @@ pub(super) fn report_what_changed(
                     None => DownVolumes::Kept,
                 };
                 down_lines(&stopped, volumes, name.as_deref(), lines);
+                if let Some(line) = &interrupted {
+                    lines.warning(line.as_str());
+                }
                 for line in &kept {
                     lines.warning(line.as_str());
                 }
@@ -129,10 +135,14 @@ pub(super) fn report_what_changed(
 ///
 /// `waited` is set after `--wait`, which has already checked what the hint
 /// about `chap-devops status` would send the reader to check.
+///
+/// `links` are the [`web_links`] to print under what started; none after
+/// `--wait`, whose table has the addresses.
 pub fn up_lines(
     before: &[docker::Container],
     after: &[docker::Container],
     components: &Components,
+    links: &[(String, String)],
     waited: bool,
     lines: &mut Report,
 ) {
@@ -154,11 +164,59 @@ pub fn up_lines(
             }
         }
     }
+    link_lines(links, lines);
     if !waited {
         lines.hint(AFTER_UP);
     }
     if components.dhis2_needs_connecting() {
         lines.info(dhis2_connect_hint(false));
+    }
+}
+
+/// The pages of the running services that a browser on this machine can open,
+/// by name: the addresses `chap-devops open` uses.
+///
+/// A model is here only when it publishes a host port. Through chap-core it
+/// answers only after it registers, and `up` returns before that.
+pub fn web_links(after: &[docker::Container], project: &Project) -> Vec<(String, String)> {
+    let running = docker::running_of(after);
+    let components = &project.state.components;
+    let mut links: Vec<(String, String)> = [
+        (Component::ChapCore, crate::compose::API_SERVICE),
+        (Component::Dhis2, crate::compose::DHIS2_SERVICE),
+        (Component::Ogs, crate::compose::OGS_SERVICE),
+    ]
+    .into_iter()
+    .filter(|(_, service)| running.contains(*service))
+    .filter_map(
+        |(component, _)| match resolve(component, components, &project.api_base()) {
+            Openable::Url { url, .. } => Some((component.name().to_string(), url)),
+            _ => None,
+        },
+    )
+    .collect();
+    links.extend(
+        project
+            .state
+            .models
+            .values()
+            .filter(|model| running.contains(&model.service_id))
+            .filter_map(|model| {
+                let port = model.host_port?;
+                Some((
+                    model.service_id.clone(),
+                    format!("{}/docs", components.host_url(port)),
+                ))
+            }),
+    );
+    links
+}
+
+/// One line per link of [`web_links`], in the columns `up --wait` uses.
+fn link_lines(links: &[(String, String)], lines: &mut Report) {
+    let width = links.iter().map(|(name, _)| name.len()).max().unwrap_or(0);
+    for (name, url) in links {
+        lines.info(format!("  {name:width$}  {url}"));
     }
 }
 

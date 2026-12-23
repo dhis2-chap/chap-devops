@@ -32,6 +32,7 @@ fn enabled(port: Option<u16>) -> EnabledModel {
         host_port: port,
         bind: None,
         data_dir: "/app/data".into(),
+        data_dir_given: false,
         user: "chapkit:chapkit".into(),
         user_from: Default::default(),
         platform: Some("linux/amd64".into()),
@@ -346,6 +347,37 @@ fn the_api_and_proxy_urls_follow_the_api_port() {
         project.proxy_url("chapkit-ewars-model"),
         "http://localhost:8123/v2/services/chapkit-ewars-model/run/"
     );
+}
+
+/// `localhost` does not answer when `.env` publishes the API on one address of
+/// the machine, so every request goes to that address.
+#[test]
+fn the_api_url_follows_the_bind_address() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = Project {
+        dir: dir.path().to_path_buf(),
+        state: ProjectState {
+            api_port: 8123,
+            ..ProjectState::default()
+        },
+    };
+    for (value, host) in [
+        ("", "localhost"),
+        ("127.0.0.1", "localhost"),
+        ("0.0.0.0", "localhost"),
+        ("[::]", "localhost"),
+        ("10.0.0.7", "10.0.0.7"),
+        ("::1", "[::1]"),
+        ("[fd00::7]", "[fd00::7]"),
+        ("not an address", "localhost"),
+    ] {
+        std::fs::write(
+            dir.path().join(ENV_FILE),
+            format!("CHAP_BIND_ADDRESS={value}\n"),
+        )
+        .unwrap();
+        assert_eq!(project.api_url(), format!("http://{host}:8123"), "{value}");
+    }
 }
 
 /// `CHAP_ROOT_PATH` moves every route chap-core serves, so the addresses a

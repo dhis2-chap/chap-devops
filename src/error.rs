@@ -70,6 +70,12 @@ pub enum ChapError {
     },
 
     #[error(
+        "`{id}` has no verified version yet, so it has no stable channel; pass \
+         `--channel latest` to enable the unverified {latest}"
+    )]
+    NoStable { id: String, latest: String },
+
+    #[error(
         "host port {port} is already in use by {holder}; pick another with `--port <n>`, or `--port auto`"
     )]
     PortInUse { port: u16, holder: PortHolder },

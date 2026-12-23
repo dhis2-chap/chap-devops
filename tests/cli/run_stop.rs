@@ -274,14 +274,36 @@ fn run_attached_with_rm_removes_the_group_it_emptied() {
         ],
     )
     .assert()
-    .success()
+    // It ended with no Ctrl-C, so the run failed.
+    .code(1)
     .get_output()
     .clone();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("stopped chapkit_ewars_model, and removed its data"),
+        stderr.contains("chapkit-ewars-model stopped by itself")
+            && stderr.contains("stopped chapkit_ewars_model, and removed its data"),
         "{stderr}"
     );
     assert!(stderr.contains("removed group trial"), "{stderr}");
     assert!(!dir.exists(), "the emptied group is taken away");
+}
+
+/// `ps` has the states of `status`: a model that restarts again and again is
+/// not one that nobody started.
+#[test]
+fn ps_names_a_broken_and_a_paused_model() {
+    let sandbox = Sandbox::new();
+    sandbox
+        .init(&["--models", "chapkit_ewars_model"])
+        .assert()
+        .success();
+    for (state, word) in [("restarting", "unhealthy"), ("paused", "paused")] {
+        let row = format!(r#"{{"Service":"chapkit-ewars-model","State":"{state}"}}"#);
+        let (_fake, bin) = docker_with_ps_rows(&[&row]);
+        let out = chap_with_docker(&sandbox, &sandbox.project(), &bin, &["ps"])
+            .output()
+            .expect("ps");
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        assert!(text.contains(word), "{state}: {text}");
+    }
 }

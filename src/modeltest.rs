@@ -21,7 +21,7 @@ pub use configured::{
     ConfiguredModel, configured_model_for, configured_models, configured_variant,
 };
 pub use dataset::{feature_collection, fill_covariates, metrics_cell, observations};
-pub use summary::{SUMMARY_MARKER, chapkit_missing, log_hint, parse_summary};
+pub use summary::{SUMMARY_MARKER, chapkit_missing, failure_in, log_hint, parse_summary};
 
 use serde::Serialize;
 use std::time::Duration;

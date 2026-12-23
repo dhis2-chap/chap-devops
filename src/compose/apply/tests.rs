@@ -8,6 +8,8 @@ use crate::registry::{Channel, load_embedded};
 use tempfile::TempDir;
 use yaml_serde::Value;
 
+mod manual;
+
 /// Nothing is listening on this machine, as far as these tests care.
 fn all_free(_: u16) -> bool {
     false
@@ -507,7 +509,6 @@ fn a_selection_that_only_changes_a_component_renders_its_compose_file() {
     let registry = load_embedded().unwrap();
     let (dir, mut project) = project();
     let sel = components(|wanted| wanted.set_enabled(Component::Ogs, true));
-    assert!(!sel.is_empty(), "a wanted component set is a change");
 
     let report = apply(&mut project, &registry, &sel).unwrap();
     assert_eq!(
@@ -590,7 +591,10 @@ fn turning_chap_core_off_publishes_the_models_it_leaves_behind() {
         "{overlay}"
     );
     assert!(!overlay.contains("chap:\n"), "waits for no chap: {overlay}");
-    assert!(overlay.contains("\"5001:8000\""), "{overlay}");
+    assert!(
+        overlay.contains("\"${CHAP_BIND_ADDRESS:+${CHAP_BIND_ADDRESS}:}5001:8000\""),
+        "{overlay}"
+    );
 }
 
 /// A model enabled into a deployment without chap-core is published on a
@@ -668,7 +672,7 @@ fn a_port_range_from_a_narrower_port_base_is_honoured() {
 }
 
 /// A plan decides and writes nothing; one that fails - a fixed port something
-/// holds - fails before any file exists, which is what lets `chap-devops ui` stop a
+/// holds - fails before any file exists, which is what lets the terminal UI stop a
 /// component only once its save is certain to apply.
 #[test]
 fn a_plan_writes_nothing_and_fails_before_any_file() {
@@ -745,4 +749,28 @@ fn two_models_on_one_service_in_one_selection_are_refused() {
     let (_dir, project) = project();
     let err = validate(&project, &registry, &enable(&[&first, &second])).unwrap_err();
     assert!(err.to_string().contains(&service), "{err}");
+}
+
+/// A new model earlier in the list does not get the host port of a model that
+/// keeps its own.
+#[test]
+fn a_new_model_does_not_take_the_port_a_later_one_keeps() {
+    let registry = load_embedded().unwrap();
+    let (_dir, mut project) = project();
+    project.state.components.chap_core.enabled = false;
+    let ports = |project: &Project| {
+        ["auto_arima_chapkit", "chapkit_ewars_model"].map(|id| {
+            project
+                .state
+                .models
+                .get(id)
+                .and_then(|model| model.host_port)
+        })
+    };
+    apply(&mut project, &registry, &enable(&["chapkit_ewars_model"])).unwrap();
+    assert_eq!(ports(&project), [None, Some(5001)]);
+
+    let both = enable(&["auto_arima_chapkit", "chapkit_ewars_model"]);
+    apply(&mut project, &registry, &both).unwrap();
+    assert_eq!(ports(&project), [Some(5002), Some(5001)]);
 }

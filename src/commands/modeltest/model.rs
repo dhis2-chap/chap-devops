@@ -125,10 +125,12 @@ pub(super) fn model_level(
         let cleanup = clean(ctx, project, api, &enabled.service_id, &before, args.keep);
         return run.with_cleanup(cleanup).end(
             Verdict::Fail,
-            format!(
-                "chapkit test printed no {} block",
-                modeltest::SUMMARY_MARKER
-            ),
+            modeltest::failure_in(&text).unwrap_or_else(|| {
+                format!(
+                    "chapkit test printed no {} block",
+                    modeltest::SUMMARY_MARKER
+                )
+            }),
             Some(format!(
                 "run `chap-devops models test {id} -vv` for the full output"
             )),

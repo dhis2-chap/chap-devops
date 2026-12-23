@@ -32,7 +32,7 @@ verifying the checksum
 unpacking
 
 installed /Users/you/chap-devops-test/chap-devops
-chap-devops 0.100.1
+chap-devops 0.128.0
 ```
 
 The script works out the platform from `uname`, downloads the release archive
@@ -72,10 +72,10 @@ nothing outside the current directory.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/dhis2-chap/chap-devops/main/install.sh |
-  CHAP_DEVOPS_INSTALL_DIR="$HOME/bin" CHAP_DEVOPS_VERSION=v0.100.0 sh
+  CHAP_DEVOPS_INSTALL_DIR="$HOME/bin" CHAP_DEVOPS_VERSION=v0.127.0 sh
 ```
 
-The oldest release that has chap-devops archives is `v0.100.0`. For an older tag,
+The oldest release that has chap-devops archives is `v0.110.0`. For an older tag,
 the script stops with `could not download ...`, and `chap-devops self update
 --version` stops with an error that names the archive it did not find:
 
@@ -83,7 +83,7 @@ the script stops with `could not download ...`, and `chap-devops self update
 error: v0.2.1 has no chap-devops-universal-apple-darwin.tar.gz, so chap-devops cannot install it on aarch64-apple-darwin; pick a newer tag with --version, or run `chap-devops self update` for the newest
 ```
 
-Use `v0.100.0` or newer. Without `--version`, the error ends in `download a
+Use `v0.110.0` or newer. Without `--version`, the error ends in `download a
 build from https://github.com/dhis2-chap/chap-devops/releases`.
 `--here` and `--dir` together are an error; use one of them.
 
@@ -116,12 +116,12 @@ and it never changes once published. It is what the one-liner installs, what
 tag `dev` on every push. It is the same seven archives, built the
 same way, from a commit that has passed CI and nothing more: no release notes
 worth the name, no promise that anything in it stays. It reports the version
-of the last tag, so `chap-devops --version` says `chap-devops 0.100.1` on a dev build as
+of the last tag, so `chap-devops --version` says `chap-devops 0.127.0` on a dev build as
 well; `chap-devops self version` is what tells the two apart:
 
 ```text
-  version       v0.100.1
-  revision      b95828a
+  version       v0.127.0
+  revision      3492a23
   channel       dev
   target        aarch64-apple-darwin
   path          /usr/local/bin/chap-devops
@@ -143,7 +143,7 @@ curl -fsSL https://raw.githubusercontent.com/dhis2-chap/chap-devops/main/install
 # the rolling build of main
 curl -fsSL https://raw.githubusercontent.com/dhis2-chap/chap-devops/main/install.sh | sh -s -- --version dev
 # one named release
-curl -fsSL https://raw.githubusercontent.com/dhis2-chap/chap-devops/main/install.sh | sh -s -- --version v0.100.0
+curl -fsSL https://raw.githubusercontent.com/dhis2-chap/chap-devops/main/install.sh | sh -s -- --version v0.127.0
 ```
 
 and with an installed `chap-devops`:
@@ -151,7 +151,7 @@ and with an installed `chap-devops`:
 ```sh
 chap-devops self update                      # the newest build of the channel this one is on
 chap-devops self update --version dev        # cross over to the rolling build
-chap-devops self update --version v0.100.1   # go back to a stable release
+chap-devops self update --version v0.127.0   # go back to a stable release
 ```
 
 `chap-devops self update` on a stable build follows `releases/latest`, which
@@ -295,7 +295,9 @@ chap-devops self version          # version, revision, channel, target, path, in
 target (on macOS the universal one, whichever slice you installed), checks it
 against `SHA256SUMS` and renames the new binary over the running one. The
 installed file is never written through, so a download that fails or does not
-verify leaves what you have exactly as it was.
+verify leaves what you have exactly as it was. The archive has 15 minutes to
+arrive. If it does not, the error names the `install.sh` command that installs
+the same release in the same directory, with no limit on the time.
 
 `--version TAG` installs a named release, going backwards included, and `dev`
 is a tag like any other. `--yes` skips the question
@@ -308,17 +310,17 @@ directory of your own rather than half-replacing itself.
 A successful update prints:
 
 ```text
-updated chap-devops: v0.100.0 -> v0.100.1
+updated chap-devops: v0.127.0 -> v0.128.0
 ```
 
 With `-v`, a hint names the file: `hint: replaced /usr/local/bin/chap-devops`.
 
 `--check` on a binary that is up to date prints
-`chap-devops v0.100.1 is up to date`. With `--version dev` or another tag, `--check`
+`chap-devops v0.128.0 is up to date`. With `--version dev` or another tag, `--check`
 reports that release:
 
 ```text
-chap-devops dev b95828a (2026-10-07) is available (you have v0.100.1)
+chap-devops dev 3492a23 (2026-12-22) is available (you have v0.128.0)
 hint: the download is chap-devops-universal-apple-darwin.tar.gz
 hint: `chap-devops self update --version dev` installs it
 ```
@@ -326,7 +328,7 @@ hint: `chap-devops self update --version dev` installs it
 The hints come with `-v`. They name the same `--version TAG` that was
 checked, because a plain `chap-devops self update` follows the channel of this
 build. The day of a dev build is the day it was built, from the release notes
-or the newest asset. If chap-devops finds no date, the line says `chap-devops dev b95828a`
+or the newest asset. If chap-devops finds no date, the line says `chap-devops dev 3492a23`
 with no day.
 
 Without `--version`, an update follows the channel this build is on: the
@@ -338,7 +340,7 @@ whether there is a newer version and prints one dimmed line on stderr if there
 is:
 
 ```text
-chap-devops v0.100.1 is available (you have v0.100.0): run `chap-devops self update`
+chap-devops v0.128.0 is available (you have v0.127.0): run `chap-devops self update`
 ```
 
 On a dev build the same notice compares commits, because the version number

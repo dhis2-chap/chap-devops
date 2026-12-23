@@ -97,7 +97,7 @@ pub fn export(ctx: &Ctx, args: &ConfigsExportArgs) -> Result<()> {
         if ctx.out.json {
             return ctx.out.report(&value, |_| {});
         }
-        print!("{yaml}");
+        crate::output::print_text(&yaml)?;
         if ctx.out.shows_hints() {
             for hint in &hints {
                 eprintln!("hint: {hint}");

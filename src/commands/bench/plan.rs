@@ -231,17 +231,26 @@ pub fn subplot_body(coords: &Value) -> Option<String> {
 pub fn missing(page: BenchPage, facts: &Facts) -> Option<&'static str> {
     let backtest = facts.backtest.as_ref();
     match page {
-        BenchPage::Evaluation | BenchPage::Compare | BenchPage::Plots if backtest.is_none() => {
+        BenchPage::Evaluation
+        | BenchPage::Compare
+        | BenchPage::Plots
+        | BenchPage::Benchmark
+        | BenchPage::Dataset
+            if backtest.is_none() =>
+        {
             Some("there is no backtest")
         }
-        BenchPage::Benchmark if facts.specification.is_none() => {
+        BenchPage::Benchmark if backtest.and_then(|b| b.specification_id).is_none() => {
             Some("the backtest has no backtest specification")
+        }
+        BenchPage::Benchmark if facts.specification.is_none() => {
+            Some("chap-core did not give the backtest specification")
         }
         BenchPage::Dataset if backtest.and_then(|b| b.dataset_id).is_none() => {
             Some("the backtest names no dataset")
         }
         BenchPage::Prediction => match &facts.prediction {
-            None => Some("there is no prediction"),
+            None => Some("chap-core gave no prediction"),
             Some(p) if p.dataset_id.is_none() => Some("the prediction names no dataset"),
             Some(_) => None,
         },
@@ -299,7 +308,7 @@ impl Steps {
 fn units_query(units: &[String]) -> String {
     units
         .iter()
-        .map(|u| format!("orgUnits={u}"))
+        .map(|u| crate::api::query_pair("orgUnits", u))
         .collect::<Vec<_>>()
         .join("&")
 }

@@ -23,6 +23,7 @@ fn enabled(previous: bool) -> EnabledModel {
         host_port: None,
         bind: None,
         data_dir: "/app/data".to_string(),
+        data_dir_given: false,
         user: "chapkit:chapkit".to_string(),
         user_from: Default::default(),
         platform: None,
@@ -86,4 +87,49 @@ fn the_outcome_of_the_configure_step_settles_the_previous_pin() {
             Settle::Restore("retired".to_string()),
         ]
     );
+}
+
+/// `up --wait` reads the state before the wait. What another command saved
+/// meanwhile stays: a new model, and a model with a newer pin.
+#[test]
+fn a_change_made_during_the_wait_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(crate::project::CHAP_DEVOPS_DIR)).unwrap();
+    let mut project = Project {
+        dir: dir.path().to_path_buf(),
+        state: Default::default(),
+    };
+    for id in ["configured", "moved"] {
+        project.state.models.insert(id.to_string(), enabled(true));
+    }
+    project.save().unwrap();
+
+    let mut other = Project::load(dir.path()).unwrap();
+    other.state.models.insert("new".to_string(), enabled(false));
+    other.state.models.get_mut("moved").unwrap().image_tag = "sha-3333333".to_string();
+    other.save().unwrap();
+
+    let ctx = Ctx {
+        out: crate::output::Out::default(),
+        project_dir: dir.path().to_path_buf(),
+        registry: crate::registry::RegistryOptions {
+            offline: true,
+            ..Default::default()
+        },
+        cli_version: "0.1.0",
+    };
+    let configured = Folded {
+        models: vec![
+            outcome("configured", Outcome::AlreadyConfigured),
+            outcome("moved", Outcome::AlreadyConfigured),
+        ],
+        error: None,
+    };
+    assert!(settle(&ctx, &mut project, &configured).is_empty());
+
+    let saved = Project::load(dir.path()).unwrap().state.models;
+    assert!(saved.contains_key("new"));
+    assert_eq!(saved["configured"].previous, None);
+    assert!(saved["moved"].previous.is_some());
+    assert_eq!(project.state.models, saved);
 }

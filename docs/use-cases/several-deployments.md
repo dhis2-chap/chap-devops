@@ -52,6 +52,7 @@ this one:
 stopping d242 (/home/me/d242) to free its ports; `chap-devops -C /home/me/d242 up` starts it again
 ...
 started dhis2, dhis2-db
+  dhis2  http://localhost:8780
 ```
 
 chap-devops deletes nothing. `chap-devops up` in the other directory starts it again, with
@@ -95,15 +96,15 @@ same directory, `init a` also warns about port 8780. Stop them before you
 start `a`. `init b` prints the ports it uses:
 
 ```text
-chap-core: v2.4.0, API on http://localhost:8701
+chap-core: v2.9.0, API on http://localhost:8701
 OGS: http://localhost:8791
 DHIS2: http://localhost:8781
 ```
 
 `--port-base` moves the range that model services get host ports from. It has
 an effect only on models with host ports: models in a deployment without
-chap-core, and models that `chap-devops models expose` publishes. In `b` above, the
-model is reached through chap-core, so it has no host port.
+chap-core, and models that `chap-devops models expose` publishes. A model in
+`b` is reached through chap-core, so it gets no host port.
 
 On a deployment that already exists:
 

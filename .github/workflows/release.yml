@@ -362,15 +362,14 @@ jobs:
           scripts/release-notes.sh "$GITHUB_REF_NAME" > notes.md
           cat notes.md
 
-      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
+      - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
         with:
           files: dist/*
           name: ${{ github.ref_name }}
           tag_name: ${{ github.ref_name }}
           body_path: notes.md
-          # The notes above list the commits themselves. GitHub's generated
-          # notes list merged pull requests, and this repository pushes to
-          # `main`, so they only ever added a "Full changelog" link.
+          # The notes above list the commits, grouped by type. A pull request is
+          # one squashed commit, so GitHub's generated notes would repeat them.
           generate_release_notes: false
           # A tag with a suffix (v1.0.0-rc.1) is a pre-release, and never
           # `releases/latest`, which stable `self update` and install.sh follow.
@@ -446,7 +445,7 @@ jobs:
       # updated with the release assets". name, body and prerelease are all
       # set explicitly, because the action documents that release info it is
       # not given is left as it was.
-      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
+      - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
         with:
           files: dist/*
           name: dev (rolling build of main)

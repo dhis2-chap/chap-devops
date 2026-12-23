@@ -1,10 +1,15 @@
 use super::files::{Snapshot, describe};
+use super::model::{Named, Source, named_in_project, set_model_name};
 use super::plan::*;
 use crate::cli::ChapImage;
 use std::path::{Path, PathBuf};
 
 fn strings(args: &[&str]) -> Vec<String> {
     args.iter().map(|arg| arg.to_string()).collect()
+}
+
+fn model_name(args: &[String]) -> Option<&str> {
+    values_of(args, &["--model-name"]).first().copied()
 }
 
 #[test]
@@ -44,6 +49,10 @@ fn a_model_name_is_a_chapkit_service_a_repository_or_a_directory() {
         }
     );
     assert_eq!(
+        model_kind(Some("docker://ghcr.io/o/m:1")),
+        ModelKind::Image("ghcr.io/o/m:1".to_string())
+    );
+    assert_eq!(
         model_kind(Some("models/ewars")),
         ModelKind::Local(PathBuf::from("models/ewars"))
     );
@@ -70,29 +79,84 @@ fn as_chapkit_is_read_as_a_flag_or_with_a_value() {
 }
 
 #[test]
-fn only_the_models_that_are_not_chapkit_services_need_the_worker_image() {
-    let repo = model_kind(Some("https://github.com/o/r"));
-    let chapkit = model_kind(Some("http://m:8000"));
-    // Nothing here: the smaller download.
-    assert_eq!(image_for(&ModelKind::None, false, false), ChapImage::Core);
-    assert_eq!(image_for(&chapkit, false, false), ChapImage::Core);
-    let builtin = model_kind(Some("builtin:persistence"));
-    assert_eq!(image_for(&builtin, false, false), ChapImage::Core);
-    assert_eq!(image_for(&builtin, false, true), ChapImage::Worker);
+fn only_the_models_that_chap_runs_itself_need_the_worker_image() {
+    let needs = |name| needs_worker(&model_kind(name));
+    assert!(needs(Some("https://github.com/o/r")));
+    assert!(needs(Some("./m")));
+    assert!(!needs(Some("http://m:8000")));
+    assert!(!needs(Some("builtin:persistence")));
+    assert!(!needs(None));
+
     // An R model needs the worker image, whatever is here.
-    assert_eq!(image_for(&repo, true, false), ChapImage::Worker);
-    assert_eq!(
-        image_for(&ModelKind::Local("m".into()), true, true),
-        ChapImage::Worker
-    );
+    assert_eq!(image_for(true, true, false), ChapImage::Worker);
+    assert_eq!(image_for(true, true, true), ChapImage::Worker);
+    // Nothing here: the smaller download.
+    assert_eq!(image_for(false, false, false), ChapImage::Core);
     // Only the worker image here, as in a deployment that runs chap-core:
     // it does the rest too, and nothing is downloaded.
-    assert_eq!(image_for(&chapkit, false, true), ChapImage::Worker);
-    assert_eq!(image_for(&ModelKind::None, false, true), ChapImage::Worker);
+    assert_eq!(image_for(false, false, true), ChapImage::Worker);
     // Both here: the core image, wherever the run is. A deployment without
-    // chap-core no longer pulls the 12 GB worker image for `--help`.
-    assert_eq!(image_for(&ModelKind::None, true, true), ChapImage::Core);
-    assert_eq!(image_for(&ModelKind::None, true, false), ChapImage::Core);
+    // chap-core does not pull the 12 GB worker image for `--help`.
+    assert_eq!(image_for(false, true, true), ChapImage::Core);
+    assert_eq!(image_for(false, true, false), ChapImage::Core);
+}
+
+const CHAP_YAML: &str = "\
+model_name: https://github.com/o/r
+eval:
+  run_config:
+    as_chapkit: true
+validate:
+  model_name: ./mine
+model:
+  schema:
+    model_name: ./other
+";
+
+/// The section of the command goes before the keys at the top, and only four
+/// commands read the file.
+#[test]
+fn the_model_of_a_chap_project_is_the_one_chap_takes() {
+    let named = |args: &[&str]| named_in_project(&strings(args), CHAP_YAML);
+    let eval = named(&["eval", "--output-file", "x.nc"]);
+    assert_eq!(eval.names, ["https://github.com/o/r"]);
+    assert_eq!(eval.source, Source::ProjectFile);
+    assert!(eval.as_chapkit);
+    let validate = named(&["validate", "d.csv"]);
+    assert_eq!(validate.names, ["./mine"]);
+    assert!(!validate.as_chapkit);
+    assert_eq!(named(&["model", "schema"]).names, ["./other"]);
+    assert_eq!(
+        named(&["sanity-check-model"]).names,
+        ["https://github.com/o/r"]
+    );
+    assert_eq!(named(&["plot-backtest", "x.nc"]), Named::default());
+    assert_eq!(
+        named_in_project(&strings(&["eval"]), "not: [yaml").names,
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn the_models_of_a_run_come_from_its_arguments_before_the_project() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("chap.yaml"), CHAP_YAML).unwrap();
+    let read = |args: &[&str]| Named::read(&strings(args), dir.path());
+
+    assert_eq!(
+        read(&["eval", "--model-name", "http://m:8000"]).names,
+        ["http://m:8000"]
+    );
+    assert_eq!(read(&["eval"]).names, ["https://github.com/o/r"]);
+    let ensemble = read(&[
+        "evaluate-ensemble",
+        "--base-model-names",
+        "https://github.com/o/a, ./b",
+    ]);
+    assert_eq!(ensemble.names, ["https://github.com/o/a", "./b"]);
+    assert_eq!(ensemble.source, Source::BaseModelNames);
+    assert!(ensemble.kinds().iter().all(needs_worker));
+    assert_eq!(read(&["validate-x"]).kinds(), [ModelKind::None]);
 }
 
 #[test]
@@ -145,8 +209,8 @@ fn only_paths_outside_the_current_directory_need_a_mount() {
 // Unix paths: the Windows builds ship untested.
 #[cfg(unix)]
 #[test]
-fn the_nearest_existing_directory_is_mounted_once() {
-    let exists = |path: &Path| {
+fn the_nearest_directory_is_mounted_once() {
+    let is_dir = |path: &Path| {
         [
             "/data",
             "/data/out",
@@ -167,7 +231,7 @@ fn the_nearest_existing_directory_is_mounted_once() {
     ];
     let covered = vec![PathBuf::from("/home/u/work")];
     assert_eq!(
-        mount_dirs(&paths, &covered, exists).unwrap(),
+        mount_dirs(&paths, &covered, is_dir).unwrap(),
         vec![PathBuf::from("/data"), PathBuf::from("/srv")]
     );
 }
@@ -184,6 +248,8 @@ fn the_root_directory_is_never_mounted() {
 fn spec() -> RunSpec {
     RunSpec {
         image: "ghcr.io/dhis2-chap/chap-core:v2.3.1".to_string(),
+        name: None,
+        offline: false,
         cwd: PathBuf::from("/home/u/work"),
         mounts: vec![PathBuf::from("/data")],
         data: PathBuf::from("/home/u/.local/share/chap-devops/chap"),
@@ -261,6 +327,17 @@ fn a_terminal_a_network_and_the_socket_are_added_when_asked_for() {
     // A socket whose group could not be read is still mounted.
     spec.docker = Some(None);
     assert!(values(&docker_args(&spec), "--group-add").is_empty());
+}
+
+#[test]
+fn a_run_has_a_name_to_stop_it_by_and_pulls_nothing_offline() {
+    let mut spec = spec();
+    assert!(values(&docker_args(&spec), "--pull").is_empty());
+    spec.name = Some("chap-devops-chap-1".to_string());
+    spec.offline = true;
+    let args = docker_args(&spec);
+    assert_eq!(values(&args, "--name"), ["chap-devops-chap-1"]);
+    assert_eq!(values(&args, "--pull"), ["never"]);
 }
 
 #[test]
@@ -361,13 +438,13 @@ fn the_note_for_a_server_that_does_not_answer_fits_the_url() {
 #[test]
 fn the_model_name_is_replaced_in_either_spelling() {
     let mut args = strings(&["eval", "--model-name", "chapkit_ewars_model", "--x"]);
-    super::set_model_name(&mut args, "http://m:8000");
+    set_model_name(&mut args, "http://m:8000");
     assert_eq!(
         args,
         strings(&["eval", "--model-name", "http://m:8000", "--x"])
     );
     let mut args = strings(&["eval", "--model-name=chapkit_ewars_model"]);
-    super::set_model_name(&mut args, "http://m:8000");
+    set_model_name(&mut args, "http://m:8000");
     assert_eq!(args, strings(&["eval", "--model-name=http://m:8000"]));
 }
 
@@ -387,10 +464,12 @@ fn the_output_files_are_read_in_both_spellings() {
 }
 
 #[test]
-fn plot_dataset_is_refused_because_it_needs_a_browser() {
+fn plot_dataset_is_refused_without_an_output_file() {
     let why = needs_a_browser(&strings(&["plot-dataset", "d.csv"])).unwrap();
-    assert!(why.contains("no browser"));
-    assert!(why.contains("plot-backtest"));
+    assert!(why.contains("no browser"), "{why}");
+    assert!(why.contains("`--output-file FILE.html`"), "{why}");
+    let to_file = strings(&["plot-dataset", "d.csv", "--output-file", "p.html"]);
+    assert!(needs_a_browser(&to_file).is_none());
     assert!(needs_a_browser(&strings(&["plot-dataset", "--help"])).is_none());
     assert!(needs_a_browser(&strings(&["plot-backtest", "a.nc"])).is_none());
 }

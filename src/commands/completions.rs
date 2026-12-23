@@ -4,8 +4,8 @@
 //! generated from, so a new flag is completable as soon as it exists.
 //!
 //! The release archives carry four of the scripts under `completions/`, named
-//! the way each shell looks for them - `chap-devops.bash`, `_chap_devops`, `chap-devops.fish`
-//! and `_chap_devops.ps1` - and `install.sh` puts them in place; this command is
+//! the way each shell looks for them - `chap-devops.bash`, `_chap-devops`, `chap-devops.fish`
+//! and `_chap-devops.ps1` - and `install.sh` puts them in place; this command is
 //! what produced them.
 //!
 //! Every script also registers `cdx`, the short form `install.sh` and `make
@@ -57,10 +57,15 @@ pub fn script(shell: Shell) -> String {
 /// serves the link; only the line that registers it has to name both.
 fn with_short_form(shell: Shell, script: String) -> String {
     match shell {
-        Shell::Bash => script.replace(
-            " -o default chap-devops\n",
-            &format!(" -o default chap-devops {SHORT_NAME}\n"),
-        ),
+        // clap_complete 4.6 writes a root name with a hyphen in two ways: it
+        // selects `chap__devops__subcmd__up` and has the options under
+        // `chap__subcmd__devops__subcmd__up`, so no subcommand completes.
+        Shell::Bash => script
+            .replace("chap__subcmd__devops", "chap__devops")
+            .replace(
+                " -o default chap-devops\n",
+                &format!(" -o default chap-devops {SHORT_NAME}\n"),
+            ),
         Shell::Zsh => script
             .replacen(
                 "#compdef chap-devops\n",

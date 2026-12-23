@@ -9,7 +9,7 @@ services:
       - "{{ container_port }}"
 {% if host_port is not none %}
     ports:
-      - "{{ host_port }}:{{ container_port }}"
+      - "{{ bind }}{{ host_port }}:{{ container_port }}"
 {% endif %}
 {% if host_gateway %}
     extra_hosts:
@@ -286,7 +286,7 @@ services:
         dump_minor=$$(gunzip -c raw.part 2>/dev/null | grep -m1 -A5000 '^COPY public\.flyway_schema_history ' | awk -F'\t' 'NR == 1 {next} $$0 == "\\." {exit} $$2 ~ /^[0-9]/ {print $$2}' | sort -t. -k1,1n -k2,2n -k3,3n | tail -1 | cut -d. -f1,2)
         if [ -n "$$dump_minor" ]; then
           dump_n=$$(echo "$$dump_minor" | awk -F. '{print $$1 * 1000 + $$2}')
-          tag_n=$$(echo "$${ {{- tag_var }}}" | awk -F. '/^[0-9]+\.[0-9]+/ {print $$1 * 1000 + $$2}')
+          tag_n=$$(echo "$${ {{- tag_var }}}" | awk -F'[.-]' '/^2\.[0-9]/ {print 2000 + $$2} /^[1-9][0-9][0-9]?([.-]|$$)/ {print 2000 + $$1}')
           echo "the dump is DHIS2 $$dump_minor (its newest Flyway migration)"
           if [ "$$dump_n" -lt {{ oldest_n }} ]; then
             echo "error: the dump is from DHIS2 $$dump_minor, and chap-devops supports DHIS2 {{ oldest }} and newer; upgrade the database in DHIS2 first"

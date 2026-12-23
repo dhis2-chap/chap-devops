@@ -60,6 +60,7 @@ fn state_with_port(
             host_port,
             bind: None,
             data_dir: "/work/data".to_string(),
+            data_dir_given: false,
             user: "chapkit:chapkit".to_string(),
             user_from: Default::default(),
             platform: None,
@@ -375,22 +376,46 @@ fn p_on_a_row_that_is_not_enabled_only_hints() {
 }
 
 #[test]
-fn disabling_a_published_row_forgets_the_port_too() {
+fn a_published_row_that_is_off_and_on_again_is_no_change() {
     let registry = registry();
     let state = state_with_port(&registry, EWARS, Some(Channel::Stable), Some(5001));
     let mut app = App::new(&registry, &state);
     focus(&mut app, EWARS);
 
-    // Off, then on again: the model comes back reachable only through
-    // chap-core rather than silently re-publishing a port.
+    // Off, then on again: the row is what the project has, port included, so
+    // a key pressed twice cannot take a host port away.
     app.reduce(Action::Toggle);
     assert!(!app.selected().unwrap().publishes());
     app.reduce(Action::Toggle);
     assert!(app.selected().unwrap().enabled);
-    assert!(!app.selected().unwrap().publishes());
-    let selection = app.selection();
-    assert_eq!(selection.enable.len(), 1);
-    assert_eq!(selection.enable[0].port, Some(PortRequest::None));
+    assert_eq!(app.selected().unwrap().want, PortWant::Exact(5001));
+    assert!(!app.has_changes());
+}
+
+/// Without chap-core a model is reached on its host port only, so the browser
+/// refuses what `models unexpose` refuses, and does not name a proxy.
+#[test]
+fn without_chap_core_the_last_way_in_stays() {
+    let registry = registry();
+    let mut state = state_with_port(&registry, EWARS, Some(Channel::Stable), Some(5010));
+    state.components.chap_core.enabled = false;
+    let mut app = App::new(&registry, &state);
+
+    focus(&mut app, EWARS);
+    app.reduce(Action::RemovePort);
+    assert_eq!(app.message.as_deref(), Some(PORT_IS_THE_ONLY_WAY_IN));
+    ask_for_port(&mut app, "none");
+    assert_eq!(app.port_error.as_deref(), Some(PORT_IS_THE_ONLY_WAY_IN));
+    app.reduce(Action::FilterCancel);
+    assert!(app.changes().is_empty());
+
+    // Another port is fine, and a new model says that it gets one.
+    ask_for_port(&mut app, "5011");
+    focus(&mut app, ARIMA);
+    app.reduce(Action::Toggle);
+    let changes = app.changes();
+    let added = changes.iter().find(|c| c.kind == ChangeKind::Add).unwrap();
+    assert!(added.detail.ends_with("on an automatic port"), "{added:?}");
 }
 
 #[test]
@@ -546,7 +571,7 @@ fn a_pin_off_the_channels_resolves_to_the_pin_until_a_channel_is_picked() {
     let older = model
         .versions
         .iter()
-        .find(|v| v.version != model.channels.stable)
+        .find(|v| model.channels.stable.as_deref() != Some(v.version.as_str()))
         .expect("ewars has an older version");
     state.models.get_mut(EWARS).unwrap().version = older.version.clone();
     let mut app = App::new(&registry, &state);
@@ -932,8 +957,9 @@ fn the_palette_asks_the_caller_for_the_things_it_cannot_do() {
     ));
     assert_eq!(run("every key").1, Mode::Help);
     assert_eq!(run("filter the model").1, Mode::Filter);
-    assert_eq!(run("save the changes").2, Some(Outcome::Save));
-    assert_eq!(run("quit the browser").2, Some(Outcome::Quit));
+    // Nothing is pending, so the save says so and the browser stays.
+    assert_eq!(run("save and close").2, None);
+    assert_eq!(run("quit the terminal ui").2, Some(Outcome::Quit));
     assert!(run("show or hide").0.is_none());
 }
 
@@ -1173,4 +1199,31 @@ fn quitting_from_the_palette_or_the_filter_asks_first_when_dirty() {
     let mut clean = App::new(&registry, &empty_state());
     clean.reduce(Action::Palette);
     assert_eq!(clean.reduce(Action::Quit), Some(Outcome::Quit));
+}
+
+/// ctrl-u empties the filter and stays in it: the next letter is text, not a
+/// key of the list.
+#[test]
+fn clearing_the_filter_keeps_typing_in_it() {
+    let registry = registry();
+    let mut app = App::new(&registry, &ProjectState::default());
+    let all = app.visible.len();
+    app.reduce(Action::StartFilter);
+    for c in "ewars".chars() {
+        app.reduce(Action::FilterChar(c));
+    }
+    assert!(app.visible.len() < all);
+    app.reduce(Action::FilterClear);
+    assert_eq!((app.mode, app.filter.as_str()), (Mode::Filter, ""));
+    assert_eq!(app.visible.len(), all);
+}
+
+/// Saving closes the browser, so `s` with nothing to save says so and stays.
+#[test]
+fn saving_nothing_stays_in_the_browser() {
+    let registry = registry();
+    let mut app = App::new(&registry, &ProjectState::default());
+    assert_eq!(app.reduce(Action::Save), None);
+    assert_eq!(app.message.as_deref(), Some(NOTHING_TO_SAVE_HINT));
+    assert_eq!(app.mode, Mode::Browse);
 }

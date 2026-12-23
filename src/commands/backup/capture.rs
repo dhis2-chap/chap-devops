@@ -6,7 +6,6 @@ use crate::backup::{self, DB_MEMBER, ManifestComponent, ManifestDatabase, Manife
 use crate::compose::volume_name;
 use crate::docker;
 use crate::error::Result;
-use crate::output;
 use crate::project::{ENV_FILE, Project};
 
 /// `pg_dump -Fc` the chap-core database into the stage.
@@ -23,11 +22,19 @@ pub(super) fn dump_database(
     stage: &Stage,
     running: &mut Running,
 ) -> Result<ManifestDatabase> {
-    if !running.has("postgres") {
-        return Err(anyhow::anyhow!(
-            "the postgres container is not running, so the database cannot be dumped; \
-             start it with `chap-devops up`, or pass --no-db"
-        ));
+    match running.has("postgres") {
+        Ok(true) => {}
+        Ok(false) => {
+            return Err(anyhow::anyhow!(
+                "the postgres container is not running, so the database cannot be dumped; \
+                 start it with `chap-devops up`, or pass --no-db"
+            ));
+        }
+        Err(why) => {
+            return Err(anyhow::anyhow!(
+                "the database cannot be dumped: {why}; fix that, or pass `--no-db`"
+            ));
+        }
     }
     let env_body = std::fs::read_to_string(project.dir.join(ENV_FILE)).unwrap_or_default();
     let (user, name) = backup::postgres_credentials(&env_body);
@@ -124,15 +131,23 @@ pub(super) fn capture_models(
             continue;
         }
         if let Some(prefix) = &prefix
-            && !docker::volume_exists(&format!("{prefix}_{volume}"))
+            && let Some((why, failed)) =
+                no_volume(&volume, docker::volume_found(&format!("{prefix}_{volume}")))
         {
-            entry.skipped = Some(format!(
-                "no {volume} volume yet, so there is no data to back up; \
-                 the service has never started"
-            ));
+            entry.skipped = Some(why);
+            entry.failed = failed;
             out.push(entry);
             continue;
         }
+        let is_running = match running.has(&model.service_id) {
+            Ok(is_running) => is_running,
+            Err(why) => {
+                entry.skipped = Some(not_known_to_run(&model.service_id, &why));
+                entry.failed = true;
+                out.push(entry);
+                continue;
+            }
+        };
 
         let member = backup::model_member(&model.service_id);
         let dest = stage.path(&member)?;
@@ -146,7 +161,6 @@ pub(super) fn capture_models(
         // The model's own service is frozen for the read: a chapkit service
         // keeps a live SQLite database in its data directory, and a tar taken
         // while something writes to one is a tar of a torn database.
-        let is_running = running.has(&model.service_id);
         // The same warning as for a component volume: a model that keeps a
         // large data directory does not answer for as long as the copy takes.
         if is_running
@@ -157,9 +171,13 @@ pub(super) fn capture_models(
                 Omit::Models,
             )
         {
-            output::warn(&warning);
+            running.warn(warning);
         }
-        let mut quiesce = Quiesce::hold(project, &model.service_id, is_running);
+        let mut quiesce = Quiesce::hold(running, &model.service_id, is_running);
+        if crate::interrupt::requested() {
+            quiesce.let_go(running);
+            break;
+        }
         let piped = docker::run_compose_piped(project, &args, None, Some(&dest));
         entry.quiesce = quiesce.let_go(running);
         let piped = piped?;
@@ -207,6 +225,13 @@ pub(super) fn capture_components(
         project.compose_project_name()
     };
 
+    // OGS keeps a writer lease in the store, with a digest of its own records. A
+    // paused OGS still holds it, and the copy of such a store has a lease that
+    // nobody releases: the restored OGS refuses to start. So OGS stops, and
+    // stays down until both volumes are read.
+    let store = project.state.components.s3.enabled;
+    let mut ogs: Option<Quiesce> = None;
+
     for part in parts {
         if crate::interrupt::requested() {
             break;
@@ -229,43 +254,64 @@ pub(super) fn capture_components(
         }
         let Some(prefix) = &prefix else {
             entry.skipped = Some(
-                "the compose project name could not be read, so the volume cannot be \
-                 named; is Docker running?"
+                "`compose_project` is empty in `.chap-devops/project.yaml`, so the volume cannot \
+                 be named; set it to the name the deployment runs under"
                     .to_string(),
             );
+            entry.failed = true;
             out.push(entry);
             continue;
         };
         let volume = format!("{prefix}_{}", part.volume);
-        if !docker::volume_exists(&volume) {
-            entry.skipped = Some(format!(
-                "no {} volume yet, so there is no data to back up; \
-                 the service has never started",
-                part.volume
-            ));
+        if let Some((why, failed)) = no_volume(part.volume, docker::volume_found(&volume)) {
+            entry.skipped = Some(why);
+            entry.failed = failed;
             out.push(entry);
             continue;
         }
+        let is_running = match running.has(part.service) {
+            Ok(is_running) => is_running,
+            Err(why) => {
+                entry.skipped = Some(not_known_to_run(part.service, &why));
+                entry.failed = true;
+                out.push(entry);
+                continue;
+            }
+        };
 
         // The DHIS2 database as a dump: no pause, and without the tables
         // that DHIS2 makes again. See `backup::dhis2`.
         if part.service == "dhis2-db" {
-            dump_dhis2_db(project, stage, running.has(part.service), &mut entry)?;
+            dump_dhis2_db(project, stage, is_running, &mut entry)?;
             out.push(entry);
             continue;
         }
 
         let member = backup::component_member(part.member);
         let dest = stage.path(&member)?;
-        let is_running = running.has(part.service);
         if is_running
             && let Some(warning) = long_pause_warning(part.service, &volume, Omit::Components)
         {
-            output::warn(&warning);
+            running.warn(warning);
         }
-        let mut quiesce = Quiesce::hold(project, part.service, is_running);
+        let with_store = store && is_running && part.service == crate::compose::OGS_SERVICE;
+        // The store stops too, because docker marks a paused one unhealthy, and
+        // compose then refuses to start OGS.
+        let for_ogs = ogs.is_some() && is_running && part.service == crate::compose::S3_SERVICE;
+        let mut quiesce = match with_store || for_ogs {
+            true => Quiesce::stop(running, part.service),
+            false => Quiesce::hold(running, part.service, is_running),
+        };
+        if crate::interrupt::requested() {
+            entry.quiesce = quiesce.let_go(running);
+            break;
+        }
         let read = backup::read_volume(&volume, &dest);
-        entry.quiesce = quiesce.let_go(running);
+        if with_store {
+            ogs = Some(quiesce);
+        } else {
+            entry.quiesce = quiesce.let_go(running);
+        }
         let piped = read?;
         if piped.code != 0 {
             let _ = std::fs::remove_file(&dest);
@@ -281,8 +327,51 @@ pub(super) fn capture_components(
         entry.size_bytes = backup::file_size(&dest);
         entry.path = Some(member);
         out.push(entry);
+        if part.service == crate::compose::S3_SERVICE {
+            start_ogs(&mut ogs, running, &mut out);
+        }
     }
+    start_ogs(&mut ogs, running, &mut out);
     Ok(out)
+}
+
+/// Start the OGS that was stopped for the copy of its store, and record for how
+/// long it was down.
+fn start_ogs(ogs: &mut Option<Quiesce>, running: &mut Running, out: &mut [ManifestComponent]) {
+    let Some(mut held) = ogs.take() else { return };
+    let note = held.let_go(running);
+    if let Some(entry) = out
+        .iter_mut()
+        .find(|entry| entry.service == crate::compose::OGS_SERVICE)
+    {
+        entry.quiesce = note;
+    }
+}
+
+/// Why there is no volume to read, and whether that fails the backup, from
+/// the answer of [`docker::volume_found`]. `None` when the volume is there.
+/// A docker that does not answer has not said that the service never started.
+pub(super) fn no_volume(volume: &str, found: Option<bool>) -> Option<(String, bool)> {
+    match found {
+        Some(true) => None,
+        Some(false) => Some((
+            format!(
+                "no {volume} volume yet, so there is no data to back up; \
+                 the service has never started"
+            ),
+            false,
+        )),
+        None => Some((
+            format!("docker is not answering, so the {volume} volume was not read"),
+            true,
+        )),
+    }
+}
+
+/// The reason for data that is not read because docker did not say whether
+/// its service runs, and so whether it has to be held still.
+fn not_known_to_run(service: &str, why: &str) -> String {
+    format!("the data was not read, because docker did not say whether {service} runs: {why}")
 }
 
 /// `pg_dump` the DHIS2 database into the stage, without the analytics tables

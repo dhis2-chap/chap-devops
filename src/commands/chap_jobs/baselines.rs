@@ -21,14 +21,13 @@ const BASELINE_WAIT: Duration = Duration::from_secs(60);
 /// How often it asks while it waits.
 const BASELINE_POLL: Duration = Duration::from_secs(2);
 
-/// The baseline jobs of a run: the ones that started at or after `since`,
-/// or that are still queued. Whether any of them still runs, and the
+/// The baseline jobs of a run: the ones that were queued at or after `since`. Whether any of them still runs, and the
 /// backtest ids of the ones that finished.
 pub(super) fn of_run(list: &[Job], since: u64) -> (bool, Vec<i64>) {
     let mine: Vec<&Job> = list
         .iter()
         .filter(|job| job.kind == BASELINE_JOB)
-        .filter(|job| job.started_at().is_none_or(|start| start >= since))
+        .filter(|job| job.queued_at().is_none_or(|at| at >= since))
         .collect();
     let running = mine.iter().any(|job| job.outcome().is_running());
     let rows = mine
@@ -40,10 +39,10 @@ pub(super) fn of_run(list: &[Job], since: u64) -> (bool, Vec<i64>) {
 }
 
 /// The backtests of the baselines on `dataset`, after the baseline jobs
-/// that started with the run have finished, or [`BASELINE_WAIT`] is over.
-/// `dataset_job` is the job that built the dataset: its start is the start
-/// of the run, on chap-core's clock. Before v2.6, `GET /v1/jobs/{id}` gives
-/// a status only, so the start comes from the list.
+/// of the run have finished, or [`BASELINE_WAIT`] is over.
+/// `dataset_job` is the job that built the dataset: when it was queued is the
+/// start of the run, on chap-core's clock. Before v2.6, `GET /v1/jobs/{id}`
+/// gives a status only, so the time comes from the list.
 pub(super) fn rows(ctx: &Ctx, api: &Api, dataset: i64, dataset_job: &str) -> Vec<i64> {
     let list = || {
         api.get_json(jobs::JOBS_PATH)
@@ -52,7 +51,7 @@ pub(super) fn rows(ctx: &Ctx, api: &Api, dataset: i64, dataset_job: &str) -> Vec
     };
     let Some(since) = list()
         .and_then(|jobs| jobs.into_iter().find(|job| job.id == dataset_job))
-        .and_then(|job| job.started_at())
+        .and_then(|job| job.queued_at())
     else {
         return Vec::new();
     };

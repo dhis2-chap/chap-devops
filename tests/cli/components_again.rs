@@ -162,3 +162,73 @@ fn up_reports_a_paused_service_it_could_not_resume() {
              `chap-devops docker run -- unpause chap`",
         ));
 }
+
+/// `ogs/geoservice.yaml` with a `storage` value of the operator's own keeps it,
+/// so the command does not say that OGS now uses the store.
+#[test]
+fn enable_s3_warns_about_a_storage_value_that_stays() {
+    let sandbox = Sandbox::new();
+    sandbox
+        .init(&["--models", "none", "--with", "ogs"])
+        .assert()
+        .success();
+    let config = sandbox.project().join("ogs/geoservice.yaml");
+    for own in [
+        "id: mine\nstorage:\n  backend: local\n",
+        "id: mine\nstorage: {backend: s3, bucket: theirs}\n",
+    ] {
+        std::fs::write(&config, own).expect("geoservice.yaml");
+        sandbox
+            .components(&["enable", "s3"])
+            .assert()
+            .success()
+            .stderr(predicates::str::contains(
+                "`ogs/geoservice.yaml` has a `storage` value of your own, so OGS does not use the \
+                 S3 store; to use the store, replace the value with `storage: {backend: s3, \
+                 bucket: ogs,",
+            ))
+            .stderr(predicates::str::contains("OGS keeps its datasets").not());
+        assert_eq!(read(&config), own);
+    }
+
+    // A block that names the store uses it.
+    std::fs::write(
+        &config,
+        "id: mine\nstorage:\n  backend: s3\n  endpoint: http://s3:9000\n",
+    )
+    .expect("geoservice.yaml");
+    sandbox
+        .components(&["enable", "s3"])
+        .assert()
+        .success()
+        .stderr(predicates::str::contains("storage").not());
+}
+
+/// Docker marks a paused container unhealthy until its next health check, and
+/// compose then refuses to start what depends on it, so `up` waits first.
+#[cfg(unix)]
+#[test]
+fn up_waits_for_the_health_check_of_what_it_resumed() {
+    let sandbox = Sandbox::new();
+    let dir = sandbox.project();
+    sandbox
+        .init(&["--models", "none", "--api-port", &free_port().to_string()])
+        .assert()
+        .success();
+    let state = tempfile::tempdir().unwrap();
+    let at = state.path().display();
+    // Paused, then unhealthy for one answer after the unpause, then healthy.
+    let row = "{\"Service\":\"chap\",\"State\":\"%s\",\"Health\":\"%s\"}";
+    let (_fake, bin) = docker_script(&format!(
+        "*' unpause '*) touch {at}/resumed; exit 0;;\n\
+         *' ps '*) if [ ! -e {at}/resumed ]; then printf '{row}' paused unhealthy; \
+         elif [ ! -e {at}/checked ]; then touch {at}/checked; printf '{row}' running unhealthy; \
+         else touch {at}/healthy; printf '{row}' running healthy; fi; exit 0;;\n\
+         *' up '*) [ -e {at}/healthy ] || echo 'dependency failed to start' >&2; exit 0;;"
+    ));
+    chap_with_docker(&sandbox, &dir, &bin, &["up", "--no-preflight"])
+        .assert()
+        .stdout(predicates::str::contains("resuming chap, left paused"))
+        .stderr(predicates::str::contains("dependency failed to start").not());
+    assert!(state.path().join("healthy").exists());
+}

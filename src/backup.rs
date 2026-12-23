@@ -28,7 +28,9 @@ mod tar;
 mod volumes;
 
 pub use dhis2::*;
-pub use files::{Stage, check_manifest_files, copy_file, join_relative, project_files};
+pub use files::{
+    Stage, check_manifest_files, check_unpacked_file, copy_file, join_relative, project_files,
+};
 pub use pg_restore::{
     PgRestore, pg_restore_error_entries, pg_restore_outcome, pg_restore_warnings, tail_lines,
 };
@@ -437,6 +439,13 @@ pub const CHAP_DB_CREDENTIALS: &[&str] = &[
 /// The same for the `dhis2_db` volume: the database password, and the key
 /// DHIS2 encrypted values in that database with.
 pub const DHIS2_DB_CREDENTIALS: &[&str] = &["DHIS2_DB_PASSWORD", "DHIS2_ENCRYPTION_PASSWORD"];
+
+/// The same for the `s3_data` volume: the store opens only with the root
+/// credentials it was made with.
+pub const S3_CREDENTIALS: &[&str] = &[
+    crate::components::S3_ACCESS_KEY_ENV_VAR,
+    crate::components::S3_SECRET_KEY_ENV_VAR,
+];
 
 /// Put `vars` in a restored `.env` back to what `current` - the `.env` of the
 /// deployment being restored into - set them to, and name the ones that moved.

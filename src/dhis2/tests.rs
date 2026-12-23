@@ -1,4 +1,6 @@
-use super::analytics::{progress_of, recorded_success, server_offset, success_as_unix};
+use super::analytics::{
+    failed_steps, progress_of, recorded_success, server_offset, success_as_unix,
+};
 use super::apps::{HubApp, HubVersion};
 use super::credentials::{CredentialInputs, credentials_of};
 use super::route::{ROUTE_ADD_AUTHORITY, Route, RouteAuth, route_origin};
@@ -672,21 +674,68 @@ fn a_jobs_progress_is_read_off_its_notifications() {
         Some(Progress::Done("Analytics tables updated".to_string()))
     );
 
-    // A failure announces both, and the error is what matters.
+    // A run that failed ends on an error that is also `completed`.
     let failed = serde_json::json!([
         {"time": "2026-09-25T10:00:00.000", "message": "started"},
-        {"time": "2026-09-25T10:00:10.000", "level": "ERROR", "message": "out of memory"},
-        {"time": "2026-09-25T10:00:11.000", "message": "done", "completed": true},
+        {"time": "2026-09-25T10:00:10.000", "level": "ERROR", "message": "out of memory",
+         "completed": true},
     ]);
     assert_eq!(
         progress_of(&failed),
         Some(Progress::Failed("out of memory".to_string()))
     );
+    assert!(failed_steps(&failed).is_empty());
+
+    // DHIS2 skips a step that failed and goes on. That is not the end of the
+    // run, and not the result of it either.
+    let mut skipped = vec![
+        serde_json::json!({"time": "2026-09-25T10:00:00.000", "message": "Creating 5 indexes",
+                           "level": "INFO", "completed": false}),
+        serde_json::json!({"time": "2026-09-25T10:00:10.000", "level": "ERROR",
+                           "message": "could not create index in_x", "completed": false}),
+    ];
+    let listed = serde_json::json!(skipped);
+    assert!(matches!(progress_of(&listed), Some(Progress::Running(_))));
+    skipped.push(
+        serde_json::json!({"time": "2026-09-25T10:01:00.000", "level": "INFO",
+                           "message": "Analytics tables updated", "completed": true}),
+    );
+    let listed = serde_json::json!(skipped);
+    assert_eq!(
+        progress_of(&listed),
+        Some(Progress::Done("Analytics tables updated".to_string()))
+    );
+    assert_eq!(failed_steps(&listed), ["could not create index in_x"]);
+    assert!(finished_here(&serde_json::json!({"job": listed})));
 
     // An empty notifier is a job queued behind another one, which is not
     // the same thing as a job that has finished.
     assert_eq!(progress_of(&serde_json::json!([])), None);
     assert_eq!(progress_of(&serde_json::json!({})), None);
+}
+
+/// A run that landed is a success other than the one before it. An answer
+/// without the setting says nothing in either direction.
+#[test]
+fn a_recorded_success_that_did_not_move_is_no_new_success() {
+    let info = |at: &str| serde_json::json!({"lastAnalyticsTableSuccess": at});
+    let june = "2026-06-16T07:51:00.093";
+    assert_eq!(success_moved(june, &info(june), 0), Some(false));
+    assert_eq!(
+        success_moved(june, &info("2026-09-25T10:01:00.000"), 0),
+        Some(true)
+    );
+    assert_eq!(
+        success_moved("", &info("2026-09-25T10:01:00.000"), 0),
+        Some(true)
+    );
+    // DHIS2 sends the epoch when no run ever succeeded.
+    assert_eq!(
+        success_moved("", &info("1970-01-01T00:00:00.000"), 0),
+        Some(false)
+    );
+    assert_eq!(success_moved(june, &serde_json::json!({}), 0), None);
+    assert_eq!(success_moved(june, &serde_json::Value::Null, 0), None);
 }
 
 /// DHIS2 runs one analytics job at a time, so the one already going is
@@ -705,6 +754,15 @@ fn the_running_job_is_the_one_to_watch() {
         "b": [{"time": "2026-09-25T10:00:00.000", "message": "working"}],
     });
     assert_eq!(running_job(&two).as_deref(), Some("b"));
+
+    // A job that DHIS2 aborted on a failed step stays in the list with no
+    // `completed`, so a failed step means that the list cannot say.
+    let aborted = serde_json::json!({
+        "old": [{"time": "2026-09-25T09:00:00.000", "message": "Creating 5 indexes"},
+                {"time": "2026-09-25T09:00:01.000", "message": "no space", "level": "ERROR",
+                 "completed": false}],
+    });
+    assert_eq!(running_job(&aborted), None);
 
     // Nothing running, and nothing at all.
     let finished = serde_json::json!({
@@ -807,6 +865,9 @@ fn the_newest_version_the_instance_can_run_is_the_one_picked() {
     }];
     assert_eq!(pick_version(&capped, "2.42"), None);
     assert_eq!(pick_version(&capped, "2.41").unwrap().id, "capped");
+    // It covers every patch version of that release.
+    assert_eq!(pick_version(&capped, "2.41.9").unwrap().id, "capped");
+    assert_eq!(pick_version(&capped, "2.42.0"), None);
 }
 
 /// A bound the App Hub has not set arrives as `""`, which is not a bound.
@@ -964,33 +1025,38 @@ fn an_inherited_analytics_timestamp_is_not_evidence_of_analytics() {
     // The measured case: a freshly seeded Laos demo, reporting a last
     // success from the dump while `analytics_2024` did not exist at all.
     assert_eq!(
-        analytics_evidence("2026-06-16T07:51:00.093", false, true),
+        analytics_evidence("2026-06-16T07:51:00.093", false, Some(true)),
         AnalyticsEvidence::Unconfirmed
     );
     // The same deployment once a run has finished on it.
     assert_eq!(
-        analytics_evidence("2026-09-27T10:10:40.043", true, true),
+        analytics_evidence("2026-09-27T10:10:40.043", true, Some(true)),
         AnalyticsEvidence::RanHere
     );
     // A database DHIS2 migrated from empty has no dump to inherit from, so
     // what it records was recorded here.
     assert_eq!(
-        analytics_evidence("2026-09-27T10:10:40.043", false, false),
+        analytics_evidence("2026-09-27T10:10:40.043", false, Some(false)),
         AnalyticsEvidence::Recorded
+    );
+    // A database that chap-devops has no record of can have come from a dump.
+    assert_eq!(
+        analytics_evidence("2026-06-16T07:51:00.093", false, None),
+        AnalyticsEvidence::Unconfirmed
     );
     // Nothing recorded anywhere is the one unambiguous answer.
     assert_eq!(
-        analytics_evidence("", false, true),
+        analytics_evidence("", false, Some(true)),
         AnalyticsEvidence::Never
     );
     assert_eq!(
-        analytics_evidence("   ", false, false),
+        analytics_evidence("   ", false, Some(false)),
         AnalyticsEvidence::Never
     );
     // A run seen here outranks a missing record rather than contradicting
     // it: chap-devops watched it happen.
     assert_eq!(
-        analytics_evidence("", true, true),
+        analytics_evidence("", true, Some(true)),
         AnalyticsEvidence::RanHere
     );
 }
@@ -1008,7 +1074,7 @@ fn the_epoch_as_the_last_analytics_success_is_no_run() {
     );
     for seeded in [true, false] {
         assert_eq!(
-            analytics_evidence("1970-01-01T00:00:00.000", false, seeded),
+            analytics_evidence("1970-01-01T00:00:00.000", false, Some(seeded)),
             AnalyticsEvidence::Never
         );
     }
@@ -1393,6 +1459,17 @@ fn a_pinned_app_version_must_be_published_and_fit() {
     assert_eq!(
         err,
         "version 8.0.0 needs DHIS2 2.43 or newer, and this DHIS2 is 2.42.6"
+    );
+    // The bound that is not met is the one in the message.
+    let old = vec![HubVersion {
+        id: "c".into(),
+        version: "5.0.0".into(),
+        min_dhis_version: Some("2.38".into()),
+        max_dhis_version: Some("2.41".into()),
+    }];
+    assert_eq!(
+        exact_version(&old, "5.0.0", "2.42.6").unwrap_err(),
+        "version 5.0.0 needs DHIS2 2.41 or older, and this DHIS2 is 2.42.6"
     );
     let err = exact_version(&versions, "6.0.0", "2.42.6").unwrap_err();
     assert_eq!(

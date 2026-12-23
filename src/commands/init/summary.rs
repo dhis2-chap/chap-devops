@@ -111,7 +111,7 @@ pub(super) fn summary(
     }
     if components.s3.enabled {
         lines.info(match components.s3.port {
-            Some(port) => format!("S3: http://localhost:{port}"),
+            Some(port) => format!("S3: {}", components.host_url(port)),
             None => format!(
                 "S3: internal (http://s3:{} inside the deployment)",
                 crate::components::S3_CONTAINER_PORT
@@ -146,7 +146,7 @@ pub(super) fn summary(
                 false => format!("v{}", model.version),
             };
             let place = match model.host_port {
-                Some(port) => format!("on http://localhost:{port}"),
+                Some(port) => format!("on {}", components.host_url(port)),
                 None => format!("at {}", project.proxy_url(&model.service_id)),
             };
             lines.info(format!("enabled {id} {version} {place}"));
@@ -157,6 +157,20 @@ pub(super) fn summary(
                  network, and `chap-devops models expose ID` publishes one",
             );
         }
+    }
+    // Only when there is a port for anyone to connect to.
+    let published = components.chap_core.enabled
+        || crate::components::Component::ALL
+            .iter()
+            .any(|component| components.port_of(*component).is_some())
+        || project.state.models.values().any(|m| m.host_port.is_some());
+    if published {
+        super::bind::lines(
+            project.bind_address(),
+            components.chap_core.enabled,
+            project.state.auth.api_token,
+            lines,
+        );
     }
     if components.ogs.enabled && !components.s3.enabled {
         lines.hint(S3_OPTION_NOTE);

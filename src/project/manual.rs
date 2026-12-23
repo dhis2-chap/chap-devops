@@ -15,6 +15,21 @@ impl ManualModel {
     }
 }
 
+impl super::ProjectState {
+    /// The definition that the enabled model `id` runs from, or `None` for a
+    /// model that runs from the marketplace.
+    ///
+    /// The id alone does not say it: the marketplace can list an id after
+    /// `models add` took it. The version does, because the version of a model
+    /// that was added is its tag.
+    pub fn manual_definition(&self, id: &str) -> Option<&ManualModel> {
+        let enabled = self.models.get(id)?;
+        self.manual
+            .get(id)
+            .filter(|_| enabled.version == enabled.image_tag)
+    }
+}
+
 /// The manual model definitions of a deployment, keyed by id.
 pub type ManualModels = BTreeMap<String, ManualModel>;
 
@@ -119,7 +134,7 @@ impl ManualModel {
                 allow_free_additional: false,
             },
             channels: Channels {
-                stable: self.tag.clone(),
+                stable: Some(self.tag.clone()),
                 latest: self.tag.clone(),
             },
             versions: vec![Version {

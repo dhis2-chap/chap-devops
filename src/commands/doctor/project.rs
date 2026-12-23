@@ -3,7 +3,10 @@
 use super::*;
 
 /// The files a deployment directory holds, as `chap-devops init` writes them: the
-/// `.chap-devops/` state, `.env` and the compose files rendered from them.
+/// `.chap-devops/` state and the compose files rendered from it.
+///
+/// `.env` is not one of them: `init --no-env` writes none, and compose runs
+/// without it. The `.env` line says that there is none to read.
 ///
 /// The base stack is only one of them when chap-core is a component of this
 /// deployment: `--without chap-core` renders neither `compose.yml` nor the
@@ -15,8 +18,7 @@ use super::*;
 /// files are the operator's rather than rendered, and the `components` line
 /// already judges each of them with the one thing to do about it - `chap-devops sync`
 /// scaffolds a missing `dhis2/dhis.conf`, and it says why DHIS2 will not start
-/// without it - so counting them here would report one fault on two lines and
-/// offer `chap-devops init --force` for a file `sync` writes on its own.
+/// without it - so counting them here would report one fault on two lines.
 /// [`files_verdict`] names the directories instead, so the count cannot be read
 /// as covering them.
 pub fn project_files(components: &Components) -> Vec<String> {
@@ -24,7 +26,6 @@ pub fn project_files(components: &Components) -> Vec<String> {
         format!("{CHAP_DEVOPS_DIR}/{PROJECT_FILE}"),
         format!("{CHAP_DEVOPS_DIR}/{MODELS_FILE}"),
         format!("{CHAP_DEVOPS_DIR}/{COMPONENTS_FILE}"),
-        ENV_FILE.to_string(),
     ];
     if components.chap_core.enabled {
         files.push(BASE_COMPOSE.to_string());
@@ -45,11 +46,15 @@ pub fn project_files(components: &Components) -> Vec<String> {
 /// `components` line right under it fails.
 ///
 /// The `fail` carries none of it, for the reason the one in `ogs_part` (`components.rs`) does not: the
-/// one thing to do is the fix, and a deployment missing its rendered files is
-/// told to render them again whatever else is also gone.
+/// one thing to do is the fix.
+///
+/// `way_back` is how to get a lost state file back, and it goes first: `sync`
+/// renders the compose files from the state, so it is the fix only for a
+/// deployment that still has its state.
 pub fn files_verdict(
     total: usize,
     missing: &[String],
+    way_back: Option<String>,
     elsewhere: &[&str],
 ) -> (Status, String, Option<String>) {
     if missing.is_empty() {
@@ -62,11 +67,9 @@ pub fn files_verdict(
     (
         Status::Fail,
         format!("missing {}", missing.join(", ")),
-        Some(
-            "run `chap-devops sync` to render the compose files again, or `chap-devops init --force` here \
-             to write the whole deployment"
-                .to_string(),
-        ),
+        Some(way_back.unwrap_or_else(|| {
+            "run `chap-devops sync` to render the compose files again".to_string()
+        })),
     )
 }
 
@@ -108,7 +111,12 @@ pub fn files_check(dir: &Path, components: &Components) -> Check {
     Check::from_verdict(
         "project-files",
         "deployment files",
-        files_verdict(wanted.len(), &missing, &elsewhere),
+        files_verdict(
+            wanted.len(),
+            &missing,
+            crate::project::lost_state(dir).map(|(.., way_back)| way_back),
+            &elsewhere,
+        ),
     )
 }
 
@@ -261,9 +269,8 @@ pub fn volume_verdict(
 
 /// What to do about the leftover volumes the check found.
 ///
-/// `down --volumes` is not among the answers on purpose: it only removes the
-/// volumes the compose files still declare, which is exactly the set these are
-/// not in.
+/// `down --volumes` is not among the answers on purpose: it also removes the
+/// data that is in use.
 const LEFTOVER_FIX: &str = "remove each with `chap-devops models disable <id> --purge` or `chap-devops components disable <name> \
      --purge`, or `docker volume rm <name>`; keep them to have the data back when the model or \
      component is enabled again";
@@ -392,7 +399,15 @@ fn file_created_at(path: &Path) -> Option<u64> {
 /// see, not a fault.
 pub fn env_verdict(body: Option<&str>) -> (Status, String, Option<String>) {
     let Some(body) = body else {
-        return (Status::Skip, "no .env to read".to_string(), None);
+        return (
+            Status::Skip,
+            "no .env to read".to_string(),
+            Some(
+                "if this deployment had one, restore it with `chap-devops backup restore ARCHIVE \
+                 --files-only`"
+                    .to_string(),
+            ),
+        );
     };
     let auth_on = auth::active_value(body, auth::API_TOKEN_ENV_VAR).is_some();
     let password = auth::active_value(body, "POSTGRES_PASSWORD");
@@ -443,14 +458,9 @@ pub fn env_check(body: Option<&str>) -> Check {
 ///
 /// More than one worker needs chap-core newer than v2.7.0: older versions give
 /// the workers the database connections of the gunicorn main process, and
-/// requests fail just after a start (CLIM-1808). The same release added
-/// `WEB_CONCURRENCY` to chap-core's own compose file (CLIM-1809), so the base
-/// `compose.yml` of the deployment tells the two apart without the network,
-/// for a moving tag such as `latest` too.
-pub fn api_workers_verdict(
-    env: Option<&str>,
-    base_compose: Option<&str>,
-) -> (Status, String, Option<String>) {
+/// requests fail just after a start (CLIM-1808). `supported` is what
+/// [`crate::commands::workers::supported`] says of this chap-core.
+pub fn api_workers_verdict(env: Option<&str>, supported: bool) -> (Status, String, Option<String>) {
     let value = env.and_then(|body| crate::dotenv::non_empty(body, API_WORKERS_ENV_VAR));
     let Some(value) = value else {
         return (
@@ -471,7 +481,6 @@ pub fn api_workers_verdict(
             );
         }
     };
-    let supported = base_compose.is_none_or(|text| text.contains("WEB_CONCURRENCY"));
     if workers == 1 || supported {
         return (Status::Ok, workers.to_string(), None);
     }
@@ -481,18 +490,18 @@ pub fn api_workers_verdict(
             "{workers}, but this chap-core is v2.7.0 or older, so the workers share database connections"
         ),
         Some(format!(
-            "set {API_WORKERS_ENV_VAR}=1 in `.env`, or move to a newer chap-core with \
-             `chap-devops update --chap-tag master`; then run `chap-devops up`"
+            "set {API_WORKERS_ENV_VAR}=1 in `.env`, or move to chap-core v2.8.0 or later with \
+             `chap-devops update`; then run `chap-devops up`"
         )),
     )
 }
 
 /// The API workers line.
-pub fn api_workers_check(env: Option<&str>, base_compose: Option<&str>) -> Check {
+pub fn api_workers_check(env: Option<&str>, supported: bool) -> Check {
     Check::from_verdict(
         "api-workers",
         "api workers",
-        api_workers_verdict(env, base_compose),
+        api_workers_verdict(env, supported),
     )
 }
 

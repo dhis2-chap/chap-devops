@@ -35,15 +35,15 @@ use crate::project::{
 };
 use crate::registry;
 use crate::selfupdate::{self, TARGET, VERSION};
-use crate::status::{ApiHealth, ComponentState, StatusReport};
+use crate::status::{ApiHealth, StatusReport};
 use serde::Serialize;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 mod components;
 mod deadline;
+mod health;
 mod images;
 mod machine;
 mod network;
@@ -54,6 +54,7 @@ mod test_support;
 
 pub use components::*;
 pub use deadline::*;
+pub use health::*;
 pub use images::*;
 pub use machine::*;
 pub use network::*;
@@ -74,9 +75,6 @@ pub const MANIFEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How long the `stack` check waits on chap-core's API.
 pub const STACK_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// How often a bounded child is asked whether it has finished.
-const POLL: Duration = Duration::from_millis(25);
 
 /// One gibibyte, the unit the disk thresholds are written in.
 pub const GB: u64 = 1024 * 1024 * 1024;
@@ -361,7 +359,7 @@ pub fn run(ctx: &Ctx, _args: &DoctorArgs) -> Result<()> {
         project: project.map(|project| project.dir),
     };
     if !ctx.out.json {
-        print!("{}", render(&report, &ctx.out));
+        crate::output::print_text(&render(&report, &ctx.out))?;
     }
     ctx.out.report(&report, |lines| closing(&report, lines))?;
     let code = exit_code(&report.summary);
@@ -404,7 +402,11 @@ fn collect(ctx: &Ctx, project: Option<&Project>) -> Vec<Check> {
         // Nothing to ask compose when there is no CLI to ask it through.
         let compose = have_cli.then(|| docker::compose_version().ok()).flatten();
         checks.push(compose_check(have_cli, compose));
-        checks.push(arch_check(std::env::consts::OS, std::env::consts::ARCH));
+        checks.push(arch_check(
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            &project.map(amd64_services).unwrap_or_default(),
+        ));
 
         let measured = disk_path(engine.root_dir.as_deref());
         checks.push(disk_check(&measured, free_bytes(&measured)));
@@ -493,20 +495,24 @@ fn project_checks(
     ];
     // Without chap-core there is no API to give workers to.
     if project.state.components.chap_core.enabled {
-        let base = std::fs::read_to_string(project.dir.join(BASE_COMPOSE)).ok();
-        checks.push(api_workers_check(env.as_deref(), base.as_deref()));
+        checks.push(api_workers_check(
+            env.as_deref(),
+            crate::commands::workers::supported(project),
+        ));
     }
     checks.extend(manual_checks(ctx, project));
 
     let claims = ports::claims(project);
     let busy = ports::busy_claims(&claims, &own, &ports::is_busy);
-    // A port to point the API at, found the way `chap-devops up` finds one.
-    let suggestion = busy
-        .iter()
-        .find(|claim| claim.service == API_SERVICE)
-        .and_then(|claim| {
-            ports::first_free(claim.port.saturating_add(1), u16::MAX, &ports::is_busy)
-        });
+    // A port to move a claim to, above its own: free on this machine, and not
+    // one that another service of this deployment wants.
+    let suggestion = |claim: &ports::PortClaim| {
+        if !busy.contains(claim) {
+            return None;
+        }
+        let taken = |port: u16| ports::is_busy(port) || claims.iter().any(|c| c.port == port);
+        ports::first_free(claim.port.saturating_add(1), u16::MAX, &taken)
+    };
     // Only the API port has two files that could have set it, so only it ever
     // has a note.
     let api_note = api_port_note(project);
@@ -514,7 +520,15 @@ fn project_checks(
         let note = (claim.service == API_SERVICE)
             .then_some(api_note.as_deref())
             .flatten();
-        checks.push(port_check(claim, &own, &ports::is_busy, suggestion, note));
+        let mut check = port_check(claim, &own, &ports::is_busy, suggestion(claim), note);
+        if let Some(line) = ports::shared_line(&claims, claim, &ports::is_busy) {
+            let detail = format!(
+                "{} is wanted by two services of this deployment",
+                claim.port
+            );
+            check = Check::fail(check.id, check.name, detail, line);
+        }
+        checks.push(check);
     }
 
     // The chap-core release feed says nothing about a deployment that does not
@@ -536,11 +550,11 @@ fn project_checks(
             running_build.as_deref(),
         ));
     }
-    checks.extend(image_checks(project, probed, have_cli));
+    checks.extend(image_checks(project, probed, have_cli, daemon));
     checks.extend(registry_pin_checks(ctx, project, &catalogue));
     checks.extend(user_checks(project, daemon));
     checks.push(match daemon {
-        true => stack_check(project, containers.as_deref(), &running),
+        true => stack_check(project, containers.as_deref()),
         false => no_daemon("health"),
     });
     checks

@@ -27,12 +27,7 @@ pub fn apps(ctx: &Ctx, args: &Dhis2AppsArgs) -> Result<()> {
         record: None,
         configured: None,
     };
-    ctx.out
-        .report(&report, |lines| report_summary(&report, lines))?;
-    match failed {
-        Some(why) => Err(anyhow::anyhow!(why)),
-        None => Ok(()),
-    }
+    report_then_fail(ctx, &report, failed.map(anyhow::Error::msg))
 }
 
 /// Install both apps, taking each one as far as it goes.

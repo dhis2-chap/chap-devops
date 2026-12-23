@@ -79,6 +79,16 @@ pub(crate) fn fresh_chap_core_server() -> u16 {
     serve_chap_core(false, false, true)
 }
 
+/// [`fresh_chap_core_server`] where [`HOST_RUN_MODEL`] is registered at `url`.
+#[cfg(unix)]
+pub(crate) fn host_model_chap_core_server(url: &str) -> u16 {
+    serve(Recorded {
+        fresh: true,
+        host_model_url: Some(url.to_string()),
+        ..Recorded::default()
+    })
+}
+
 /// [`fresh_chap_core_server`] that refuses the configured model `name`
 /// once, with a 422, the way chap-core refuses a configuration it cannot
 /// store.
@@ -86,6 +96,25 @@ pub(crate) fn refusing_chap_core_server(name: &str) -> u16 {
     serve(Recorded {
         fresh: true,
         refuse_config: Some(name.to_string()),
+        ..Recorded::default()
+    })
+}
+
+/// [`chap_core_server`] whose backtest has `metrics` as its
+/// `aggregateMetrics`, and whose job does not say which row it wrote when
+/// `names_no_row` is set.
+pub(crate) fn scoring_chap_core_server(metrics: &'static str, names_no_row: bool) -> u16 {
+    serve(Recorded {
+        metrics: Some(metrics),
+        names_no_row,
+        ..Recorded::default()
+    })
+}
+
+/// [`chap_core_server`] that imports no org unit of a dataset.
+pub(crate) fn importing_nothing_chap_core_server() -> u16 {
+    serve(Recorded {
+        imports_nothing: true,
         ..Recorded::default()
     })
 }
@@ -134,8 +163,22 @@ fn serve_chap_core(protected: bool, unreachable: bool, fresh: bool) -> u16 {
     })
 }
 
+/// What a test answers itself: the status and the JSON body for a method, a
+/// path with its query and a request body, or `None` for the stand-in's own
+/// answer.
+pub(crate) type Hook = Box<dyn FnMut(&str, &str, &str) -> Option<(u16, String)> + Send>;
+
+/// [`chap_core_server`] that asks `hook` first.
+pub(crate) fn answering_chap_core_server(hook: Hook) -> u16 {
+    serve_with(Recorded::default(), hook)
+}
+
 /// Serve the stand-in, starting from `recorded`.
 fn serve(recorded: Recorded) -> u16 {
+    serve_with(recorded, Box::new(|_, _, _| None))
+}
+
+fn serve_with(recorded: Recorded, mut hook: Hook) -> u16 {
     use std::io::Write;
 
     let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a free port");
@@ -169,7 +212,10 @@ fn serve(recorded: Recorded) -> u16 {
                     "application/json",
                     r#"{"detail":"Missing or invalid API token"}"#.to_string(),
                 ),
-                false => chap_core_route(&method, &path, authed, &body, &mut recorded),
+                false => match hook(&method, &path, &body) {
+                    Some((status, body)) => (status, "application/json", body),
+                    None => chap_core_route(&method, &path, authed, &body, &mut recorded),
+                },
             };
             let reason = match status {
                 200 => "OK",
@@ -177,6 +223,7 @@ fn serve(recorded: Recorded) -> u16 {
                 401 => "Unauthorized",
                 409 => "Conflict",
                 422 => "Unprocessable Entity",
+                500 => "Internal Server Error",
                 502 => "Bad Gateway",
                 _ => "Not Found",
             };
@@ -232,7 +279,7 @@ pub(crate) const TEST_ARTIFACT: &str = "01M3A4TSB9WZ8V5XN0A4F4Y1M6";
 /// `GET /v1/crud/backtests/7`, cut to the fields `models test` and `bench
 /// --write` read. Its 3 org units, 2 splits and 3 periods make the
 /// [`BACKTEST_FORECASTS`] forecasts.
-pub(crate) const BACKTEST_ROW: &str = r#"{"id":7,"datasetId":41,"modelId":"chapkit-ewars-model",
+pub(crate) const BACKTEST_ROW: &str = r#"{"id":7,"datasetId":41,"specificationId":2,"modelId":"chapkit-ewars-model",
   "orgUnits":["loc1","loc2","loc3"],"splitPeriods":["202401","202402"],"nPeriods":3,
   "aggregateMetrics":{"ratio_above_truth":0.45,"crps":20.04,"mae":28.96,"rmse":34.88,
   "mape":12.98,"coverage_10_90":0.6}}"#;
@@ -326,7 +373,7 @@ pub(crate) fn backtest_service(model_id: &Json, recorded: &Recorded) -> String {
 pub(crate) const HOST_RUN_MODEL: &str = "my-host-model";
 
 /// `GET /v2/services`: the three stand-in models and one from outside.
-fn service_list() -> String {
+fn service_list(host_model_url: Option<&str>) -> String {
     let entries: Vec<String> = [
         PASSING_MODEL,
         FAILING_MODEL,
@@ -342,8 +389,12 @@ fn service_list() -> String {
             true => r#","git_revision":null"#,
             false => r#","git_revision":"0123456789abcdef""#,
         };
+        let url = match host_model_url {
+            Some(url) if *id == HOST_RUN_MODEL => url.to_string(),
+            _ => format!("http://{id}:8000"),
+        };
         format!(
-            r#"{{"id":"{id}","url":"http://{id}:8000","info":{{"id":"{id}","version":"1.0.1"{revision}}},
+            r#"{{"id":"{id}","url":"{url}","info":{{"id":"{id}","version":"1.0.1"{revision}}},
                    "last_ping_at":"2026-09-24T16:00:00Z","expires_at":"2026-09-24T16:05:00Z"}}"#
         )
     })
@@ -533,6 +584,10 @@ pub(crate) fn analytics_route(
                 .unwrap_or(0);
             let service = dataset_service(&name);
             recorded.datasets.push(name);
+            let imported = match recorded.imports_nothing {
+                true => 0,
+                false => imported,
+            };
             Some((
                 200,
                 json,
@@ -618,8 +673,24 @@ pub(crate) fn analytics_route(
             Some((200, json, r#"{"message":"deleted"}"#.to_string()))
         }
         ("GET", "/v1/crud/configured-models") => Some((200, json, configured_models_payload())),
+        // One setup of the failing model, and one of a version that is gone.
+        ("GET", "/v1/crud/prediction-setups") => Some((
+            200,
+            json,
+            serde_json::json!([
+                {"id": 1, "name": "live", "configuredModel": {"id": 15}},
+                {"id": 2, "name": "gone", "configuredModel": {"id": 9999}},
+            ])
+            .to_string(),
+        )),
         ("GET", _) if route == format!("/v1/crud/backtests/{TEST_BACKTEST}") => {
-            Some((200, json, BACKTEST_ROW.to_string()))
+            let row = match recorded.metrics {
+                Some(metrics) => {
+                    format!(r#"{{"id":{TEST_BACKTEST},"aggregateMetrics":{metrics}}}"#)
+                }
+                None => BACKTEST_ROW.to_string(),
+            };
+            Some((200, json, row))
         }
         ("GET", _) if route == format!("/v1/crud/datasets/{TEST_DATASET}") => {
             Some((200, json, format!(r#"{{"id":{TEST_DATASET}}}"#)))
@@ -701,6 +772,15 @@ pub(crate) struct Recorded {
     /// Whether this is [`fresh_chap_core_server`]: chap-core 2.4, which has
     /// only the configured models a client posted.
     pub(crate) fresh: bool,
+    /// The `aggregateMetrics` of the backtest, in place of the scores of
+    /// [`BACKTEST_ROW`].
+    pub(crate) metrics: Option<&'static str>,
+    /// Whether `make-dataset` reports no imported org unit.
+    pub(crate) imports_nothing: bool,
+    /// Whether a finished backtest job gives no row id.
+    pub(crate) names_no_row: bool,
+    /// The address [`HOST_RUN_MODEL`] is registered at, when a test sets one.
+    pub(crate) host_model_url: Option<String>,
     /// The service of every template stored from a service.
     pub(crate) templates: Vec<String>,
     /// Every template retire, with its query.
@@ -750,7 +830,7 @@ pub(crate) fn chap_core_route(
         return (200, json, system_info(recorded.protected));
     }
     if route == "/v2/services" && method == "GET" {
-        return (200, json, service_list());
+        return (200, json, service_list(recorded.host_model_url.as_deref()));
     }
     if let Some(answer) = services_route(method, route, recorded) {
         return answer;
@@ -846,6 +926,9 @@ pub(crate) fn chap_core_route(
                 json,
                 serde_json::to_string(JOB_LOG).expect("a JSON string"),
             ),
+            ("GET", "database_result") if id.starts_with("bt-") && recorded.names_no_row => {
+                (200, json, "{}".to_string())
+            }
             ("GET", "database_result") if status == "SUCCESS" => {
                 let row = if id.starts_with("ds-") {
                     TEST_DATASET

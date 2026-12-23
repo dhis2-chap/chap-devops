@@ -13,16 +13,19 @@ chap-devops status                 # chap-core, ogs and s3 lines, then the model
 The first `chap-devops up` pulls the images that are not on the machine yet: the
 chap-core images, the model image and the OGS image. The OGS image alone is
 about 3 GB on disk. With the chap-core and model images already present, the
-first `chap-devops up` took about a minute in one test run. It ends with one line:
+first `chap-devops up` took about a minute in one test run. It ends with these lines:
 
 ```text
 started chap, chapkit-simple-multistep-model, ogs, postgres, redis, s3, worker
+  chap-core  http://localhost:8700/docs
+  ogs        http://localhost:8790
+when the models are registered, run `chap-devops models configs sync` to give chap-core configured models; `chap-devops up --wait` does this itself
 ```
 
 `chap-devops status` then shows this:
 
 ```text
-chap-core   up   http://localhost:8700   2.4.0   auth: off
+chap-core   up   http://localhost:8700   2.9.0   auth: off
 ogs         up   http://localhost:8790   0 datasets   32.0 KB data
 s3          up   internal
 

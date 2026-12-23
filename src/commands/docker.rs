@@ -9,6 +9,7 @@
 mod args;
 mod down;
 mod fresh;
+pub(crate) mod half_built;
 mod preflight;
 mod previous;
 mod removal;
@@ -16,7 +17,9 @@ mod report;
 mod up;
 pub(crate) mod wait;
 
-pub use removal::{UNNAMEABLE_VOLUME, kept_volume_line, purge_volume, stop_and_remove};
+pub use removal::{
+    UNNAMEABLE_VOLUME, did_not_go, kept_volume_line, purge_volume, removal_notes, stop_and_remove,
+};
 
 use crate::cli::DockerCmd;
 use crate::commands::Ctx;
@@ -61,6 +64,12 @@ pub fn run(ctx: &Ctx, cmd: &DockerCmd) -> Result<()> {
             let (project, lock) = ctx.project_mut()?;
             (project, Some(lock))
         }
+        // Before anything is read: a backup or a restore that runs now has services
+        // stopped for their data, and can change the compose files.
+        DockerCmd::Restart(_) => {
+            let lock = crate::project::StateLock::acquire(&ctx.project()?.dir)?;
+            (ctx.project()?, Some(lock))
+        }
         _ => (ctx.project()?, None),
     };
     if let DockerCmd::Up(args) = cmd {
@@ -70,8 +79,10 @@ pub fn run(ctx: &Ctx, cmd: &DockerCmd) -> Result<()> {
         // Compose answers an empty file list with `no service selected` and a
         // failure, which says nothing about what to do; this does.
         if nothing_to_start(&project) {
-            let value = serde_json::json!({ "running": [], "started": [] });
-            return ctx.out.report(&value, |lines| {
+            let value = serde_json::json!({
+                "api_url": null, "running": [], "started": [], "models": [],
+            });
+            return ctx.out.report_ok(&value, |lines| {
                 lines.info(NOTHING_TO_START);
             });
         }
@@ -83,6 +94,12 @@ pub fn run(ctx: &Ctx, cmd: &DockerCmd) -> Result<()> {
         if !args.no_preflight {
             preflight(ctx, &project, args.replace)?;
         }
+        // Let go before compose runs, on purpose: a first `up` pulls images
+        // of several GB, and holding the lock through that would make every
+        // `models enable` on this deployment wait for minutes. The cost is a
+        // window: a command that changes the state now renders new files
+        // before compose reads them, and this run reports from the state it
+        // read. See "One change at a time" in docs/concepts.md.
         lock.take();
     }
     warn_about_old_compose();
@@ -103,10 +120,20 @@ pub fn run(ctx: &Ctx, cmd: &DockerCmd) -> Result<()> {
         Pre::Skip(code) => std::process::exit(code),
     };
 
+    let interrupted = match cmd {
+        DockerCmd::Down(args) => half_built::before_down(ctx, &project, args, &before)?,
+        _ => None,
+    };
+
+    let new_dhis2_db =
+        matches!(cmd, DockerCmd::Up(_) | DockerCmd::Restart(_)) && fresh::dhis2_db_is_new(&project);
+    if new_dhis2_db {
+        fresh::record_dhis2_db(&mut project, lock.is_some())?;
+    }
     if let DockerCmd::Up(args) = cmd
         && !args.pull
     {
-        fresh::pull_first(ctx, &project, &before);
+        fresh::pull_first(ctx, &project, &before, new_dhis2_db);
     }
 
     // A config file edited under a running service is the one change compose
@@ -156,6 +183,9 @@ pub fn run(ctx: &Ctx, cmd: &DockerCmd) -> Result<()> {
     } else {
         docker::run_compose(&project, &args)?
     };
+    if matches!(cmd, DockerCmd::Restart(_)) {
+        lock.take();
+    }
     if code != 0 {
         return Err(docker_failed(code, unasked));
     }
@@ -164,7 +194,7 @@ pub fn run(ctx: &Ctx, cmd: &DockerCmd) -> Result<()> {
         // there is nothing left running to summarise.
         DockerCmd::Up(args) if args.attach => Ok(()),
         DockerCmd::Up(args) => finish_up(ctx, &mut project, &before, args.wait, args.timeout),
-        _ => report_what_changed(ctx, &mut project, cmd, &before, &volumes),
+        _ => report_what_changed(ctx, &mut project, cmd, &before, &volumes, interrupted),
     }
 }
 
@@ -234,9 +264,12 @@ fn resume_paused(ctx: &Ctx, project: &Project) {
     );
     let names = paused.join(" ");
     let mut unpause = vec!["unpause".to_string()];
-    unpause.extend(paused);
+    unpause.extend(paused.iter().cloned());
     let failed = match docker::compose_output(project, &unpause) {
-        Ok((0, _, _)) => return,
+        Ok((0, _, _)) => {
+            crate::commands::backup::wait_after_resume(project, &paused);
+            return;
+        }
         Ok((code, _, stderr)) => format!("exit {code}: {}", crate::backup::first_line(&stderr)),
         Err(err) => format!("{err:#}"),
     };
@@ -291,6 +324,16 @@ fn docker_failed(code: i32, unasked: Option<docker::QueryFailure>) -> anyhow::Er
     }
 }
 
+/// End a wrapper that has nothing to act on: a line and exit code 1, or the one
+/// error document of `--json`.
+fn nothing_to_do(ctx: &Ctx, message: &str) -> Result<Pre> {
+    if ctx.out.json {
+        return Err(anyhow::anyhow!("{message}"));
+    }
+    note(ctx, message);
+    Ok(Pre::Skip(1))
+}
+
 /// Ask docker what there is before running the wrapper, and answer for it
 /// when the command it would run has nothing to print.
 ///
@@ -308,8 +351,7 @@ fn prepare(ctx: &Ctx, project: &Project, cmd: &DockerCmd) -> Result<Pre> {
                 Err(why) => return Ok(Pre::run_blind(why)),
             };
             if containers.is_empty() {
-                note(ctx, &nothing_running(&ctx.out));
-                return Ok(Pre::Skip(1));
+                return nothing_to_do(ctx, &nothing_running(&ctx.out));
             }
             reject_unknown_services(project, &args.services)?;
             // A service that has never started has no log, and compose then
@@ -317,10 +359,11 @@ fn prepare(ctx: &Ctx, project: &Project, cmd: &DockerCmd) -> Result<Pre> {
             // that was named has a log to print.
             let absent = absent_services(&args.services, &containers);
             if !absent.is_empty() {
-                note(ctx, &ctx.out.backticks(&no_container_message(&absent)));
+                let message = ctx.out.backticks(&no_container_message(&absent));
                 if absent.len() == args.services.len() {
-                    return Ok(Pre::Skip(1));
+                    return nothing_to_do(ctx, &message);
                 }
+                note(ctx, &message);
             }
             Ok(Pre::run(Vec::new()))
         }
@@ -332,8 +375,7 @@ fn prepare(ctx: &Ctx, project: &Project, cmd: &DockerCmd) -> Result<Pre> {
                 Err(why) => return Ok(Pre::run_blind(why)),
             };
             if before.is_empty() {
-                note(ctx, &not_running(&ctx.out));
-                return Ok(Pre::Skip(1));
+                return nothing_to_do(ctx, &not_running(&ctx.out));
             }
             reject_unknown_services(project, &args.services)?;
             Ok(Pre::run(before))
@@ -343,7 +385,7 @@ fn prepare(ctx: &Ctx, project: &Project, cmd: &DockerCmd) -> Result<Pre> {
                 note(ctx, &nothing_running(&ctx.out));
                 // A parser asked for a list of containers; there are none.
                 if ctx.out.json {
-                    println!("[]");
+                    crate::output::print_line("[]");
                 }
                 // Nothing is wrong with a stack that is not running: `ps` on
                 // an empty project is a question answered, not a failure.
@@ -460,7 +502,7 @@ pub(super) fn note(ctx: &Ctx, line: &str) {
     if ctx.out.json {
         eprintln!("{line}");
     } else {
-        println!("{line}");
+        crate::output::print_line(line);
     }
 }
 

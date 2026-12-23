@@ -39,7 +39,8 @@ the two halves of the work it does:
   `up`, `update`, `backup`, `status`, `doctor`).
 - **Development:** it makes and tests model projects, and runs the chap and
   chapkit CLIs with no Python or R on the machine (`models new`,
-  `models test`, `chap`, `chapkit`).
+  `models test`, `chap`, `chapkit`). With uv, it runs a model from its checkout
+  (`models dev`).
 
 The command has a short form: `cdx` is the same command as `chap-devops`. The install
 script puts it next to `chap-devops`.
@@ -56,8 +57,8 @@ chap-devops init mychap --models chapkit_simple_multistep_model   # writes the d
 cd mychap
 chap-devops up                             # sync the compose files, docker compose up -d
 chap-devops status                         # chap-core health and registered models
-chap-devops ui                             # browse the marketplace, toggle models
-chap-devops up                             # apply what the browser changed
+chap-devops models                         # select models and components, then save
+chap-devops up                             # start the deployment as it is saved now
 chap-devops update                         # move the pins to what upstream publishes now
 chap-devops restart                        # apply them to the services that are running
 ```
@@ -73,6 +74,8 @@ A new model:
 
 ```sh
 chap-devops models new my-model            # a model project, from a template
+cd mychap                                  # models dev runs from a deployment
+chap-devops models dev ../my-model         # run it from its folder with uv, with no image
 ```
 
 After `init`, `chap-devops` is two things at once: a thin wrapper around

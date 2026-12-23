@@ -1,3 +1,4 @@
+use super::cleanup::deleted_line;
 use super::measure::*;
 use super::plan::*;
 use super::write::*;
@@ -221,13 +222,31 @@ fn an_older_chap_core_gets_only_the_requests_its_version_has() {
 
 #[test]
 fn a_page_without_what_it_needs_is_left_out_with_the_reason() {
+    // The specification is there by its id, and the request for it failed.
+    let mut f = facts(None);
+    f.specification = None;
+    f.backtest.as_mut().expect("a backtest").specification_id = Some(2);
+    assert_eq!(
+        missing(BenchPage::Benchmark, &f),
+        Some("chap-core did not give the backtest specification")
+    );
+    f.backtest.as_mut().expect("a backtest").specification_id = None;
+    assert_eq!(
+        missing(BenchPage::Benchmark, &f),
+        Some("the backtest has no backtest specification")
+    );
+    f.backtest = None;
+    for page in [BenchPage::Benchmark, BenchPage::Dataset] {
+        assert_eq!(missing(page, &f), Some("there is no backtest"), "{page:?}");
+    }
+
     let mut f = facts(None);
     f.prediction = None;
     f.specification = None;
     f.backtest.as_mut().expect("a backtest").dataset_id = None;
     assert_eq!(
         missing(BenchPage::Prediction, &f),
-        Some("there is no prediction")
+        Some("chap-core gave no prediction")
     );
     assert!(missing(BenchPage::Benchmark, &f).is_some());
     assert_eq!(
@@ -347,9 +366,9 @@ fn a_backtest_fails_on_missing_or_wrong_forecasts_or_no_metrics() {
 }
 
 #[test]
-fn the_cleanup_line_counts_each_backtest_once() {
+fn the_cleanup_line_says_what_it_deleted() {
     assert_eq!(
-        deleted_line(Some(3), &[7, 7, 8]),
+        deleted_line(Some(3), &[7, 8]),
         "deleted dataset 3 and the 2 backtests the run made; --keep keeps them"
     );
     assert_eq!(
@@ -378,4 +397,21 @@ fn a_prediction_has_one_forecast_for_each_org_unit_and_period() {
     assert_eq!(check(Some(5), None), None);
 }
 
+#[test]
+fn an_org_unit_with_a_space_or_an_ampersand_stays_one_value_of_the_query() {
+    let mut f = facts(None);
+    f.prediction.as_mut().expect("a prediction").org_units =
+        vec!["Vientiane Capital".to_string(), "A&B".to_string()];
+    let routes = routes(&f, &[BenchPage::Prediction]);
+    let cases = find(&routes, BenchPage::Prediction, "actualCases 2 org units").expect("cases");
+    assert!(
+        cases
+            .path
+            .starts_with("/v1/analytics/actualCases/4?orgUnits=Vientiane%20Capital&orgUnits=A%26B"),
+        "{}",
+        cases.path
+    );
+}
+
+mod cleanup;
 mod series;

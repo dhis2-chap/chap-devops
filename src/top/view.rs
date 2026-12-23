@@ -1,378 +1,427 @@
-//! The state of the `chap-devops top` screen and how it is drawn.
+//! How the `chap-devops top` screen is drawn, with the panes, the key bar and
+//! the dialogs of the terminal UI ([`crate::tui::ui`]).
 
-use super::data::{Node, Service};
+mod columns;
+
+use super::app::{App, Entry, Logs, Mode};
+use super::data::{NOT_CREATED, Node, Service};
+use super::keys;
+use crate::output::Level;
 use crate::tui::theme::Theme;
+use crate::tui::ui::{
+    draw_dialog, draw_help, draw_rule, fit, fit_soft, keybar, note_lines, pane, plural, split_body,
+    title_line, truncate, width_of, wrap,
+};
+use columns::{Columns, GAP, columns, id_of, short_memory};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Paragraph, Row, Table, TableState, Wrap};
-use std::collections::BTreeSet;
-use std::path::PathBuf;
+use ratatui::widgets::{List, ListItem, ListState, Paragraph};
 
-/// One line of the tree.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Entry {
-    Node(usize),
-    Service(usize, usize),
-}
-
-/// A pane of log lines under the tree.
-#[derive(Debug, Clone, Default)]
-pub struct Logs {
-    pub title: String,
-    pub lines: Vec<String>,
-}
-
-/// A stop the operator still has to confirm.
-#[derive(Debug, Clone)]
-pub struct Confirm {
-    pub dir: PathBuf,
-    pub id: String,
-    /// The deployment it is taken out of, as the tree names it.
-    pub deployment: String,
-}
-
-/// Everything the screen shows.
-#[derive(Debug, Default)]
-pub struct App {
-    pub nodes: Vec<Node>,
-    /// Folded deployments, by compose project name, so a fold survives a
-    /// refresh that reorders nothing.
-    pub folded: BTreeSet<String>,
-    pub selected: usize,
-    pub message: Option<String>,
-    pub confirm: Option<Confirm>,
-    pub logs: Option<Logs>,
-    /// When the shown snapshot was taken, as `HH:MM:SS`.
-    pub refreshed: String,
-    pub interval: u64,
-    /// No snapshot has arrived yet.
-    pub loading: bool,
-}
-
-impl App {
-    /// The tree, flattened to the lines it draws.
-    pub fn entries(&self) -> Vec<Entry> {
-        let mut out = Vec::new();
-        for (n, node) in self.nodes.iter().enumerate() {
-            out.push(Entry::Node(n));
-            if !self.folded.contains(&node.project) {
-                out.extend((0..node.services.len()).map(|s| Entry::Service(n, s)));
-            }
-        }
-        out
-    }
-
-    /// Put a new snapshot in, keeping the cursor on the same line when it is
-    /// still there.
-    pub fn replace(&mut self, nodes: Vec<Node>, refreshed: String) {
-        let keep = self.selected_key();
-        self.nodes = nodes;
-        self.refreshed = refreshed;
-        self.loading = false;
-        let entries = self.entries();
-        self.selected = keep
-            .and_then(|key| entries.iter().position(|e| self.key_of(*e) == key))
-            .unwrap_or(self.selected)
-            .min(entries.len().saturating_sub(1));
-    }
-
-    fn key_of(&self, entry: Entry) -> (String, Option<String>) {
-        match entry {
-            Entry::Node(n) => (self.nodes[n].project.clone(), None),
-            Entry::Service(n, s) => (
-                self.nodes[n].project.clone(),
-                Some(self.nodes[n].services[s].service.clone()),
-            ),
-        }
-    }
-
-    fn selected_key(&self) -> Option<(String, Option<String>)> {
-        self.entries()
-            .get(self.selected)
-            .map(|entry| self.key_of(*entry))
-    }
-
-    pub fn selected_entry(&self) -> Option<Entry> {
-        self.entries().get(self.selected).copied()
-    }
-
-    pub fn selected_service(&self) -> Option<(&Node, &Service)> {
-        match self.selected_entry()? {
-            Entry::Service(n, s) => Some((&self.nodes[n], &self.nodes[n].services[s])),
-            Entry::Node(_) => None,
-        }
-    }
-
-    pub fn up(&mut self) {
-        self.selected = self.selected.saturating_sub(1);
-    }
-
-    pub fn down(&mut self) {
-        let last = self.entries().len().saturating_sub(1);
-        self.selected = (self.selected + 1).min(last);
-    }
-
-    /// Fold or unfold the deployment under the cursor, or the one the
-    /// service under it belongs to.
-    pub fn toggle(&mut self) {
-        let Some(entry) = self.selected_entry() else {
-            return;
-        };
-        let n = match entry {
-            Entry::Node(n) | Entry::Service(n, _) => n,
-        };
-        let project = self.nodes[n].project.clone();
-        if !self.folded.remove(&project) {
-            self.folded.insert(project);
-        }
-        self.selected = self
-            .entries()
-            .iter()
-            .position(|e| *e == Entry::Node(n))
-            .unwrap_or(0);
-    }
-}
+/// The most lines the strip under the tree takes.
+const STRIP_LINES: usize = 3;
 
 /// Draw the whole screen.
 pub fn draw(frame: &mut Frame, app: &App, theme: &Theme) {
-    let logs_height = if app.logs.is_some() {
-        Constraint::Percentage(40)
-    } else {
-        Constraint::Length(0)
-    };
-    let [head, body, logs, foot] = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Min(3),
-        logs_height,
-        Constraint::Length(1),
-    ])
-    .areas(frame.area());
-    frame.render_widget(header(app, theme), head);
-    draw_tree(frame, app, theme, body);
-    if let Some(pane) = &app.logs {
-        draw_logs(frame, pane, theme, logs);
+    let area = frame.area();
+    if area.width == 0 || area.height == 0 {
+        return;
     }
-    frame.render_widget(footer(app, theme), foot);
+    let foot = foot_lines(app, area, theme);
+    let [head, body, foot_area] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(1),
+        Constraint::Length(foot.len() as u16),
+    ])
+    .areas(area);
+    frame.render_widget(Paragraph::new(title(app, head.width.into(), theme)), head);
+
+    // The headings, a rule and the borders take four rows of the tree. The log
+    // gets what the tree has no use for, and at least half.
+    let tree_wants = (app.entries().len() + 4) as u16;
+    let log_height = match app.logs {
+        Some(_) => (body.height / 2).max(body.height.saturating_sub(tree_wants)),
+        None => 0,
+    };
+    let [tree, logs] =
+        Layout::vertical([Constraint::Min(1), Constraint::Length(log_height)]).areas(body);
+    draw_tree(frame, app, theme, tree);
+    if let Some(log) = &app.logs {
+        draw_logs(frame, app, log, theme, logs);
+    }
+    frame.render_widget(Paragraph::new(foot), foot_area);
+
+    match app.mode() {
+        Mode::Help => draw_help(frame, area, keys::help_entries(), theme),
+        Mode::Confirm => draw_stop_question(frame, area, app, theme),
+        Mode::Tree | Mode::Logs => {}
+    }
 }
 
-fn header<'a>(app: &App, theme: &Theme) -> Paragraph<'a> {
-    let deployments = app.nodes.len();
-    let running: usize = app.nodes.iter().map(Node::running).sum();
-    let services: usize = app.nodes.iter().map(|n| n.services.len()).sum();
-    let mut spans = vec![
-        Span::styled(" chap-devops top ", theme.accent_style()),
-        Span::raw(format!(
-            " {deployments} deployment{}  {running}/{services} running",
-            if deployments == 1 { "" } else { "s" }
-        )),
+/// `chap-devops · top` on the left, and on the right what runs and when
+/// docker was asked, as much of it as fits.
+fn title<'a>(app: &App, width: usize, theme: &Theme) -> Line<'a> {
+    let left = vec![
+        Span::styled("chap-devops", theme.accent_style()),
+        Span::styled(" · ", theme.dim_style()),
+        Span::styled("top", theme.label_style()),
     ];
     if app.loading {
-        spans.push(Span::styled("  asking docker ...", theme.dim_style()));
-    } else {
-        spans.push(Span::styled(
-            format!("  at {} (every {}s)", app.refreshed, app.interval),
+        let asking = vec![Span::styled("asking docker ...", theme.dim_style())];
+        return title_line(left, [asking], width);
+    }
+    // No answer at all yet: there is nothing to count.
+    if app.refreshed.is_empty() {
+        return title_line(left, [], width);
+    }
+    let deployments = app.nodes.len();
+    let running: usize = app.nodes.iter().map(Node::running).sum();
+    let expected: usize = app.nodes.iter().map(Node::expected).sum();
+    let counts = Span::styled(
+        format!(
+            "{deployments} deployment{} · {running}/{expected} running",
+            plural(deployments)
+        ),
+        theme.dim_style(),
+    );
+    let at = match &app.trouble {
+        Some(_) => Span::styled(format!("as of {}", app.refreshed), theme.warn_style()),
+        None => Span::styled(
+            format!("{}, every {} s", app.refreshed, app.interval),
             theme.dim_style(),
-        ));
-    }
-    Paragraph::new(Line::from(spans))
+        ),
+    };
+    let gap = Span::styled(" · ", theme.dim_style());
+    let rights = [vec![counts.clone(), gap, at], vec![counts]];
+    title_line(left, rights, width)
 }
 
-fn footer<'a>(app: &App, theme: &Theme) -> Paragraph<'a> {
-    if let Some(confirm) = &app.confirm {
-        return Paragraph::new(Line::from(vec![
-            // A stop takes the model out of the deployment, not only its
-            // container: `chap-devops up` does not bring it back.
-            Span::styled(
-                format!(
-                    " stop {} and take it out of {} (its data stays)? ",
-                    confirm.id, confirm.deployment
-                ),
-                theme.warn_style(),
-            ),
-            Span::styled("y", theme.accent_style()),
-            Span::raw(" yes  "),
-            Span::styled("n", theme.accent_style()),
-            Span::raw(" no"),
-        ]));
+/// The foot of the screen: why docker did not answer, while it does not, and
+/// under it the message of the last key, or the key bar.
+fn foot_lines<'a>(app: &App, area: Rect, theme: &Theme) -> Vec<Line<'a>> {
+    let note = |text: &str, style: Style| -> Vec<Line<'a>> {
+        note_lines(text, area)
+            .into_iter()
+            .map(|line| Line::styled(format!(" {line}"), style))
+            .collect()
+    };
+    let mut lines = match &app.trouble {
+        Some(why) => note(&format!("could not ask docker: {why}"), theme.warn_style()),
+        None => Vec::new(),
+    };
+    match &app.message {
+        Some(message) => {
+            let style = match message.level {
+                Level::Info => theme.ok_style(),
+                Level::Hint => theme.dim_style(),
+                Level::Warning => theme.warn_style(),
+            };
+            lines.extend(note(&message.text, style));
+        }
+        None => lines.push(Line::from(keybar(
+            &keys::keybar(app),
+            area.width.into(),
+            theme,
+        ))),
     }
-    if let Some(message) = &app.message {
-        return Paragraph::new(Span::styled(format!(" {message}"), theme.warn_style()));
-    }
-    let keys = [
-        ("j/k", "move"),
-        ("enter", "fold"),
-        ("l", "logs"),
-        ("s", "stop model"),
-        ("r", "refresh"),
-        ("q", "quit"),
-    ];
-    let mut spans = vec![Span::raw(" ")];
-    for (key, what) in keys {
-        spans.push(Span::styled(key, theme.accent_style()));
-        spans.push(Span::styled(format!(" {what}  "), theme.dim_style()));
-    }
-    Paragraph::new(Line::from(spans))
+    lines
 }
 
-/// The state cell's style: green when running and healthy, yellow while it
-/// starts, red when it stopped or never started.
+/// The state cell's style: green when running and healthy, yellow while it is
+/// on its way, red when it failed, and dim when it does not run and nothing
+/// is wrong.
 fn state_style(service: &Service, theme: &Theme) -> Style {
     match (service.state.as_str(), service.health.as_deref()) {
         ("running", Some("unhealthy")) => theme.bad_style(),
-        ("running", Some("starting")) => theme.warn_style(),
+        ("running", Some("starting")) | ("created" | "paused", _) => theme.warn_style(),
         ("running", _) => theme.ok_style(),
-        ("not running", _) => theme.dim_style(),
+        (NOT_CREATED, _) => theme.dim_style(),
+        ("exited", _)
+            if service
+                .exit_code
+                .is_some_and(|code| crate::docker::is_stop(code.into())) =>
+        {
+            theme.dim_style()
+        }
         _ => theme.bad_style(),
     }
 }
 
-fn state_text(service: &Service) -> String {
-    match &service.health {
-        Some(health) => format!("{} ({health})", service.state),
-        None => service.state.clone(),
-    }
-}
-
+/// The tree in its pane: the headings, a row for each deployment and service,
+/// and under a rule what the columns leave out of the row under the cursor.
 fn draw_tree(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
-    let entries = app.entries();
-    let rows: Vec<Row> = entries
-        .iter()
-        .map(|entry| match *entry {
-            Entry::Node(n) => {
-                let node = &app.nodes[n];
-                let marker = if app.folded.contains(&node.project) {
-                    "▸"
-                } else {
-                    "▾"
-                };
-                Row::new(vec![
-                    Line::from(vec![
-                        Span::styled(format!("{marker} "), theme.dim_style()),
-                        Span::styled(node.name.clone(), theme.label_style()),
-                        Span::styled(format!("  {}", node.kind.label()), theme.dim_style()),
-                    ]),
-                    Line::styled(
-                        format!("{}/{} running", node.running(), node.services.len()),
-                        theme.dim_style(),
-                    ),
-                    Line::raw(""),
-                    Line::raw(""),
-                    Line::styled(
-                        node.dir
-                            .as_ref()
-                            .map(|d| d.display().to_string())
-                            .unwrap_or_default(),
-                        theme.dim_style(),
-                    ),
-                ])
-            }
-            Entry::Service(n, s) => {
-                let node = &app.nodes[n];
-                let service = &node.services[s];
-                let branch = if s + 1 == node.services.len() {
-                    "  └─ "
-                } else {
-                    "  ├─ "
-                };
-                let name = match &service.model {
-                    Some(id) if *id != service.service => {
-                        format!("{} ({id})", service.service)
-                    }
-                    _ => service.service.clone(),
-                };
-                Row::new(vec![
-                    Line::from(vec![
-                        Span::styled(branch, theme.dim_style()),
-                        Span::raw(name),
-                    ]),
-                    Line::styled(state_text(service), state_style(service, theme)),
-                    Line::raw(service.cpu.clone().unwrap_or_default()),
-                    Line::raw(service.memory.clone().unwrap_or_default()),
-                    Line::raw(service.url.clone().unwrap_or_default()),
-                ])
-            }
-        })
-        .collect();
-    let empty = rows.is_empty() && !app.loading;
-    // As wide as the widest name, so the URLs get the rest of the line.
-    let names = app
-        .nodes
-        .iter()
-        .flat_map(|node| {
-            std::iter::once(node.name.len() + node.kind.label().len() + 4).chain(
-                node.services.iter().map(|s| {
-                    5 + s.service.len()
-                        + s.model
-                            .as_ref()
-                            .filter(|id| **id != s.service)
-                            .map_or(0, |id| id.len() + 3)
-                }),
-            )
-        })
-        .max()
-        .unwrap_or(20)
-        .max("DEPLOYMENT / SERVICE".len()) as u16;
-    let table = Table::new(
-        rows,
-        [
-            Constraint::Max(names + 1),
-            Constraint::Length(22),
-            Constraint::Length(8),
-            Constraint::Length(22),
-            Constraint::Fill(1),
-        ],
-    )
-    .header(
-        Row::new(vec![
-            "DEPLOYMENT / SERVICE",
-            "STATE",
-            "CPU",
-            "MEMORY",
-            "URL",
-        ])
-        .style(theme.column_style()),
-    )
-    .row_highlight_style(theme.selection_style())
-    .block(
-        Block::default()
-            .borders(Borders::ALL)
-            .border_style(theme.border_style(app.logs.is_none())),
-    );
-    let mut state = TableState::default().with_selected(Some(app.selected));
-    frame.render_stateful_widget(table, area, &mut state);
-    if empty {
-        let inner = area.inner(ratatui::layout::Margin::new(2, 2));
-        frame.render_widget(
-            Paragraph::new(
+    let block = pane(theme, "Deployments", app.mode() != Mode::Logs);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+    let width = usize::from(inner.width);
+    if app.nodes.is_empty() {
+        let text = match (app.loading, &app.trouble) {
+            (true, _) => "asking docker ...",
+            (false, Some(_)) => "docker did not answer, so there is nothing to show yet",
+            (false, None) => {
                 "no chap-devops deployment has a container on this machine; \
-                 `chap-devops run <model>` or `chap-devops up` starts one",
-            )
-            .style(theme.dim_style())
-            .wrap(Wrap { trim: true }),
-            inner,
-        );
+                 `chap-devops run <model>` or `chap-devops up` starts one"
+            }
+        };
+        let lines: Vec<Line> = wrap(text, width.saturating_sub(2))
+            .into_iter()
+            .map(|line| Line::styled(format!(" {line}"), theme.dim_style()))
+            .collect();
+        frame.render_widget(Paragraph::new(lines), inner);
+        return;
+    }
+
+    let entries = app.entries();
+    let columns = columns(&app.nodes, width);
+    let strip_of = |entry: &Entry| strip_lines(app, *entry, &columns, width - 1, theme);
+    // Room for the row that needs the most, so the list does not move with
+    // the cursor. An open log or a short terminal needs the room more.
+    let strip_height = match app.logs {
+        Some(_) => 0,
+        None => entries.iter().map(|e| strip_of(e).len()).max().unwrap_or(0),
+    };
+    let strip_height = (strip_height as u16).min(inner.height / 5);
+    let [head, rule_top, list, rule_bottom, strip] =
+        Layout::vertical(split_body(inner.height, strip_height).map(Constraint::Length))
+            .areas(inner);
+
+    frame.render_widget(
+        Paragraph::new(Line::styled(columns.headings(), theme.column_style())),
+        head,
+    );
+    draw_rule(frame, rule_top, theme);
+    let rows: Vec<ListItem> = entries
+        .iter()
+        .map(|entry| ListItem::new(row(app, *entry, &columns, theme)))
+        .collect();
+    let mut state = ListState::default().with_selected(Some(app.selected));
+    frame.render_stateful_widget(
+        List::new(rows).highlight_style(theme.selection_style()),
+        list,
+        &mut state,
+    );
+    draw_rule(frame, rule_bottom, theme);
+    if let Some(entry) = app.selected_entry() {
+        frame.render_widget(Paragraph::new(strip_of(&entry)), strip);
     }
 }
 
-fn draw_logs(frame: &mut Frame, pane: &Logs, theme: &Theme, area: Rect) {
-    let height = area.height.saturating_sub(2) as usize;
-    let start = pane.lines.len().saturating_sub(height);
-    let text: Vec<Line> = pane.lines[start..]
-        .iter()
-        .map(|l| Line::raw(l.clone()))
-        .collect();
-    frame.render_widget(
-        Paragraph::new(text).block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_style(theme.border_style(true))
-                .title(Span::styled(
-                    format!(" {} (l or esc closes) ", pane.title),
-                    theme.pane_title_style(true),
-                )),
-        ),
-        area,
+/// One line of the tree.
+fn row<'a>(app: &App, entry: Entry, columns: &Columns, theme: &Theme) -> Line<'a> {
+    let (mut spans, cells) = match entry {
+        Entry::Node(n) => node_cells(app, &app.nodes[n], columns, theme),
+        Entry::Service(n, s) => {
+            let node = &app.nodes[n];
+            let last = s + 1 == node.services.len();
+            service_cells(app, node, &node.services[s], last, columns, theme)
+        }
+    };
+    truncate(&mut spans, columns.name);
+    let pad = columns.name - width_of(&spans);
+    spans.push(Span::raw(" ".repeat(pad)));
+    let widths = [columns.state, columns.cpu, columns.memory, columns.url];
+    for ((text, style), width) in cells.into_iter().zip(widths) {
+        if width > 0 {
+            spans.push(Span::raw(GAP));
+            spans.push(Span::styled(fit(&text, width), style));
+        }
+    }
+    Line::from(spans)
+}
+
+/// The name of a row, and its state, CPU, memory and address.
+type Cells<'a> = (Vec<Span<'a>>, [(String, Style); 4]);
+
+fn node_cells<'a>(app: &App, node: &Node, columns: &Columns, theme: &Theme) -> Cells<'a> {
+    let marker = match app.folded.contains(&node.project) {
+        true => "▸",
+        false => "▾",
+    };
+    let name = vec![
+        Span::styled(format!(" {marker} "), theme.dim_style()),
+        Span::styled(node.name.clone(), theme.label_style()),
+        Span::styled(format!("  {}", node.kind.label()), theme.dim_style()),
+    ];
+    // A directory cut in the middle of a name is no directory; the strip has
+    // the whole of it.
+    let dir = Some(directory(node)).filter(|dir| dir.chars().count() <= columns.url);
+    let cells = [
+        (node.count(), theme.dim_style()),
+        Default::default(),
+        Default::default(),
+        (dir.unwrap_or_default(), theme.dim_style()),
+    ];
+    (name, cells)
+}
+
+fn service_cells<'a>(
+    app: &App,
+    node: &Node,
+    service: &Service,
+    last: bool,
+    columns: &Columns,
+    theme: &Theme,
+) -> Cells<'a> {
+    let branch = match last {
+        true => " └─ ",
+        false => " ├─ ",
+    };
+    let name_style = match service.is_done() || service.state == NOT_CREATED {
+        true => theme.dim_style(),
+        false => Style::default(),
+    };
+    let mut name = vec![
+        Span::styled(branch, theme.dim_style()),
+        Span::styled(service.service.clone(), name_style),
+    ];
+    if let Some(id) = id_of(service).filter(|_| columns.ids) {
+        name.push(Span::styled(format!(" ({id})"), theme.dim_style()));
+    }
+    let state = match app.is_stopping(node, service) {
+        true => ("stopping".to_string(), theme.warn_style()),
+        false => (service.state_text(), state_style(service, theme)),
+    };
+    let memory = service.memory.as_deref().unwrap_or_default();
+    let memory = match columns.full_memory {
+        true => memory,
+        false => short_memory(memory),
+    };
+    // Only a service that runs can answer at its address.
+    let url_style = match service.state == "running" {
+        true => theme.accent_style(),
+        false => theme.dim_style(),
+    };
+    let cells = [
+        state,
+        (service.cpu.clone().unwrap_or_default(), Style::default()),
+        (memory.to_string(), Style::default()),
+        (service.url.clone().unwrap_or_default(), url_style),
+    ];
+    (name, cells)
+}
+
+fn directory(node: &Node) -> String {
+    node.dir
+        .as_ref()
+        .map(|d| d.display().to_string())
+        .unwrap_or_default()
+}
+
+/// What the columns leave out of one row, after its name: nothing on a wide
+/// terminal; the address, the numbers and the model id on a narrow one.
+fn strip_lines<'a>(
+    app: &App,
+    entry: Entry,
+    columns: &Columns,
+    width: usize,
+    theme: &Theme,
+) -> Vec<Line<'a>> {
+    let cut = |text: &str, column: usize| text.chars().count() > column;
+    let mut items: Vec<(String, Style)> = Vec::new();
+    let name = match entry {
+        Entry::Node(n) => {
+            let node = &app.nodes[n];
+            let dir = directory(node);
+            if cut(&dir, columns.url) {
+                items.push((dir, theme.dim_style()));
+            }
+            &node.name
+        }
+        Entry::Service(n, s) => {
+            let service = &app.nodes[n].services[s];
+            let state = service.state_text();
+            if cut(&state, columns.state) {
+                items.push((state, state_style(service, theme)));
+            }
+            if let Some(url) = service.url.as_ref().filter(|u| cut(u, columns.url)) {
+                items.push((url.clone(), Style::default()));
+            }
+            if let Some(cpu) = service.cpu.as_ref().filter(|_| columns.cpu == 0) {
+                items.push((format!("{cpu} CPU"), Style::default()));
+            }
+            if let Some(memory) = service.memory.as_ref().filter(|_| !columns.full_memory) {
+                items.push((memory.clone(), Style::default()));
+            }
+            if let Some(id) = id_of(service).filter(|_| !columns.ids) {
+                items.push((id.to_string(), theme.dim_style()));
+            }
+            &service.service
+        }
+    };
+    if items.is_empty() {
+        return Vec::new();
+    }
+    items.insert(0, (name.clone(), theme.accent_style()));
+
+    // Whole items: one that does not fit beside the others starts a line.
+    let mut lines: Vec<Vec<Span>> = Vec::new();
+    for (text, style) in items {
+        let item = Span::styled(fit_soft(&text, width.saturating_sub(1)), style);
+        let wide = item.content.chars().count();
+        match lines.last_mut() {
+            Some(line) if width_of(line) + GAP.len() + wide <= width => {
+                line.extend([Span::raw(GAP), item]);
+            }
+            _ => lines.push(vec![Span::raw(" "), item]),
+        }
+    }
+    lines.truncate(STRIP_LINES);
+    lines.into_iter().map(Line::from).collect()
+}
+
+/// The log pane: the rows of the log that end `below` rows before its end.
+fn draw_logs(frame: &mut Frame, app: &App, logs: &Logs, theme: &Theme, area: Rect) {
+    let focused = app.mode() == Mode::Logs;
+    let below = match logs.below {
+        0 => String::new(),
+        n => format!(" {n} more below "),
+    };
+    let title = match &logs.of {
+        Some(of) => format!("Log of {} in {}", of.service, of.deployment),
+        None => "Log".to_string(),
+    };
+    let room = usize::from(area.width).saturating_sub(below.len() + 5);
+    let block = pane(theme, &fit_soft(&title, room), focused)
+        .title(Line::styled(below, theme.warn_style()).right_aligned());
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    let (width, height) = (usize::from(inner.width), usize::from(inner.height));
+    app.log_size.set((width, height));
+    let lines: Vec<Line> = match logs.lines.is_empty() {
+        true => vec![Line::styled(format!(" {}", logs.note), theme.dim_style())],
+        false => {
+            let rows = logs.rows(width);
+            let end = rows.len() - logs.below.min(rows.len().saturating_sub(height));
+            rows[end.saturating_sub(height)..end]
+                .iter()
+                .map(|row| Line::raw(row.clone()))
+                .collect()
+        }
+    };
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
+/// The stop question. A stop takes the model out of the deployment, not only
+/// its container: `chap-devops up` does not bring it back.
+fn draw_stop_question(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
+    let Some(stop) = &app.confirm else {
+        return;
+    };
+    let question = format!(
+        "Stop {} and take it out of {}? Its data stays.",
+        stop.id, stop.deployment
     );
+    let width = usize::from(area.width).saturating_sub(8).clamp(1, 70);
+    let mut lines: Vec<Line> = wrap(&question, width)
+        .into_iter()
+        .map(|line| Line::styled(format!(" {line}"), theme.warn_style()))
+        .collect();
+    lines.push(Line::raw(""));
+    let keys = keys::stop_dialog_keys();
+    draw_dialog(frame, area, "Stop a model", lines, &keys, theme);
 }

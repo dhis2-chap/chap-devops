@@ -1,7 +1,7 @@
 //! The shared pieces every part of the screen draws with: boxes, fields,
 //! and fitting text into a width.
 
-use crate::registry::{Channel, Version, VersionStatus};
+use crate::registry::{Channel, Version};
 use crate::tui::app::{App, Row};
 use crate::tui::theme::Theme;
 use ratatui::layout::Rect;
@@ -12,7 +12,7 @@ use ratatui::widgets::{Block, BorderType};
 pub(super) const LABEL_WIDTH: usize = 12;
 
 /// A pane: rounded border, a title that follows the border's colour.
-pub(super) fn pane<'a>(theme: &Theme, title: &str, focused: bool) -> Block<'a> {
+pub(crate) fn pane<'a>(theme: &Theme, title: &str, focused: bool) -> Block<'a> {
     Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(theme.border_style(focused))
@@ -117,7 +117,7 @@ pub(super) fn with_kept_tail<'a>(
 
 /// Cut a run of spans down to `width` columns, marking the cut with `~` so
 /// the line never pretends it said everything.
-pub(super) fn truncate(spans: &mut Vec<Span>, width: usize) {
+pub(crate) fn truncate(spans: &mut Vec<Span>, width: usize) {
     if width_of(spans) <= width {
         return;
     }
@@ -146,7 +146,7 @@ pub(super) fn width_of_line(line: &Line) -> usize {
 }
 
 /// How many columns a run of spans occupies.
-pub(super) fn width_of(spans: &[Span]) -> usize {
+pub(crate) fn width_of(spans: &[Span]) -> usize {
     spans.iter().map(|s| s.content.chars().count()).sum()
 }
 
@@ -177,7 +177,7 @@ pub(super) fn version_and_tag(version: &str, tag: &str) -> String {
 }
 
 /// Pad or truncate to exactly `width` characters.
-pub(super) fn fit(text: &str, width: usize) -> String {
+pub(crate) fn fit(text: &str, width: usize) -> String {
     let count = text.chars().count();
     if count == width {
         return text.to_string();
@@ -196,7 +196,7 @@ pub(super) fn fit(text: &str, width: usize) -> String {
 }
 
 /// [`fit`] without the padding: shorten what is too long, leave the rest.
-pub(super) fn fit_soft(text: &str, width: usize) -> String {
+pub(crate) fn fit_soft(text: &str, width: usize) -> String {
     if text.chars().count() <= width {
         return text.to_string();
     }
@@ -205,7 +205,7 @@ pub(super) fn fit_soft(text: &str, width: usize) -> String {
 
 /// Break text into lines of at most `width` columns, on spaces where there is
 /// one and mid-word where there is not.
-pub(super) fn wrap(text: &str, width: usize) -> Vec<String> {
+pub(crate) fn wrap(text: &str, width: usize) -> Vec<String> {
     if width == 0 {
         return Vec::new();
     }
@@ -236,7 +236,7 @@ pub(super) fn wrap(text: &str, width: usize) -> Vec<String> {
     lines
 }
 
-pub(super) fn plural(n: usize) -> &'static str {
+pub(crate) fn plural(n: usize) -> &'static str {
     if n == 1 { "" } else { "s" }
 }
 
@@ -245,10 +245,5 @@ pub(super) fn channel_label(channel: Channel) -> &'static str {
 }
 
 pub(super) fn version_status(version: &Version) -> &'static str {
-    match version.status {
-        VersionStatus::Verified => "verified",
-        VersionStatus::Unstable => "unstable",
-        VersionStatus::Deprecated => "deprecated",
-        VersionStatus::Yanked => "yanked",
-    }
+    version.status.label()
 }

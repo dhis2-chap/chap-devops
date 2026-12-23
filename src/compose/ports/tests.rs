@@ -292,6 +292,7 @@ fn allocator_for_seeds_from_the_state_and_the_directory() {
         host_port: Some(5001),
         bind: None,
         data_dir: "/app/data".into(),
+        data_dir_given: false,
         user: "chapkit:chapkit".into(),
         user_from: Default::default(),
         platform: None,
@@ -329,4 +330,10 @@ fn the_allocator_never_hands_out_the_api_port() {
     assert!(project.state.components.chap_core.enabled);
     let mut allocator = allocator_for(&project, &BTreeSet::new()).unwrap();
     assert_eq!(allocator.allocate(&|_| false).unwrap(), 5002);
+}
+
+#[test]
+fn a_port_behind_the_address_of_env_is_read() {
+    let entry = format!("{}5001:8000", crate::compose::render::bind_prefix());
+    assert_eq!(host_port_of_short_form(&entry), Some(5001));
 }

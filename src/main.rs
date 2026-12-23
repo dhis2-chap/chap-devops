@@ -1,8 +1,6 @@
 //! `chap-devops` — deploy and manage Chap (climate-informed disease forecasting):
 //! chap-core and marketplace model services on Docker Compose.
 
-// Stubs owned by agents A, B and C are not called yet; remove after A/B/C land.
-
 mod api;
 mod auth;
 mod backup;
@@ -25,6 +23,7 @@ mod manual;
 mod modeltest;
 mod open;
 mod output;
+mod parallel;
 mod paths;
 mod ports;
 mod project;
@@ -46,6 +45,7 @@ use error::ChapError;
 use output::Out;
 use project::Project;
 use std::path::{Path, PathBuf};
+use tui::Page;
 
 /// Commands that need a deployment directory, hidden from `--help` when there
 /// is none. They still run when typed, and say what is missing.
@@ -60,7 +60,6 @@ const PROJECT_ONLY: &[&str] = &[
     "jobs",
     "bench",
     "sync",
-    "ui",
     "auth",
     "components",
     "open",
@@ -70,7 +69,7 @@ const PROJECT_ONLY: &[&str] = &[
 /// The same, for the subcommands of `models`: browsing the marketplace works
 /// anywhere, changing a project's model set does not.
 const PROJECT_ONLY_MODELS: &[&str] = &[
-    "add", "remove", "enable", "disable", "expose", "unexpose", "test",
+    "add", "remove", "enable", "disable", "expose", "unexpose", "test", "dev", "configs",
 ];
 
 /// The mirror of [`PROJECT_ONLY`]: commands that answer "there is no
@@ -85,9 +84,9 @@ const OUTSIDE_ONLY: &[&str] = &["init"];
 ///
 /// Outside a deployment that help lists only subcommands that cannot run, so
 /// the missing project is the answer instead - the same one `chap-devops components
-/// list` gives. `jobs` is not here: its bare form is `list`, which already
-/// says so. `models` and `registry` are not project-only at all.
-const PROJECT_ONLY_GROUPS: &[&str] = &["auth", "backup", "components", "dhis2", "docker"];
+/// list` gives. `jobs` and `components` are not here: their bare form is a
+/// command, which already says so. `models` and `registry` are not project-only at all.
+const PROJECT_ONLY_GROUPS: &[&str] = &["auth", "backup", "dhis2", "docker"];
 
 fn main() {
     // Windows cannot rename over a running image, so `chap-devops self update`
@@ -115,12 +114,11 @@ fn main() {
 
 /// Report a failure the way every `chap-devops` failure is reported, and exit.
 fn fail(out: &Out, err: anyhow::Error) -> ! {
-    let rendered = out.error(&err);
     // JSON consumers read stdout, so a --json error goes there too.
     if out.json {
-        println!("{rendered}");
+        println!("{}", out.error(&err));
     } else {
-        eprintln!("{rendered}");
+        eprintln!("{}", out.on_stderr().error(&err));
     }
     std::process::exit(exit_code(&err));
 }
@@ -143,13 +141,16 @@ fn dispatch(ctx: &Ctx, cli: &Cli) -> error::Result<()> {
         Command::Stop(args) => commands::run::stop(ctx, args),
         Command::Top(args) => commands::top::run(ctx, args),
 
+        // No subcommand is the terminal UI, or the list where there is no
+        // screen or no deployment to edit.
         Command::Models(m) => match &m.command {
-            ModelsCmd::List(args) => commands::models::list(ctx, args),
-            ModelsCmd::Search(args) => commands::models::search(ctx, args),
-            ModelsCmd::Info(args) => commands::models::info(ctx, args),
-            ModelsCmd::Test(args) => commands::modeltest::run(ctx, args),
+            None => commands::tui::run(ctx, Page::Models),
+            Some(ModelsCmd::List(args)) => commands::models::list(ctx, args),
+            Some(ModelsCmd::Search(args)) => commands::models::search(ctx, args),
+            Some(ModelsCmd::Info(args)) => commands::models::info(ctx, args),
+            Some(ModelsCmd::Test(args)) => commands::modeltest::run(ctx, args),
             // No subcommand is `list`, as for `chap-devops jobs`.
-            ModelsCmd::Configs(c) => match &c.command {
+            Some(ModelsCmd::Configs(c)) => match &c.command {
                 None => commands::configs::list(ctx, &c.list),
                 Some(ConfigsCmd::List(args)) => commands::configs::list(ctx, args),
                 Some(ConfigsCmd::Add(args)) => commands::configs::add(ctx, args),
@@ -158,21 +159,21 @@ fn dispatch(ctx: &Ctx, cli: &Cli) -> error::Result<()> {
                 Some(ConfigsCmd::Export(args)) => commands::configs::export(ctx, args),
                 Some(ConfigsCmd::Sync(args)) => commands::configs::sync::run(ctx, args),
             },
-            ModelsCmd::New(args) => commands::models_new::run(ctx, args),
-            ModelsCmd::Add(args) => commands::manual_models::add(ctx, args),
-            ModelsCmd::Remove(args) => commands::manual_models::remove(ctx, args),
-            ModelsCmd::Enable(args) => commands::enable::enable(ctx, args),
-            ModelsCmd::Disable(args) => commands::enable::disable(ctx, args),
-            ModelsCmd::Expose(args) => commands::enable::expose(ctx, args),
-            ModelsCmd::Unexpose(args) => commands::enable::unexpose(ctx, args),
+            Some(ModelsCmd::New(args)) => commands::models_new::run(ctx, args),
+            Some(ModelsCmd::Dev(args)) => commands::models_dev::run(ctx, args),
+            Some(ModelsCmd::Add(args)) => commands::manual_models::add(ctx, args),
+            Some(ModelsCmd::Remove(args)) => commands::manual_models::remove(ctx, args),
+            Some(ModelsCmd::Enable(args)) => commands::enable::enable(ctx, args),
+            Some(ModelsCmd::Disable(args)) => commands::enable::disable(ctx, args),
+            Some(ModelsCmd::Expose(args)) => commands::enable::expose(ctx, args),
+            Some(ModelsCmd::Unexpose(args)) => commands::enable::unexpose(ctx, args),
         },
         Command::Components(c) => match &c.command {
-            ComponentsCmd::List(args) => commands::components::list(ctx, args),
-            ComponentsCmd::Enable(args) => commands::components::enable(ctx, args),
-            ComponentsCmd::Disable(args) => commands::components::disable(ctx, args),
+            None => commands::tui::run(ctx, Page::Components),
+            Some(ComponentsCmd::List(args)) => commands::components::list(ctx, args),
+            Some(ComponentsCmd::Enable(args)) => commands::components::enable(ctx, args),
+            Some(ComponentsCmd::Disable(args)) => commands::components::disable(ctx, args),
         },
-
-        Command::Ui(args) => run_ui(ctx, args),
 
         Command::Registry(r) => commands::registry::run(ctx, &r.command),
 
@@ -449,17 +450,6 @@ fn project_dir_of(args: &[String]) -> PathBuf {
         }
     }
     PathBuf::from(".")
-}
-
-/// The browser owns the terminal, so there is nothing to serialise: reject
-/// `--json` rather than print something a caller cannot parse.
-fn run_ui(ctx: &Ctx, args: &cli::UiArgs) -> error::Result<()> {
-    if ctx.out.json {
-        return Err(anyhow::anyhow!(
-            "--json cannot be combined with the model browser"
-        ));
-    }
-    commands::tui::run(ctx, args)
 }
 
 /// Mirror docker compose's exit code when it is the thing that failed, so

@@ -1,5 +1,6 @@
 //! `chap-devops ps`, and the scope `stop` and `top` share with it.
 
+use super::message::group_flag;
 use super::{group_dir, groups, groups_dir, target};
 use crate::cli::ModelPsArgs;
 use crate::commands::Ctx;
@@ -8,8 +9,8 @@ use crate::docker;
 use crate::error::Result;
 use crate::output::{Out, Report};
 use crate::project::Project;
+use crate::status::ModelState;
 use serde::Serialize;
-use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -29,6 +30,9 @@ pub struct PsRow {
 #[derive(Debug, Serialize)]
 pub(super) struct PsReport {
     pub(super) models: Vec<PsRow>,
+    /// What could not be asked, which is in `messages` under `--json`.
+    #[serde(skip)]
+    pub(super) warnings: Vec<String>,
 }
 
 /// The deployments `ps`, `stop` and `top` look at: the one the caller is
@@ -54,49 +58,94 @@ pub(crate) fn scope(ctx: &Ctx, group: Option<&str>) -> Result<Vec<(Option<String
     })
 }
 
-/// Every model in `scope`, with its state as `chap-devops status` would say it.
-pub(crate) fn rows(scope: &[(Option<String>, PathBuf)]) -> Result<Vec<PsRow>> {
-    let mut out = Vec::new();
+/// Every model in `scope`, with its state as `chap-devops status` would say it,
+/// and a warning for what could not be asked.
+///
+/// A group that cannot be read does not hide the others. When docker does not
+/// answer at all, it is asked once: each group would wait as long for nothing.
+fn find(scope: &[(Option<String>, PathBuf)]) -> Result<PsReport> {
+    let mut report = PsReport {
+        models: Vec::new(),
+        warnings: Vec::new(),
+    };
+    let mut no_docker = false;
     for (group, dir) in scope {
-        let project = Project::load(dir)?;
-        let running: BTreeSet<String> = docker::running_containers(&project)
-            .as_deref()
-            .map(docker::running_of)
-            .unwrap_or_default();
+        let named = |what: &str| match group {
+            Some(group) => format!("{what} of group {group}"),
+            None => what.to_string(),
+        };
+        let project = match Project::load(dir) {
+            Ok(project) => project,
+            Err(err) if scope.len() > 1 => {
+                report
+                    .warnings
+                    .push(format!("could not read {}: {err:#}", named("the models")));
+                continue;
+            }
+            Err(err) => return Err(err),
+        };
+        let asked = match no_docker {
+            true => None,
+            false => Some(docker::all_containers_or_why(&project)),
+        };
+        let containers = match asked {
+            Some(Ok(containers)) => Some(containers),
+            Some(Err(why)) => {
+                no_docker = why.code.is_none();
+                let which = match no_docker {
+                    true => "the models".to_string(),
+                    false => named("the models"),
+                };
+                report
+                    .warnings
+                    .push(format!("could not ask docker about {which}: {why}"));
+                None
+            }
+            None => None,
+        };
+        let unasked = containers.is_none();
+        let containers = containers.unwrap_or_default();
+        let running = docker::running_of(&containers);
         let token = crate::api::token_for(Some(&project.dir));
-        let status = crate::status::status(
+        let mut status = crate::status::status(
             &project,
             &project.api_url(),
             Duration::from_secs(3),
             &running,
             token.as_deref(),
-            true,
+            !unasked,
         );
-        out.extend(project.state.models.iter().map(|(id, model)| {
-            PsRow {
-                group: group.clone(),
-                model: ModelRef::of(id, model, &project),
-                state: status
-                    .models
-                    .iter()
-                    .find(|row| row.id == model.service_id)
-                    .map(|row| row.state.label())
-                    .unwrap_or("not running"),
-                project_dir: dir.clone(),
-            }
-        }));
+        // What only the container says, as `chap-devops status` shows it.
+        crate::status::mark_broken(&mut status, &containers);
+        crate::status::mark_paused(&mut status, &docker::paused_of(&containers));
+        if unasked {
+            crate::status::mark_unasked(&mut status);
+        }
+        report
+            .models
+            .extend(project.state.models.iter().map(|(id, model)| {
+                PsRow {
+                    group: group.clone(),
+                    model: ModelRef::of(id, model, &project),
+                    state: status
+                        .models
+                        .iter()
+                        .find(|row| row.id == model.service_id)
+                        .map_or(ModelState::Unknown, |row| row.state)
+                        .label(),
+                    project_dir: dir.clone(),
+                }
+            }));
     }
-    Ok(out)
+    Ok(report)
 }
 
 /// List the models with their state and URL.
 pub fn ps(ctx: &Ctx, args: &ModelPsArgs) -> Result<()> {
     let scope = scope(ctx, args.group.as_deref())?;
-    let report = PsReport {
-        models: rows(&scope)?,
-    };
+    let report = find(&scope)?;
     if !ctx.out.json {
-        print!("{}", ps_table(&report, &ctx.out));
+        crate::output::print_text(&ps_table(&report, &ctx.out))?;
     }
     ctx.out.report(&report, |lines| {
         say(&report, &scope, args.group.as_deref(), lines)
@@ -143,6 +192,13 @@ pub(super) fn say(
     group: Option<&str>,
     lines: &mut Report,
 ) {
+    for warning in &report.warnings {
+        lines.warning(warning.as_str());
+    }
+    // With nothing read, a warning is all there is to say.
+    if report.models.is_empty() && !report.warnings.is_empty() {
+        return;
+    }
     if report.models.is_empty() {
         match (scope, group) {
             ([(None, _)], _) => lines.info("no models are enabled here"),
@@ -153,12 +209,10 @@ pub(super) fn say(
             (_, Some(name)) => lines.info(format!("no model runs in group {name}")),
             (_, None) => lines.info("no model runs in a `chap-devops run` group"),
         };
-        lines.hint(match group {
-            Some(name) if name != super::DEFAULT_GROUP => {
-                format!("`chap-devops run <model> --group {name}` starts one")
-            }
-            _ => "`chap-devops run <model>` starts one".to_string(),
-        });
+        lines.hint(format!(
+            "`chap-devops run <model>{}` starts one",
+            group_flag(group)
+        ));
         return;
     }
     if report.models.iter().any(|row| row.group.is_some()) {

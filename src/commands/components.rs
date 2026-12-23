@@ -10,7 +10,7 @@ mod disable;
 mod enable;
 
 pub use disable::{disable, disabled_between, stop_disabled_components};
-pub use enable::{dhis2_tag_moved, enable, request};
+pub use enable::{dhis2_tag_moved, enable, ogs_values_unused, request, set_read_only};
 
 use crate::cli::ComponentsListArgs;
 use crate::commands::Ctx;
@@ -99,7 +99,12 @@ pub fn list(ctx: &Ctx, _args: &ComponentsListArgs) -> Result<()> {
         components: rows(&project.state.components, project.effective_api_port()),
     };
     if !ctx.out.json {
-        print!("{}", human_list(&report, &ctx.out));
+        crate::output::print_text(&human_list(
+            &report,
+            &project.state.components,
+            &project.api_url(),
+            &ctx.out,
+        ))?;
     }
     ctx.out.report(&report, list_summary)
 }
@@ -130,7 +135,12 @@ fn rows(components: &Components, api_port: u16) -> Vec<ComponentRow> {
         .collect()
 }
 
-fn human_list(report: &ComponentsReport, out: &Out) -> String {
+fn human_list(
+    report: &ComponentsReport,
+    components: &Components,
+    api_url: &str,
+    out: &Out,
+) -> String {
     let rows: Vec<Vec<String>> = report
         .components
         .iter()
@@ -143,7 +153,10 @@ fn human_list(report: &ComponentsReport, out: &Out) -> String {
                     (false, None) => out.dim("off"),
                 },
                 match (row.enabled, row.port, &row.external_url) {
-                    (true, Some(port), _) => out.value(&format!("http://localhost:{port}")),
+                    (true, Some(_), _) if row.name == Component::ChapCore.name() => {
+                        out.value(api_url)
+                    }
+                    (true, Some(port), _) => out.value(&components.host_url(port)),
                     (true, None, _) => out.dim("internal"),
                     (false, _, Some(url)) => out.value(url),
                     (false, _, None) => out.dim("-"),
@@ -239,7 +252,10 @@ fn change_summary(report: &ChangeReport, project: &Project, lines: &mut Report) 
         false => "",
     };
     match (report.enabled, report.port) {
-        (true, Some(port)) => lines.info(format!("{headline} on http://localhost:{port}{done}")),
+        (true, Some(port)) => lines.info(format!(
+            "{headline} on {}{done}",
+            project.state.components.host_url(port)
+        )),
         // A component with no host port is reached somewhere else rather than
         // not at all, so the line names how it is reached.
         (true, None) if name == "chap-core" => match &project.state.components.chap_core_external {

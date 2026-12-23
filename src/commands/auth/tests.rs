@@ -11,7 +11,7 @@ fn show_human(
     data_sources: &[(&str, Option<String>)],
 ) -> String {
     let mut lines = Report::default();
-    show_summary(effective, recorded, data_sources, &mut lines);
+    show_summary(effective, recorded, true, data_sources, &mut lines);
     format!(
         "{}{}",
         show_tables(out, effective, token, reveal, data_sources),
@@ -41,6 +41,20 @@ fn show_says_off_and_what_to_do_about_it() {
     assert!(text.contains("nothing protects this API"), "{text}");
     assert!(text.contains("hint: `chap-devops auth enable`"), "{text}");
     assert!(!text.contains("API token"), "there is none: {text}");
+}
+
+/// Without a chap-core no container reads the two secrets, so neither "off"
+/// nor "on" says anything about what a client can reach.
+#[test]
+fn show_without_a_chap_core_says_there_is_no_api_to_protect() {
+    for effective in [AuthState::default(), on()] {
+        let mut lines = Report::default();
+        show_summary(&effective, AuthState::default(), false, &[], &mut lines);
+        assert_eq!(
+            lines.text(),
+            "this deployment has no chap-core, so there is no Chap API to protect\n"
+        );
+    }
 }
 
 #[test]

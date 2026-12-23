@@ -53,7 +53,7 @@ fn jobs_lists_what_chap_core_has_run_newest_first() {
 
     let lines: Vec<&str> = text.lines().collect();
     assert!(lines[0].starts_with("ID  "), "{text}");
-    for header in ["TYPE", "NAME", "STATUS", "STARTED", "DURATION"] {
+    for header in ["TYPE", "NAME", "STATUS", "QUEUED", "DURATION"] {
         assert!(lines[0].contains(header), "{header} is missing:\n{text}");
     }
     // Newest first, and the ids are short because eight characters tell these
@@ -88,7 +88,7 @@ fn jobs_lists_what_chap_core_has_run_newest_first() {
 }
 
 #[test]
-fn jobs_filters_limits_and_hands_back_the_raw_list_as_json() {
+fn jobs_filters_limits_and_hands_back_the_documents_as_json() {
     let sandbox = Sandbox::new();
     let dir = served_project(&sandbox);
 
@@ -117,13 +117,15 @@ fn jobs_filters_limits_and_hands_back_the_raw_list_as_json() {
     assert!(!text.contains("eval-ewars"), "{text}");
 
     // `--json` is chap-core's own documents, in the table's order.
-    let list = json_of(&mut chap_in(&sandbox, &dir, &["--json", "jobs"]));
+    let value = json_of(&mut chap_in(&sandbox, &dir, &["--json", "jobs"]));
+    let list = &value["jobs"];
     assert_eq!(list[0]["id"], RUNNING_ID);
     assert_eq!(list[1]["id"], FAILED_ID);
     assert_eq!(list[2]["id"], DONE_ID);
     // Fields this CLI never renders survive the round trip.
     assert_eq!(list[0]["prediction_setup_id"], 1);
     assert_eq!(list[2]["result"], "3");
+    assert_eq!(value["messages"][0]["level"], "info", "{value}");
 }
 
 #[test]

@@ -4,10 +4,13 @@
 
 - With no `--write`, it times the requests that the Modeling App sends to
   chap-core when a person opens a page. Use it to find which page is slow,
-  and to see if it gets slower as the data grows. It changes nothing.
+  and to see if it gets slower as the data grows. It sends only `GET`
+  requests. But chap-core can start the missing baselines of a specification
+  when the page asks for that specification, and those jobs can run during
+  the timing.
 - With `--write`, it imports a dataset and runs several backtests on it at
   the same time, then checks what each one stored. See
-  [Backtests under load](#backtests-under-load---write).
+  [Backtests under load](#backtests-under-load-write).
 
 `chap-devops bench dataset` makes the synthetic datasets for both. See
 [Synthetic datasets](#synthetic-datasets-chap-devops-bench-dataset).
@@ -81,9 +84,12 @@ count `N`, `FAILED`, then `MIN`, `P50`, `P95` and `MAX`, then `SIZE` and
 - `measured on`: what the numbers are from. See
   [What was measured](#what-was-measured).
 
+`--timeout SECONDS` limits each request (120 by default).
+
 The times are the time until the whole answer came and was unpacked.
 A failed request counts with the time it took, because a person waited that
-long. Each failed request adds a warning with what chap-core said. `--json`
+long. Each failed request adds a warning with what chap-core said. The command
+then exits with status 1, after the whole table or JSON document. `--json`
 gives every row with its `page` and `step`, `min_ms`, `p50_ms`, `p95_ms`,
 `max_ms`, `bytes`, `wire_bytes` and the count of each HTTP status. `pages`
 gives each page with its `steps` and its time to open (`ms`), and `skipped`
@@ -102,8 +108,7 @@ answer, the time to pack can be more than the time to make the answer.
   DHIS2 route. It is the same as `SIZE` if chap-core did not pack the answer.
   chap-core does not pack answers under 1,000 bytes.
 
-All versions of `bench` ask for gzip. But to compare two chap-core versions,
-run the same `bench` version on both.
+To compare two chap-core versions, run the same `bench` version on both.
 
 ## What was measured
 
@@ -142,7 +147,7 @@ A Modeling App page sends several requests at the same time. `--parallel 8`
 does the same. If the server answers one request at a time, the fast requests
 wait for the slow ones. Then their p50 goes up, but the total time does not go
 down. For one evaluation (18 org units, 72 months), on chap-core `master` of
-2026-11-05, with the requests of a `bench` from before the pages:
+2026-11-05:
 
 | | `--parallel 1` | `--parallel 8` |
 | --- | --- | --- |
@@ -159,7 +164,7 @@ down. For one evaluation (18 org units, 72 months), on chap-core `master` of
 one phase, `requests`.
 
 ```sh
-chap-devops bench --write --model seasonal_median --backtests 1 --predict --resources
+chap-devops bench --write --model seasonal_median --backtests 1 --periods 105 --predict --resources
 ```
 
 For each phase it gives:
@@ -185,7 +190,8 @@ used `--resources`, or both did not. `--json` gives each phase under
 `resources`.
 
 `--resources` needs docker to see chap-core, so it works only for the
-chap-core of this deployment, not with `--url`. chap-core's Postgres does
+chap-core of this deployment, not with `--url`. If docker gives no container
+of the deployment that runs, `bench` gives a warning. chap-core's Postgres does
 not load `pg_stat_statements`, so there are no top statements. To get them,
 add `shared_preload_libraries=pg_stat_statements` to the `postgres`
 service, and run `create extension pg_stat_statements` in the database.
@@ -222,34 +228,40 @@ chap-devops bench --write --model seasonal_median --backtests 2 --workers 1,2
 For each count, it sets the count as `chap-devops restart --api-workers N`
 does: it writes `CHAP_API_WORKERS` to `.env`, recreates only the `chap`
 service, and waits until chap-core answers. Then it runs the same `bench`
-command again with `--json`. At the end it sets the count back to what it
-was. It checks every count before the first run: more than one worker needs
-a chap-core newer than v2.7.0.
+command again with `--json`. At the end, and after Ctrl-C, it sets the count
+back to what it was. It checks every count before the first run: more than
+one worker needs chap-core v2.8.0 or later.
 
 This run is from chap-core `master` (2.8.0.dev0) on an Apple Silicon Mac,
 with 100 org units and 156 weeks:
 
 ```text
-MEASURE           1 WORKERS  2 WORKERS
-import            2.80 s     2.79 s
-import request    768 ms     720 ms
-backtest request  982 ms     948 ms
-slowest job       6.67 s     6.41 s
-whole run         28.79 s    28.06 s
+MEASURE                   1 WORKERS  2 WORKERS
+import                    2.80 s     2.79 s
+import request            768 ms     720 ms
+backtest request          982 ms     948 ms
+slowest job, queue + run  6.67 s     6.41 s
+whole run                 28.79 s    28.06 s
 ran the same bench with 2 of 2 API worker counts (1, 2); set back to 1
 ```
 
 The rows are the time per page and the p50 of each request, and with
-`--write` the import, the requests and the slowest job. `--json` gives each
-run whole under `runs`. `--workers` changes this deployment's chap-core, so
-it cannot be used with `--url`.
+`--write` the import, the requests and the slowest job. The time of a job
+has its time in the queue in it; see [Backtests under load](#backtests-under-load-write).
+`--json` gives each run whole under `runs`. `--workers` changes this
+deployment's chap-core, so it cannot be used with `--url`.
+
+The warnings of each run come after the table, with the count in front. The
+command exits with status 1 if a run failed, or if it could not set the count
+back.
 
 ## An empty database: --fresh-database
 
 `--fresh-database` empties chap-core's database before a `--write` run, so
 the run does not find the rows of the runs before it. It stops `chap` and
 `worker`, drops the database and makes it again, and starts them. chap-core
-makes its tables and its configured models again when it starts.
+makes its tables and its configured models again when it starts. If a step
+fails, `bench` starts `chap` and `worker` again before it gives the error.
 
 - With `--write` alone, it empties the database once, before the run.
 - With `--sizes`, it empties the database before each size.
@@ -280,25 +292,27 @@ chap-devops bench --write --model seasonal_median --backtests 1 \
 Each size runs as `bench --write` with its `--locations`, `--periods` and
 `--period-type`, and with the other options of the command. The other
 dataset options, such as `--covariates` and `--format`, are the same for
-every size.
+every size. `--sizes` cannot be used with `--workers` or `--dataset`.
 
 `--fresh-database` empties chap-core's database before each size, so a run
 does not find the rows of the run before it. See
-[An empty database](#an-empty-database---fresh-database).
+[An empty database](#an-empty-database-fresh-database).
 
 This run is from chap-core `master` (2.8.0.dev0) on an Apple Silicon Mac:
 
 ```text
-MEASURE           50x156w  100x60m
-import            4.72 s   4.54 s
-import request    562 ms   438 ms
-backtest request  409 ms   361 ms
-slowest job       4.81 s   3.59 s
-whole run         17.84 s  14.87 s
+MEASURE                   50x156w  100x60m
+import                    4.72 s   4.54 s
+import request            562 ms   438 ms
+backtest request          409 ms   361 ms
+slowest job, queue + run  4.81 s   3.59 s
+whole run                 17.84 s  14.87 s
 ran 2 of 2 sizes (50x156w, 100x60m), each on an empty database
 ```
 
-`--json` gives each run whole under `runs`, with its `size`.
+`--json` gives each run whole under `runs`, with its `size`. The warnings of
+each run come after the table, with the size in front. If a run failed, the
+command exits with status 1.
 
 ## Before and after a change
 
@@ -351,16 +365,29 @@ The steps follow the Modeling App's evaluation and benchmark pages:
    run of yet (`run_baseline` jobs: `persistence`,
    `seasonal_shift_persistence`, `global_median`, `seasonal_median`). The
    benchmark page is complete only when they end, so `bench` waits for them
-   too.
+   too. A baseline that does not apply to the data ends with no backtest.
+   The table says `not applicable`, and it is not a failure.
 4. It polls the jobs until each one has ended, for at most `--wait` seconds.
 5. For each backtest that ended, the baselines included, it checks what
    chap-core stored.
-6. It deletes the dataset it made and all the backtests. `--keep` keeps
-   them. It never deletes a dataset that `--dataset` named.
+6. It deletes the dataset and the backtests that it made. `--keep` keeps
+   them.
+
+It deletes only what this run made:
+
+- A dataset that `--dataset` named always stays.
+- A baseline goes only if its backtest has the specification of this run,
+  and this run made the dataset. The baselines of other people are not in
+  the report.
+- With `--dataset`, the baselines stay, because every backtest with the same
+  specification uses them. `bench` names them.
+- If chap-core does not show whose a baseline is, it stays, with a warning.
+- If the list of the baselines before the run cannot be read, `bench` stops
+  before it writes anything.
 
 `--model` takes one or more names or ids, separated by commas, as
 `chap-devops api GET /v1/crud/configured-models` shows them, for example
-`seasonal_median` or `chapkit_ewars_model:default`. Without it, the error
+`seasonal_median` or `naive_model`. Without it, the error
 lists the names.
 
 A backtest passes when its job ended with `SUCCESS`, and chap-core stored one
@@ -377,13 +404,13 @@ This run is from chap-core `master` (2.8.0.dev0) on an Apple Silicon Mac,
 with 18 org units and 156 weeks:
 
 ```text
-#  MODEL                                  STATUS   REQUEST  QUEUED  RUN     BACKTEST  FORECASTS  METRICS  RESULT
-1  naive_model                            SUCCESS  103 ms   0 ms    2.46 s  1         1512/1512  13       ok
-1  seasonal_median                        SUCCESS  103 ms   0 ms    2.98 s  2         1512/1512  13       ok
--  seasonal_median (baseline)             SUCCESS  -        -       2.88 s  4         1512/1512  13       ok
--  global_median (baseline)               SUCCESS  -        -       2.80 s  3         1512/1512  13       ok
--  seasonal_shift_persistence (baseline)  SUCCESS  -        -       3.19 s  5         1512/1512  13       ok
--  persistence (baseline)                 SUCCESS  -        -       3.20 s  6         1512/1512  13       ok
+#  MODEL                                  STATUS   REQUEST  QUEUE+RUN  BACKTEST  FORECASTS  METRICS  RESULT
+1  naive_model                            SUCCESS  103 ms   2.46 s     1         1512/1512  13       ok
+1  seasonal_median                        SUCCESS  103 ms   2.98 s     2         1512/1512  13       ok
+-  seasonal_median (baseline)             SUCCESS  -        2.88 s     4         1512/1512  13       ok
+-  global_median (baseline)               SUCCESS  -        2.80 s     3         1512/1512  13       ok
+-  seasonal_shift_persistence (baseline)  SUCCESS  -        3.19 s     5         1512/1512  13       ok
+-  persistence (baseline)                 SUCCESS  -        3.20 s     6         1512/1512  13       ok
 2 of 2 backtests of naive_model, seasonal_median on dataset 2 passed, in 11.11 s
 4 of 4 baseline backtests passed
 ```
@@ -392,18 +419,22 @@ The times of each job:
 
 - `REQUEST`: the `create-backtests` request of its run. chap-core loads the
   dataset in this request, so it grows with the dataset.
-- `QUEUED`: from the answer to the request to the start of the job.
-- `RUN`: from the start to the end of the job, from `start_time` and
-  `end_time` in `/v1/jobs`. This is exact, also for a job that is shorter
-  than a poll.
+- `QUEUE+RUN`: from when chap-core queued the job to its end, from
+  `start_time` and `end_time` in `/v1/jobs`. chap-core sets `start_time` when
+  it queues the job, and does not record when a worker starts it
+  (`BUGS.md`). Thus this time is the run time only when a worker was free.
+  To time a model alone, use `--backtests 1` with one model.
 
-`QUEUED` compares the clock of this machine with the clock of chap-core, so
-it is only exact when they are the same machine. If a backtest fails, the
-command exits with status 1 and gives a warning with the reason from the job
-log. `--json` gives each backtest with its `model`, `baseline`, `status`,
-`request_seconds`, `queued_seconds`, `seconds`, `backtest_id`, `forecasts`,
+If a backtest fails, the command exits with status 1 and gives a warning
+with the reason from the job log. `--json` gives each backtest with its
+`model`, `baseline`, `not_applicable`, `status`, `request_seconds`,
+`seconds` (queue and run), `specification_id`, `backtest_id`, `forecasts`,
 `expected_forecasts`, `metrics` and `problem`. It also gives
 `import_request_seconds`, `import_seconds` and `backtest_request_seconds`.
+
+If you press Ctrl-C, `bench` stops, and the jobs in chap-core continue. It
+keeps the rows that a job still uses, says how to remove them, and exits
+with status 130. Press Ctrl-C again to stop at once.
 
 ### A prediction: --predict
 
@@ -421,11 +452,13 @@ App does:
    each org unit and forecast period.
 
 `--predict` cannot be used with `--dataset`, because the run needs the
-values of the dataset. With weekly data, give at least 105 periods: chap-core
-refuses a prediction on 104 weeks (see
-[troubleshooting](./troubleshooting.md#training-data-must-cover-at-least-two-whole-years)). Without `--keep`, `bench` deletes the prediction, its
-dataset and the setup before the backtests. With `--keep`, it gives the
-command that times the prediction page:
+values of the dataset. It needs at least 105 weeks or 24 months, and refuses
+less before the run starts: chap-core refuses a prediction on 104 weeks (see
+[troubleshooting](./troubleshooting.md#training-data-must-cover-at-least-two-whole-years)).
+Without `--keep`, `bench` deletes the prediction, its dataset and the setup
+before the backtests. It also deletes the dataset of a prediction that
+failed. With `--keep`, it names these rows, and gives the command that times
+the prediction page:
 
 ```sh
 chap-devops bench --write --model seasonal_median --backtests 1 --predict --keep \
@@ -439,8 +472,8 @@ as `prediction`, with `setup_id`, `job`, `status`, `seconds`,
 
 To compare settings, run the same command before and after the change, for
 example with one worker process and then with four. Use the same seed (the
-default) to get the same data. If jobs are still running after `--wait`,
-chap-devops keeps the rows and says so: `chap-devops jobs` shows them.
+default) to get the same data. If jobs still run after `--wait`, `bench` keeps
+the rows and says how to remove them.
 
 ## Synthetic datasets: chap-devops bench dataset
 
@@ -493,7 +526,9 @@ how it sends the values:
 
 The closing line gives the time of the import, split in two: the request,
 in which chap-core reads and checks the values, and the job, in which the
-worker stores them. `--json` gives `request_seconds` and `import_seconds`.
+worker stores them. The time of the job is chap-core's own, from the queue to
+the end. `--json` gives `request_seconds` and `import_seconds`. `--timeout
+SECONDS` limits the whole import (600 by default).
 
 `--name` sets the name. The default name says what the dataset is
 made of: `synthetic-18x104w-c100-k3-s1` is 18 locations, 104 weeks, 100

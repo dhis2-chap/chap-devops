@@ -6,9 +6,11 @@ use serde_json::Value as Json;
 use std::path::PathBuf;
 use tempfile::TempDir;
 
+mod analytics;
 mod answers;
 mod external;
 mod modeling_app;
+mod seed_record;
 
 /// The `dhis2` row, out of a `chap-devops status --json` document.
 #[cfg(unix)]
@@ -56,8 +58,11 @@ fn status_calls_dhis2_up_once_api_ping_answers() {
     let out = status.assert().get_output().stdout.clone();
     let text = String::from_utf8_lossy(&out).into_owned();
     assert!(
-        // Padded to chap-core's `down`, so the two addresses line up.
-        text.contains(&format!("dhis2       up     http://localhost:{port}")),
+        // Padded to chap-core's `not running` (no `chap` container), so the
+        // two addresses line up.
+        text.contains(&format!(
+            "dhis2       up            http://localhost:{port}"
+        )),
         "{text}"
     );
 }
@@ -87,7 +92,7 @@ fn status_does_not_claim_another_deployments_chap_core() {
     let out = cmd.assert().failure().get_output().clone();
     let text = String::from_utf8_lossy(&out.stdout);
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(text.contains("chap-core   down"), "{text}");
+    assert!(text.contains("chap-core   not running"), "{text}");
     assert!(
         err.contains("this deployment's chap-core is not running"),
         "{err}"
@@ -208,11 +213,9 @@ fn status_json_carries_the_dhis2_row_on_a_dhis2_only_deployment() {
         .assert()
         .success();
 
-    let out = sandbox
-        .chap()
-        .arg("-C")
-        .arg(&dir)
-        .args(["status", "--json", "--timeout", "2"])
+    let (_fake, bin) = docker_running_services(&[]);
+    let args = ["status", "--json", "--timeout", "2"];
+    let out = chap_with_docker(&sandbox, &dir, &bin, &args)
         .assert()
         .get_output()
         .stdout
@@ -969,10 +972,7 @@ fn dhis2_show_does_not_call_an_inherited_analytics_timestamp_evidence() {
         .assert()
         .success()
         .stdout(
-            predicates::str::is_match(
-                r"analytics  2026-06-1\d \d\d:\d\d \(unconfirmed on a seeded database\)",
-            )
-            .unwrap(),
+            predicates::str::is_match(r"analytics  2026-06-1\d \d\d:\d\d \(unconfirmed\)").unwrap(),
         )
         .stdout(predicates::str::contains(
             "missing: analytics may never have run on this deployment",
@@ -1007,51 +1007,6 @@ fn dhis2_show_does_not_call_an_inherited_analytics_timestamp_evidence() {
         "{:?}",
         stand_in.asked()
     );
-}
-
-/// A database DHIS2 migrated from empty has no dump to inherit a timestamp
-/// from, so what it records was recorded against it and stands as it is.
-#[cfg(unix)]
-#[test]
-fn dhis2_show_trusts_the_timestamp_where_no_dump_could_have_brought_it() {
-    let stand_in = Dhis2StandIn::with(Dhis2State {
-        inherited_analytics: true,
-        ..Dhis2State::default()
-    });
-    let sandbox = Sandbox::new();
-    let dir = sandbox.project();
-    sandbox
-        .init(&[
-            "--models",
-            "none",
-            "--api-port",
-            &free_port().to_string(),
-            "--with",
-            "dhis2",
-            "--dhis2-port",
-            &stand_in.port.to_string(),
-            "--dhis2-seed",
-            "none",
-        ])
-        .assert()
-        .success();
-    let (_temp, bin) = docker_running("dhis2");
-
-    dhis2_chap(&sandbox, &dir, &bin, None, &["show"])
-        .assert()
-        .success()
-        .stdout(predicates::str::is_match(r"analytics  2026-06-1\d \d\d:\d\d\n").unwrap())
-        .stdout(predicates::str::contains("unconfirmed").not())
-        .stdout(predicates::str::contains("missing: analytics").not());
-
-    let report = json_of(&mut dhis2_chap(
-        &sandbox,
-        &dir,
-        &bin,
-        None,
-        &["show", "--json"],
-    ));
-    assert_eq!(report["analytics"], "recorded", "{report}");
 }
 
 /// Once a run has finished on this DHIS2, the same timestamp is worth

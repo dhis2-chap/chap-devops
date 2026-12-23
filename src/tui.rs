@@ -19,6 +19,7 @@ use crate::compose::Selection;
 use crate::error::Result;
 use crate::project::Project;
 use crate::registry::Registry;
+pub use app::Page;
 use app::{App, Effect, Outcome};
 use crossterm::event::{self, Event, KeyEventKind};
 use ratatui::DefaultTerminal;
@@ -29,7 +30,12 @@ use ratatui::DefaultTerminal;
 /// the palette can go back to the marketplace for a fresh one: a refresh
 /// builds a new [`App`] over the new catalogue and puts the unsaved edits back
 /// on the rows they belong to.
-pub fn run_tui(ctx: &Ctx, project: &Project, registry: &Registry) -> Result<Option<Selection>> {
+pub fn run_tui(
+    ctx: &Ctx,
+    project: &Project,
+    registry: &Registry,
+    page: Page,
+) -> Result<Option<Selection>> {
     let theme = theme::Theme::detect();
     let mut terminal = TerminalGuard::open()?;
     let mut current = registry.clone();
@@ -37,9 +43,11 @@ pub fn run_tui(ctx: &Ctx, project: &Project, registry: &Registry) -> Result<Opti
 
     loop {
         let mut app = App::new(&current, &project.state);
+        app.page = page;
         // The port compose publishes, which `.env` can move away from the
         // recorded one; the page shows it and the port prompt keeps off it.
         app.api_port = project.effective_api_port();
+        app.api_url = project.api_base();
         if let Some(carry) = carry.take() {
             carry.restore(&mut app);
         }
@@ -278,7 +286,7 @@ impl TerminalGuard {
         let inner = ratatui::try_init().map_err(|e| {
             anyhow::anyhow!(
                 "could not take over the terminal: {e}. \
-                 The model browser needs an interactive terminal; \
+                 The terminal UI needs an interactive terminal; \
                  use `chap-devops models enable` and `chap-devops models disable` in a script."
             )
         })?;

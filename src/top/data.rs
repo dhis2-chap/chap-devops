@@ -1,11 +1,17 @@
 //! What `chap-devops top` shows: every chap-devops deployment on the machine as a node,
 //! with its services under it.
 
+use crate::components::{DHIS2_COMPOSE, OGS_COMPOSE, S3_COMPOSE};
+use crate::compose::is_one_shot;
+use crate::compose::render::labels::{ROLE_CHAP_CORE, ROLE_DHIS2, ROLE_MODEL, ROLE_OGS, ROLE_S3};
 use crate::docker::{self, Labeled};
-use crate::project::Project;
+use crate::project::{BASE_COMPOSE, Project};
 use serde::Serialize;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// The state of a service of the deployment that has no container.
+pub const NOT_CREATED: &str = "not created";
 
 /// How a deployment came to be.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -46,6 +52,17 @@ impl Node {
             .filter(|s| s.state == "running")
             .count()
     }
+
+    /// How many services there are to run: a one-shot that did its task has
+    /// nothing left to run.
+    pub fn expected(&self) -> usize {
+        self.services.iter().filter(|s| !s.is_done()).count()
+    }
+
+    /// `6/9 running`.
+    pub fn count(&self) -> String {
+        format!("{}/{} running", self.running(), self.expected())
+    }
 }
 
 /// One compose service of a deployment.
@@ -56,38 +73,94 @@ pub struct Service {
     pub role: String,
     /// The marketplace id, for a model.
     pub model: Option<String>,
-    /// docker's state: `running`, `exited`, ...; `not running` when there is
-    /// no container at all.
+    /// docker's state: `running`, `exited`, ...; [`NOT_CREATED`] when there
+    /// is no container at all.
     pub state: String,
+    /// The code the container ended with, when it ended.
+    pub exit_code: Option<i32>,
     pub health: Option<String>,
     pub cpu: Option<String>,
     pub memory: Option<String>,
     pub url: Option<String>,
 }
 
+impl Service {
+    /// Whether this is a one-shot that did its task: it is not running, and
+    /// nothing is wrong.
+    pub fn is_done(&self) -> bool {
+        self.state == "exited" && self.exit_code == Some(0) && is_one_shot(&self.service)
+    }
+
+    /// The state in words: docker's own, with the health or the exit code.
+    pub fn state_text(&self) -> String {
+        if self.is_done() {
+            return "done".to_string();
+        }
+        match (&self.health, self.exit_code) {
+            (Some(health), _) => format!("{} ({health})", self.state),
+            (None, Some(code)) => format!("{} ({code})", self.state),
+            (None, None) => self.state.clone(),
+        }
+    }
+}
+
+/// A deployment as its directory describes it.
+pub struct Deployment {
+    pub project: Project,
+    /// The services of chap-core and the components that stay up, each with
+    /// its role. The models are in the state of the project.
+    pub services: Vec<(String, &'static str)>,
+}
+
+/// Read the deployment in `dir`, or `None` when there is none to read.
+pub fn read(dir: &Path) -> Option<Deployment> {
+    let project = Project::load(dir).ok()?;
+    let services = [
+        (BASE_COMPOSE, ROLE_CHAP_CORE),
+        (DHIS2_COMPOSE, ROLE_DHIS2),
+        (OGS_COMPOSE, ROLE_OGS),
+        (S3_COMPOSE, ROLE_S3),
+    ]
+    .into_iter()
+    .filter(|(file, _)| project.state.compose_files.iter().any(|f| f == file))
+    .filter_map(|(file, role)| {
+        let text = std::fs::read_to_string(project.dir.join(file)).ok()?;
+        Some((crate::compose::spec::compose_services(&text)?, role))
+    })
+    .flat_map(|(names, role)| names.into_iter().map(move |name| (name, role)))
+    .filter(|(name, _)| !is_one_shot(name))
+    .collect();
+    Some(Deployment { project, services })
+}
+
 /// Every deployment there is to show, from the containers docker knows and
-/// from the deployments on disk that have none running.
+/// from the deployments on disk that have none, or why docker did not answer.
 ///
 /// `known` are deployment directories to show even without containers: the
 /// one the command was run in, and every `chap-devops run` group.
-pub fn collect(known: &[PathBuf]) -> Vec<Node> {
-    build(
-        &docker::chap_devops_containers(),
-        &docker::container_usage(),
-        known,
-        &|dir| Project::load(dir).ok(),
-    )
+pub fn collect(known: &[PathBuf]) -> Result<Vec<Node>, String> {
+    let containers = docker::chap_devops_containers()?;
+    Ok(build(&containers, &usage(&containers), known, &read))
 }
 
-/// [`collect`] with docker's answers and the project loader handed in.
+/// What the containers use, by container name; docker is not asked when none
+/// of them runs.
+pub fn usage(containers: &[Labeled]) -> BTreeMap<String, docker::Usage> {
+    match containers.iter().any(|c| c.state == "running") {
+        true => docker::container_usage(),
+        false => BTreeMap::new(),
+    }
+}
+
+/// [`collect`] with docker's answers and the reader of a directory handed in.
 pub fn build(
     containers: &[Labeled],
     usage: &BTreeMap<String, docker::Usage>,
     known: &[PathBuf],
-    load: &dyn Fn(&std::path::Path) -> Option<Project>,
+    read: &dyn Fn(&Path) -> Option<Deployment>,
 ) -> Vec<Node> {
     let mut nodes: BTreeMap<String, Node> = BTreeMap::new();
-    let mut projects: BTreeMap<String, Project> = BTreeMap::new();
+    let mut deployments: BTreeMap<String, Deployment> = BTreeMap::new();
 
     for container in containers {
         let Some(project_name) = container.label(docker::COMPOSE_PROJECT_LABEL) else {
@@ -97,36 +170,17 @@ pub fn build(
             .label(docker::COMPOSE_SERVICE_LABEL)
             .unwrap_or(&container.name)
             .to_string();
-        // A one-shot init container that did its job is not something to watch.
-        if service.ends_with("-init") && container.state == "exited" {
-            continue;
-        }
         let dir = container
             .label(docker::COMPOSE_DIR_LABEL)
             .map(PathBuf::from);
         if let Some(dir) = &dir
-            && !projects.contains_key(project_name)
-            && let Some(project) = load(dir)
+            && !deployments.contains_key(project_name)
+            && let Some(deployment) = read(dir)
         {
-            projects.insert(project_name.to_string(), project);
+            deployments.insert(project_name.to_string(), deployment);
         }
-        let node = nodes.entry(project_name.to_string()).or_insert_with(|| {
-            let group = container.label(docker::GROUP_LABEL).map(str::to_string);
-            let kind = match container.label(docker::KIND_LABEL) {
-                Some("run") => Kind::Run,
-                _ => Kind::Init,
-            };
-            Node {
-                project: project_name.to_string(),
-                name: display_name(kind, group.as_deref(), dir.as_deref(), project_name),
-                kind,
-                group,
-                dir: dir.clone(),
-                services: Vec::new(),
-            }
-        });
         let used = usage.get(&container.name);
-        node.services.push(Service {
+        let service = Service {
             service,
             role: container
                 .label(docker::ROLE_LABEL)
@@ -134,17 +188,44 @@ pub fn build(
                 .to_string(),
             model: container.label(docker::MODEL_LABEL).map(str::to_string),
             state: container.state.clone(),
+            exit_code: container.exit_code(),
             health: container.health().map(str::to_string),
             cpu: used.map(|u| u.cpu.clone()).filter(|c| !c.is_empty()),
             memory: used.map(|u| u.memory.clone()).filter(|m| !m.is_empty()),
             url: None,
-        });
+        };
+        // An init container that did its task is not something to watch; one
+        // that failed is the reason that its service does not start.
+        if service.service.ends_with("-init") && service.is_done() {
+            continue;
+        }
+        nodes
+            .entry(project_name.to_string())
+            .or_insert_with(|| {
+                let group = container.label(docker::GROUP_LABEL).map(str::to_string);
+                let kind = match container.label(docker::KIND_LABEL) {
+                    Some("run") => Kind::Run,
+                    _ => Kind::Init,
+                };
+                Node {
+                    project: project_name.to_string(),
+                    name: display_name(kind, group.as_deref(), dir.as_deref(), project_name),
+                    kind,
+                    group,
+                    dir: dir.clone(),
+                    services: Vec::new(),
+                }
+            })
+            .services
+            .push(service);
     }
 
-    // The deployments asked about by path: shown even with nothing running,
-    // and their enabled models listed as not running.
+    // The deployments asked about by path: shown even with no container.
     for dir in known {
-        let Some(project) = load(dir) else { continue };
+        let Some(deployment) = read(dir) else {
+            continue;
+        };
+        let project = &deployment.project;
         let Some(name) = project.compose_project_name() else {
             continue;
         };
@@ -154,7 +235,7 @@ pub fn build(
         if group.is_some() && project.state.models.is_empty() && !nodes.contains_key(&name) {
             continue;
         }
-        let node = nodes.entry(name.clone()).or_insert_with(|| {
+        nodes.entry(name.clone()).or_insert_with(|| {
             let kind = match group {
                 Some(_) => Kind::Run,
                 None => Kind::Init,
@@ -168,26 +249,14 @@ pub fn build(
                 services: Vec::new(),
             }
         });
-        for (id, model) in &project.state.models {
-            if !node.services.iter().any(|s| s.service == model.service_id) {
-                node.services.push(Service {
-                    service: model.service_id.clone(),
-                    role: "model".to_string(),
-                    model: Some(id.clone()),
-                    state: "not running".to_string(),
-                    health: None,
-                    cpu: None,
-                    memory: None,
-                    url: None,
-                });
-            }
-        }
-        projects.entry(name).or_insert(project);
+        deployments.entry(name).or_insert(deployment);
     }
 
     let mut out: Vec<Node> = nodes.into_values().collect();
     for node in &mut out {
-        if let Some(project) = projects.get(&node.project) {
+        if let Some(deployment) = deployments.get(&node.project) {
+            add_not_created(node, deployment);
+            let project = &deployment.project;
             for service in &mut node.services {
                 service.url = url_of(project, service);
                 if service.model.is_none() {
@@ -207,13 +276,39 @@ pub fn build(
     out
 }
 
+/// Add the services of the deployment that have no container.
+fn add_not_created(node: &mut Node, deployment: &Deployment) {
+    let models = deployment
+        .project
+        .state
+        .models
+        .iter()
+        .map(|(id, model)| (&model.service_id, ROLE_MODEL, Some(id.clone())));
+    let defined = deployment
+        .services
+        .iter()
+        .map(|(name, role)| (name, *role, None))
+        .chain(models);
+    for (name, role, model) in defined {
+        if node.services.iter().any(|s| s.service == *name) {
+            continue;
+        }
+        node.services.push(Service {
+            service: name.clone(),
+            role: role.to_string(),
+            model,
+            state: NOT_CREATED.to_string(),
+            exit_code: None,
+            health: None,
+            cpu: None,
+            memory: None,
+            url: None,
+        });
+    }
+}
+
 /// What a person calls a deployment.
-fn display_name(
-    kind: Kind,
-    group: Option<&str>,
-    dir: Option<&std::path::Path>,
-    project: &str,
-) -> String {
+fn display_name(kind: Kind, group: Option<&str>, dir: Option<&Path>, project: &str) -> String {
     match (kind, group) {
         (Kind::Run, Some(group)) => format!("run/{group}"),
         _ => dir

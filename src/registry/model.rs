@@ -196,7 +196,10 @@ pub struct Covariates {
 /// Channel pointers into [`Model::versions`].
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Channels {
-    pub stable: String,
+    /// The newest verified version. A model with no verified version yet
+    /// has none: the marketplace lists it with `latest` only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stable: Option<String>,
     pub latest: String,
 }
 
@@ -238,13 +241,30 @@ impl Version {
     }
 }
 
+/// The marketplace review of one version: `verified` after three maintainers
+/// reviewed its code, `unverified` when one maintainer listed it without a
+/// review. A version that loses its review is `deprecated` or `yanked`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum VersionStatus {
     Verified,
+    Unverified,
     Unstable,
     Deprecated,
     Yanked,
+}
+
+impl VersionStatus {
+    /// The word for it, as the marketplace writes it.
+    pub fn label(self) -> &'static str {
+        match self {
+            VersionStatus::Verified => "verified",
+            VersionStatus::Unverified => "unverified",
+            VersionStatus::Unstable => "unstable",
+            VersionStatus::Deprecated => "deprecated",
+            VersionStatus::Yanked => "yanked",
+        }
+    }
 }
 
 /// A verified configuration; `config` is the flat object chapkit accepts as
@@ -296,6 +316,34 @@ impl Model {
         self.kind == Kind::Starter
     }
 
+    /// The version `channel` points at; `None` for the stable channel of a
+    /// model with no verified version yet.
+    pub fn channel_version(&self, channel: Channel) -> Option<&str> {
+        match channel {
+            Channel::Stable => self.channels.stable.as_deref(),
+            Channel::Latest => Some(self.channels.latest.as_str()),
+        }
+    }
+
+    /// The marketplace review of the version `chap-devops models enable` takes
+    /// without `--version` or `--channel`: the stable one, or the latest one
+    /// when there is no stable one. `None` for a model this deployment added
+    /// itself, which the marketplace never reviewed.
+    pub fn review(&self) -> Option<VersionStatus> {
+        if self.manual {
+            return None;
+        }
+        self.version(self.default_version()).map(|v| v.status)
+    }
+
+    /// The stable version, or the latest one when there is no stable one.
+    pub fn default_version(&self) -> &str {
+        self.channels
+            .stable
+            .as_deref()
+            .unwrap_or(&self.channels.latest)
+    }
+
     /// Look up a version by its `version` string.
     pub fn version(&self, v: &str) -> Option<&Version> {
         self.versions
@@ -313,7 +361,15 @@ impl Model {
     /// take another one.
     pub fn resolve(&self, sel: &VersionSelector) -> crate::error::Result<&Version> {
         let wanted = match sel {
-            VersionSelector::Channel(Channel::Stable) => self.channels.stable.clone(),
+            VersionSelector::Channel(Channel::Stable) => {
+                self.channels
+                    .stable
+                    .clone()
+                    .ok_or_else(|| crate::error::ChapError::NoStable {
+                        id: self.id.clone(),
+                        latest: self.channels.latest.clone(),
+                    })?
+            }
             VersionSelector::Channel(Channel::Latest) => self.channels.latest.clone(),
             VersionSelector::Exact(v) => v.clone(),
         };
@@ -382,8 +438,6 @@ impl Model {
         crate::compose::image_ref(&self.source.image, &v.pinned_tag())
     }
 
-    /// Whether the service needs `platform: linux/amd64`, i.e. whether it is
-    /// built on the R-INLA runtime.
     /// How the catalogue is listed: starters after models, then by
     /// maturity, then by name, because a tie on maturity is not a reason to
     /// fall back on the order a directory listing happened to have.
@@ -398,6 +452,8 @@ impl Model {
         )
     }
 
+    /// Whether the service needs `platform: linux/amd64`, i.e. whether it is
+    /// built on the R-INLA runtime.
     pub fn needs_amd64(&self) -> bool {
         runtime_base(&self.source.runtime_image) == R_INLA_RUNTIME
     }

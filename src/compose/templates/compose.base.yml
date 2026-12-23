@@ -15,7 +15,10 @@ services:
       CHAP_DATA: /data
       CHAP_ROOT_PATH: ${CHAP_ROOT_PATH:-}
       CHAP_API_TOKEN: ${CHAP_API_TOKEN:-}
+      # Gates chapkit service registration. Unset leaves the service registry open.
+      SERVICEKIT_REGISTRATION_KEY: ${SERVICEKIT_REGISTRATION_KEY:-}
       CHAP_CORS_ORIGINS: ${CHAP_CORS_ORIGINS:-}
+      WEB_CONCURRENCY: ${CHAP_API_WORKERS:-1}
     read_only: true
     security_opt:
       - no-new-privileges:true
@@ -39,7 +42,7 @@ services:
       - default
       - backend
     ports:
-      - "8000:8000"
+      - "${CHAP_BIND_ADDRESS:-127.0.0.1}:8000:8000"
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 5s
@@ -122,7 +125,11 @@ services:
         target: /data/pytensor
   redis:
     restart: unless-stopped
-    image: valkey/valkey:8
+    image: valkey/valkey:8@sha256:5032c4dd7abe08d6fd9382054608183e2bf1f7e3895ef619b8784698454325f7
+    # Job status and logs live here; append-only on a volume keeps them across restarts.
+    command: ["valkey-server", "--appendonly", "yes"]
+    volumes:
+      - valkey-data:/data
     networks:
       - backend
     healthcheck:
@@ -134,7 +141,7 @@ services:
 
   postgres:
     restart: unless-stopped
-    image: postgres:17
+    image: postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-chap}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-chap}
@@ -154,6 +161,7 @@ services:
 
 volumes:
   chap-db: {}
+  valkey-data: {}
   logs: {}
   renv: {}
   uv: {}

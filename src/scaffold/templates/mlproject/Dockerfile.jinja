@@ -14,7 +14,7 @@ WORKDIR /work
 {% if is_r %}
 
 # R packages that the scripts need and the base image does not have:
-# RUN Rscript -e 'install.packages(c("forecast"), repos = "https://cloud.r-project.org")'
+# RUN Rscript -e 'options(repos = "https://p3m.dev/cran/__linux__/trixie/latest"); pak::pkg_install("forecast")'
 {% else %}
 
 # The base image has numpy, pandas, scipy, scikit-learn, statsmodels,

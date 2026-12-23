@@ -10,12 +10,16 @@
 
 use super::write::POLL;
 use crate::api::Api;
+use crate::cli::BenchArgs;
 use crate::commands::Ctx;
-use crate::commands::chap_jobs::{database_result, job_failure, job_status, post, post_text};
+use crate::commands::chap_jobs::{
+    database_result, delete_paths, job_failure, job_status, post, post_text,
+};
 use crate::commands::modeltest::first_line;
+use crate::error::{ChapError, Result};
 use crate::jobs::Outcome;
 use crate::output::Message;
-use crate::synthetic::Dataset;
+use crate::synthetic::{Dataset, PeriodType};
 use serde::Serialize;
 use serde_json::Value;
 use std::time::Instant;
@@ -24,6 +28,9 @@ use std::time::Instant;
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Prediction {
     pub backtest_id: i64,
+    /// The name of the setup and of the dataset of the run.
+    #[serde(skip)]
+    pub name: String,
     pub setup_id: Option<i64>,
     pub job: Option<String>,
     /// The last status chap-core gave, or `not started`.
@@ -33,10 +40,20 @@ pub struct Prediction {
     pub prediction_id: Option<i64>,
     /// The dataset chap-core made from the observations of the run.
     pub dataset_id: Option<i64>,
+    /// Whether chap-core can have stored a dataset that it did not name.
+    #[serde(skip)]
+    pub dataset_unknown: bool,
     pub entries: Option<usize>,
     pub expected_entries: Option<usize>,
     /// Why it failed; `None` when it passed.
     pub problem: Option<String>,
+}
+
+impl Prediction {
+    /// Whether the job started and no poll saw it end.
+    pub fn is_running(&self) -> bool {
+        self.job.is_some() && self.seconds.is_none()
+    }
 }
 
 /// One entry for each org unit and forecast period, from the prediction row.
@@ -46,7 +63,43 @@ pub fn expected_entries(row: &Value) -> Option<usize> {
     Some(units * periods)
 }
 
-/// Make the prediction from `backtest`, and wait until `until` for it.
+/// Refuse `--predict` with data that chap-core cannot predict from: it needs
+/// two whole years, and by its count 104 weeks are less than that (`BUGS.md`).
+pub fn check_periods(args: &BenchArgs) -> Result<()> {
+    if !args.predict {
+        return Ok(());
+    }
+    let spec = args.synthetic.spec();
+    let mut each: Vec<(u64, PeriodType)> = args
+        .sizes
+        .iter()
+        .map(|s| (s.periods, s.period_type))
+        .collect();
+    if each.is_empty() {
+        each.push((spec.periods as u64, spec.period_type));
+    }
+    for (periods, kind) in each {
+        let (least, name) = match kind {
+            PeriodType::Week => (105, "weeks"),
+            PeriodType::Month => (24, "months"),
+        };
+        if periods < least {
+            let option = match args.sizes.is_empty() {
+                true => format!("`--periods {least}`"),
+                false => "a larger size in `--sizes`".to_string(),
+            };
+            return Err(ChapError::Usage(format!(
+                "--predict needs at least {least} {name}, and the dataset has {periods}: chap-core \
+                 predicts only from two whole years; give {option}"
+            ))
+            .into());
+        }
+    }
+    Ok(())
+}
+
+/// Make the prediction from `backtest`, and wait until `until` for it. `name`
+/// is the name of this run only: it finds the dataset after a failure.
 pub fn make(
     ctx: &Ctx,
     api: &Api,
@@ -57,6 +110,7 @@ pub fn make(
 ) -> Prediction {
     let mut made = Prediction {
         backtest_id: backtest,
+        name: name.to_string(),
         status: "not started".to_string(),
         ..Prediction::default()
     };
@@ -114,8 +168,9 @@ pub fn make(
         }
         if crate::interrupt::requested() || Instant::now() + POLL >= until {
             made.problem = Some(format!(
-                "still {}; `chap-devops jobs show {job}` shows where it is",
-                made.status
+                "still {}; {} shows where it is",
+                made.status,
+                api.job_command("show", &job)
             ));
             return made;
         }
@@ -125,9 +180,13 @@ pub fn make(
     if Outcome::of(&made.status) != Outcome::Done {
         let (why, next) = job_failure(api, &job);
         made.problem = Some(format!("{why}; {next}"));
+        // The job stores the dataset before it predicts, so a job that
+        // failed can leave one behind.
+        find_dataset(api, &mut made);
         return made;
     }
     let Some(id) = database_result(api, &job) else {
+        find_dataset(api, &mut made);
         made.problem = Some("it finished without saying which prediction it wrote".to_string());
         return made;
     };
@@ -138,6 +197,9 @@ pub fn make(
             .and_then(Value::as_i64)
             .or_else(|| r.get("dataset")?.get("id")?.as_i64())
     });
+    if made.dataset_id.is_none() {
+        find_dataset(api, &mut made);
+    }
     made.expected_entries = row.as_ref().and_then(expected_entries);
     made.entries = api
         .get_json(&format!(
@@ -147,6 +209,27 @@ pub fn make(
         .and_then(|entries| entries.as_array().map(Vec::len));
     made.problem = check(made.entries, made.expected_entries);
     made
+}
+
+/// Find the dataset that the job of the prediction stored, by its name. Two
+/// with that name do not show which one it is.
+fn find_dataset(api: &Api, made: &mut Prediction) {
+    let Ok(list) = api.get_json("/v1/crud/datasets") else {
+        made.dataset_unknown = true;
+        return;
+    };
+    let ids: Vec<i64> = list
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|d| d.get("name").and_then(Value::as_str) == Some(made.name.as_str()))
+        .filter_map(|d| d.get("id")?.as_i64())
+        .collect();
+    match ids.as_slice() {
+        [] => {}
+        [id] => made.dataset_id = Some(*id),
+        _ => made.dataset_unknown = true,
+    }
 }
 
 /// The problem with a finished prediction, if there is one.
@@ -161,11 +244,11 @@ pub fn check(entries: Option<usize>, expected: Option<usize>) -> Option<String> 
     }
 }
 
-/// Delete the rows of the prediction, in the order chap-core accepts: the
-/// prediction, the dataset of the run, then the setup, which holds the
-/// backtest. Returns what was kept or left behind.
-pub fn drop_rows(ctx: &Ctx, api: &Api, made: &Prediction, keep: bool) -> Vec<Message> {
-    let paths: Vec<String> = [
+/// The rows of the prediction, in the order chap-core accepts to delete
+/// them: the prediction, the dataset of the run, then the setup, which holds
+/// the backtest.
+pub fn paths(made: &Prediction) -> Vec<String> {
+    [
         made.prediction_id
             .map(|id| format!("/v1/crud/predictions/{id}")),
         made.dataset_id.map(|id| format!("/v1/crud/datasets/{id}")),
@@ -174,30 +257,36 @@ pub fn drop_rows(ctx: &Ctx, api: &Api, made: &Prediction, keep: bool) -> Vec<Mes
     ]
     .into_iter()
     .flatten()
-    .collect();
-    if keep || paths.is_empty() {
-        return Vec::new();
-    }
-    let mut lines = Vec::new();
-    for path in paths {
-        let command = format!("`chap-devops api DELETE {path}`");
-        match api.send("DELETE", &path, None) {
-            Ok(answer) if answer.is_success() => ctx.out.verbose(&format!("deleted {path}")),
-            Ok(answer) => lines.push(Message::warning(format!(
-                "could not delete {path} ({}); remove it with {command}",
-                answer.status_line()
-            ))),
-            Err(e) => lines.push(Message::warning(format!(
-                "could not delete {path} ({}); remove it with {command}",
-                first_line(&e.to_string())
-            ))),
+    .collect()
+}
+
+/// Delete [`paths`], or name them with `keep`. Returns what was kept or left
+/// behind.
+pub fn drop_rows(ctx: &Ctx, api: &Api, made: &Prediction, keep: bool) -> Vec<Message> {
+    let paths = paths(made);
+    let mut lines = match keep {
+        false => delete_paths(ctx, api, &paths),
+        true if paths.is_empty() => Vec::new(),
+        true => {
+            let commands: Vec<String> = paths.iter().map(|p| api.command("DELETE", p)).collect();
+            vec![Message::info(format!(
+                "kept the rows of the prediction; before the backtests, remove them with {}",
+                commands.join(", then ")
+            ))]
         }
+    };
+    if made.dataset_unknown {
+        lines.push(Message::warning(format!(
+            "chap-core can still have the dataset `{}` of the prediction; {} lists the datasets",
+            made.name,
+            api.command("GET", "/v1/crud/datasets")
+        )));
     }
     lines
 }
 
 /// The closing line about the prediction.
-pub fn line(made: &Prediction, kept: bool) -> Message {
+pub fn line(api: &Api, made: &Prediction, kept: bool) -> Message {
     match (&made.problem, made.prediction_id) {
         (None, Some(id)) => {
             let took = made
@@ -206,7 +295,8 @@ pub fn line(made: &Prediction, kept: bool) -> Message {
                 .unwrap_or_default();
             let next = match kept {
                 true => format!(
-                    "; `chap-devops bench --page prediction --prediction {id}` times its page"
+                    "; `chap-devops bench --page prediction --prediction {id}{}` times its page",
+                    api.url_option()
                 ),
                 false => String::new(),
             };

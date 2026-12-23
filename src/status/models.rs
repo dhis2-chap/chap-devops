@@ -2,6 +2,7 @@
 //! `/health` on a deployment without chap-core.
 
 use super::time::ago;
+use crate::parallel;
 use crate::project::Project;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -34,11 +35,16 @@ pub enum ModelState {
     /// the model registered and not from where chap-core runs, such as
     /// `localhost` seen from inside chap-core's container.
     Unreachable,
+    /// Docker could not be asked whether its container runs, and nothing else
+    /// said that it does.
+    Unknown,
     /// chap-core knows it, and has no configured model of the version it
     /// registered with, so nothing can run it and the Modeling App does not
     /// list it. chap-core 2.4 and later makes none from a registration;
     /// `chap-devops models configs sync` makes them.
     NotConfigured,
+    /// Its container stopped with an error or restarts again and again.
+    Unhealthy,
 }
 
 impl ModelState {
@@ -54,6 +60,8 @@ impl ModelState {
             ModelState::RunningNotAnswering => "running, not answering",
             ModelState::Unreachable => "registered, unreachable",
             ModelState::NotConfigured => "registered, not configured",
+            ModelState::Unhealthy => "unhealthy",
+            ModelState::Unknown => "unknown",
         }
     }
 
@@ -66,6 +74,8 @@ impl ModelState {
                 | ModelState::Paused
                 | ModelState::RunningNotAnswering
                 | ModelState::Unreachable
+                | ModelState::Unhealthy
+                | ModelState::Unknown
         )
     }
 }
@@ -128,17 +138,21 @@ pub fn proxied_health_path(service_id: &str) -> String {
 /// answers `Some(what came back)` when that failed in a way that means
 /// chap-core could not get to the model (a 5xx, or no answer), and `None`
 /// otherwise - a 404 included, since a chap-core without the proxy route
-/// cannot say either way.
+/// cannot say either way. The models are asked in parallel, because one that
+/// hangs costs a whole timeout.
 pub fn mark_unreachable(
     rows: &mut [ModelStatus],
     registered: &[RegisteredService],
-    probe: &dyn Fn(&str) -> Option<String>,
+    probe: &(dyn Fn(&str) -> Option<String> + Sync),
 ) {
-    for row in rows
+    let mut asked: Vec<&mut ModelStatus> = rows
         .iter_mut()
         .filter(|row| row.state == ModelState::Registered)
-    {
-        if let Some(answer) = probe(&row.id) {
+        .collect();
+    let ids: Vec<String> = asked.iter().map(|row| row.id.clone()).collect();
+    let answers = parallel::map(&ids, parallel::AT_ONCE, |id| probe(id));
+    for (row, answer) in asked.iter_mut().zip(answers) {
+        if let Some(answer) = answer {
             row.state = ModelState::Unreachable;
             row.unreachable = Some(Unreachable {
                 registered_url: registered
@@ -311,17 +325,12 @@ pub fn revision_warnings(
         .filter(|row| matches!(row.state, ModelState::Unmanaged | ModelState::NotConfigured))
         .filter_map(|row| {
             let service = registered.iter().find(|s| s.id == row.id)?;
-            let prefix = format!("{}:", row.id);
             let managed = row.state == ModelState::NotConfigured;
             let problem = if service.reports_no_revision(sends_revision) {
                 RevisionProblem::NoRevision
             } else if managed {
                 return None;
-            } else if configured.iter().any(|model| {
-                !model.archived
-                    && (model.name == row.id || model.name.starts_with(&prefix))
-                    && model.health.as_deref() == Some("revision_mismatch")
-            }) {
+            } else if revision_mismatch(configured, &row.id) {
                 RevisionProblem::RevisionMismatch
             } else if crate::configs::sync::is_configured(configured, &row.id, None)
                 && !crate::configs::sync::is_configured(configured, &row.id, Some(&service.version))
@@ -339,6 +348,21 @@ pub fn revision_warnings(
         })
         .collect()
 }
+
+/// Whether chap-core refuses a configured model of the service `id`, because
+/// it stored the template from another git revision.
+pub(crate) fn revision_mismatch(
+    configured: &[crate::modeltest::ConfiguredModel],
+    id: &str,
+) -> bool {
+    let prefix = format!("{id}:");
+    configured.iter().any(|model| {
+        !model.archived
+            && (model.name == id || model.name.starts_with(&prefix))
+            && model.health.as_deref() == Some("revision_mismatch")
+    })
+}
+
 /// The models of this deployment that registered a `git_revision` that is
 /// not the commit of their pin, as `chap-admin` checks after an install. Only
 /// a `sha-` image tag names a commit, so another tag is not checked.
@@ -445,35 +469,36 @@ pub const MODEL_HEALTH_PATH: &str = "/health";
 ///
 /// `answers` is asked only about a model whose container is up and that has a
 /// host port, so a stopped deployment costs no timeouts. A model with no host
-/// port (one enabled with `--port none`) cannot be asked from out here, so its
-/// container is the whole answer.
+/// port cannot be asked from out here, so its container is the whole answer.
+/// The models are asked in parallel.
 pub fn standalone_model_rows(
     enabled: &[(String, Option<u16>)],
     running: &BTreeSet<String>,
-    answers: &dyn Fn(u16) -> bool,
+    answers: &(dyn Fn(u16) -> bool + Sync),
 ) -> Vec<ModelStatus> {
+    let states = parallel::map(enabled, parallel::AT_ONCE, |(id, host_port)| {
+        match (running.contains(id), host_port) {
+            (false, _) => ModelState::NotRunning,
+            (true, Some(port)) if !answers(*port) => ModelState::RunningNotAnswering,
+            (true, _) => ModelState::Up,
+        }
+    });
     enabled
         .iter()
-        .map(|(id, host_port)| {
-            let state = match (running.contains(id), host_port) {
-                (false, _) => ModelState::NotRunning,
-                (true, Some(port)) if !answers(*port) => ModelState::RunningNotAnswering,
-                (true, _) => ModelState::Up,
-            };
-            ModelStatus {
-                id: id.clone(),
-                state,
-                reach: match host_port {
-                    Some(port) => format!("http://localhost:{port}"),
-                    None => "internal".to_string(),
-                },
-                host_port: *host_port,
-                last_ping: None,
-                registered_as: None,
-                young: false,
-                added_from: None,
-                unreachable: None,
-            }
+        .zip(states)
+        .map(|((id, host_port), state)| ModelStatus {
+            id: id.clone(),
+            state,
+            reach: match host_port {
+                Some(port) => format!("http://localhost:{port}"),
+                None => "internal".to_string(),
+            },
+            host_port: *host_port,
+            last_ping: None,
+            registered_as: None,
+            young: false,
+            added_from: None,
+            unreachable: None,
         })
         .collect()
 }
@@ -483,9 +508,19 @@ pub fn standalone_model_rows(
 /// chap-core's read-only proxy, which reaches a registered service over the
 /// compose network without any port of its own.
 pub fn reach(project: &Project, host_port: Option<u16>, service_id: &str) -> String {
-    match host_port {
-        Some(port) => format!("http://localhost:{port}"),
-        None => format!("internal (proxy: {})", project.proxy_url(service_id)),
+    match (project.model_url(service_id, host_port), host_port) {
+        (Some(url), Some(_)) => url,
+        (Some(url), None) => format!("internal (proxy: {url})"),
+        (None, _) => "internal (no host port, and no chap-core)".to_string(),
+    }
+}
+
+/// What the model tables say for a model with no host port: chap-core's proxy
+/// is the way in, and without a chap-core there is none.
+pub fn no_port_label(has_api: bool) -> &'static str {
+    match has_api {
+        true => "via chap-core",
+        false => "no host port",
     }
 }
 

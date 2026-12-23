@@ -6,10 +6,10 @@ use std::collections::BTreeSet;
 
 /// Compose services of this project that have a running container.
 ///
-/// Best-effort by design: this only sharpens a hint in `chap-devops status`, so no
-/// docker, no daemon, or an output shape we do not recognise all yield an
-/// empty set rather than an error. Nothing is printed either - `status` has
-/// already said what it knows about the API.
+/// Best-effort by design, for the callers that show or hint: no docker, no
+/// daemon, or an output shape we do not recognise all yield an empty set
+/// rather than an error. A caller that changes data because a service does not
+/// run asks [`running_containers_or_why`], where the two are not the same.
 pub fn running_services(project: &Project) -> BTreeSet<String> {
     match compose_capture(project, &["ps", "--format", "json"]) {
         Some(text) => parse_ps_json(&text),
@@ -65,11 +65,22 @@ pub struct Container {
     pub published: Vec<u16>,
 }
 
+/// Whether an exit code is a clean end or a stop by a signal: SIGINT, SIGKILL
+/// or SIGTERM.
+pub fn is_stop(code: i64) -> bool {
+    matches!(code, 0 | 130 | 137 | 143)
+}
+
 impl Container {
     /// Whether this container is up. A `ps` that reported no state at all is
     /// treated as running: plain `ps` lists what is up.
     pub fn is_running(&self) -> bool {
         self.state.is_empty() || self.state.eq_ignore_ascii_case("running")
+    }
+
+    /// Whether somebody paused it: up, and it does nothing.
+    pub fn is_paused(&self) -> bool {
+        self.state.eq_ignore_ascii_case("paused")
     }
 
     /// When compose created it, in seconds since the Unix epoch.
@@ -108,6 +119,26 @@ impl Container {
     /// and nothing that depends on it will start.
     pub fn is_unhealthy(&self) -> bool {
         self.health.eq_ignore_ascii_case("unhealthy")
+    }
+
+    /// Whether it stopped by itself, with an error: see [`is_stop`].
+    ///
+    /// Docker stops a container with a signal, so an exit by SIGINT, SIGKILL
+    /// or SIGTERM (130, 137, 143) is a stop, not an error.
+    pub fn exited_with_error(&self) -> bool {
+        self.state.eq_ignore_ascii_case("exited")
+            && self
+                .status
+                .strip_prefix("Exited (")
+                .and_then(|rest| rest.split(')').next())
+                .and_then(|code| code.parse::<i64>().ok())
+                .is_some_and(|code| !is_stop(code))
+    }
+
+    /// Whether it does not run and does not start: it stopped with an error,
+    /// or docker restarts it again and again.
+    pub fn has_failed(&self) -> bool {
+        self.state.eq_ignore_ascii_case("restarting") || self.exited_with_error()
     }
 
     /// The identity `up` compares before and after: a restarted service keeps
@@ -177,6 +208,15 @@ pub fn running_of(containers: &[Container]) -> BTreeSet<String> {
     containers
         .iter()
         .filter(|c| c.is_running())
+        .map(|c| c.service.clone())
+        .collect()
+}
+
+/// The services with a paused container, out of a [`containers`] list.
+pub fn paused_of(containers: &[Container]) -> BTreeSet<String> {
+    containers
+        .iter()
+        .filter(|c| c.is_paused())
         .map(|c| c.service.clone())
         .collect()
 }

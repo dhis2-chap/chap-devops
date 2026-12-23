@@ -4,18 +4,20 @@
 //! forecasts is a failure, so a run with more workers can be compared with
 //! a run with one. See `docs/bench.md`.
 
+use super::cleanup;
 use super::measure::human_ms;
 use crate::api::Api;
 use crate::cli::BenchArgs;
 use crate::commands::Ctx;
-use crate::commands::chap_jobs::{Target, database_result, drop_rows, job_failure};
+use crate::commands::chap_jobs::{Target, database_result, job_failure};
 use crate::commands::dataset;
 use crate::commands::modeltest::first_line;
 use crate::error::{ChapError, Result};
 use crate::jobs::Outcome;
-use crate::output::{Level, Message, Report};
+use crate::output::{Level, Report};
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 /// How often the running jobs are asked whether they have finished.
@@ -38,16 +40,15 @@ pub struct Backtest {
     pub status: String,
     /// How long the `create-backtests` request of its run took.
     pub request_seconds: Option<f64>,
-    /// From the answer to the request to the start of the job.
-    pub queued_seconds: Option<f64>,
-    /// How long the job ran, from its start and end time in `/v1/jobs`.
+    /// From when chap-core queued the job to its end, from `/v1/jobs`.
     pub seconds: Option<f64>,
-    /// When the request was answered, in seconds since the Unix epoch.
-    #[serde(skip)]
-    pub answered_at: Option<f64>,
     /// Whether a poll saw the job end.
     #[serde(skip)]
     pub ended: bool,
+    /// The backtest specification it is for.
+    pub specification_id: Option<i64>,
+    /// Whether it is a baseline that does not apply to the data.
+    pub not_applicable: bool,
     pub backtest_id: Option<i64>,
     pub forecasts: Option<usize>,
     pub expected_forecasts: Option<usize>,
@@ -85,18 +86,37 @@ pub fn check(forecasts: Option<usize>, expected: Option<usize>, metrics: usize) 
 }
 
 pub(super) fn run(ctx: &Ctx, args: &BenchArgs, target: &Target) -> Result<()> {
-    let emptied = match super::sizes::fresh_project(ctx, args, target.local)? {
+    crate::interrupt::install();
+    let fresh = super::sizes::fresh_project(ctx, args, target.local)?;
+    let api = target.api(Duration::from_secs(args.timeout));
+    // Before the first write: without this list, the run could take the
+    // baselines of other people for its own.
+    let baselines = || {
+        super::runs::baseline_jobs(&api).map_err(|e| match e.is::<ChapError>() {
+            true => e,
+            false => anyhow::anyhow!(
+                "{e}; no dataset was imported, because without this list bench cannot tell its \
+                 own baselines from the ones of other people"
+            ),
+        })
+    };
+    // A chap-core whose database is missing answers only after the database is
+    // made again, so with `--fresh-database` the list comes second.
+    let emptied = match &fresh {
         Some(project) => {
-            super::sizes::fresh_database(ctx, &project)?;
+            super::sizes::fresh_database(ctx, project)?;
             true
         }
         None => false,
     };
-    let api = Api::new(
-        &target.base,
-        target.token.clone(),
-        Duration::from_secs(args.timeout),
-    );
+    let before = baselines()?;
+    if crate::interrupt::requested() {
+        let what = match emptied {
+            true => "chap-core's database was emptied, and no dataset was imported",
+            false => "no dataset was imported",
+        };
+        return Err(ChapError::Interrupted(what.into()).into());
+    }
     let models = model_ids(&api, args.model.as_deref())?;
     let model = models
         .iter()
@@ -123,52 +143,68 @@ pub(super) fn run(ctx: &Ctx, args: &BenchArgs, target: &Target) -> Result<()> {
     phase("import");
     let spec = args.synthetic.spec();
     let mut synthetic = None;
-    let mut import_took = None;
-    let (dataset, dataset_job, made) = match args.dataset {
+    let mut imported = None;
+    let (dataset, dataset_name) = match args.dataset {
         Some(id) => {
-            api.get_json(&format!("/v1/crud/datasets/{id}")).map_err(|e| {
+            let row = api.get_json(&format!("/v1/crud/datasets/{id}")).map_err(|e| {
                 anyhow::anyhow!(
                     "chap-core has no dataset {id} ({}); leave out --dataset to import a new one",
                     first_line(&e.to_string())
                 )
             })?;
-            (id, None, false)
+            let name = row.get("name").and_then(Value::as_str).map(str::to_string);
+            (id, name)
         }
         None => {
             let data = crate::synthetic::generate(&spec);
             let name = format!("{}-bench-{stamp}", spec.name());
-            let imported = dataset::import(ctx, &api, &data, &name, args.synthetic.format, wait)?;
+            let format = args.synthetic.format;
+            let done = dataset::import(ctx, &api, &data, &name, format, wait, "--wait")?;
             ctx.out.verbose(&format!(
                 "dataset {} from {}",
-                imported.dataset,
+                done.dataset,
                 dataset::describe(&spec, data.rows())
             ));
-            import_took = Some((imported.request_seconds, imported.took()));
             synthetic = Some(data);
-            (imported.dataset, Some(imported.job), true)
+            let id = done.dataset;
+            imported = Some(done);
+            (id, Some(name))
         }
     };
-    let imported_in = started.elapsed().as_secs_f64();
+    let made = imported.is_some();
 
     // --- the backtests, all started before any is polled ---
     phase("backtests");
-    crate::interrupt::install();
-    crate::output::notice(&format!(
-        "starting {} runs of {model} on dataset {dataset}",
-        args.backtests
-    ));
-    let before = super::runs::baseline_jobs(&api);
+    if !crate::interrupt::requested() {
+        crate::output::notice(&format!(
+            "starting {} runs of {model} on dataset {dataset}",
+            args.backtests
+        ));
+    }
     let mut runs = super::runs::start(&api, &models, dataset, &stamp, args.backtests);
 
     // --- the wait, for the baselines too ---
-    let stopped = super::runs::wait(ctx, &api, &mut runs, &before, Instant::now() + wait);
-    super::runs::times(&api, &mut runs);
+    let waiting = Instant::now();
+    let stopped = super::runs::wait(
+        ctx,
+        &api,
+        &mut runs,
+        &before,
+        dataset_name.as_deref(),
+        waiting + wait,
+    );
+    let waited = waiting.elapsed();
+    super::runs::settle(&api, &mut runs);
 
-    // --- what each one stored ---
+    // --- what each one stored, the run's own backtests first ---
+    let mut own = cleanup::specifications(&runs);
     for run in runs.iter_mut() {
-        inspect(&api, run, wait);
+        inspect(&api, run, &own, waited);
+        if !run.baseline {
+            own.extend(run.specification_id);
+        }
     }
-    let still_running = runs.iter().any(|r| r.job.is_some() && !r.ended);
+    cleanup::leave_out_others(ctx, &mut runs);
 
     // --- the prediction, from the first backtest that passed ---
     if args.predict {
@@ -184,36 +220,35 @@ pub(super) fn run(ctx: &Ctx, args: &BenchArgs, target: &Target) -> Result<()> {
             &api,
             data,
             backtest,
-            &format!("bench-{stamp}"),
+            // The dataset is the run's own, so no other run has this name.
+            &format!("bench-{stamp}-{dataset}"),
             Instant::now() + wait,
         )),
         _ => None,
     };
     let phases = recorder.map(super::resources::Recorder::finish);
     let seen = second_user.map(|u| u.finish(&marks));
-    let prediction_running = prediction
-        .as_ref()
-        .is_some_and(|p| p.job.is_some() && p.seconds.is_none());
-    let mut cleanup: Vec<Message> = match (&prediction, still_running || prediction_running) {
-        (Some(p), false) => super::predict::drop_rows(ctx, &api, p, args.keep),
-        _ => Vec::new(),
-    };
+    let stopped = stopped
+        || (crate::interrupt::requested()
+            && prediction
+                .as_ref()
+                .is_some_and(super::predict::Prediction::is_running));
 
     // --- the cleanup, unless a job still uses the rows ---
-    let made_backtests: Vec<i64> = runs.iter().filter_map(|r| r.backtest_id).collect();
-    cleanup.extend(match (still_running || prediction_running, &dataset_job) {
-        (true, _) => vec![Message::warning(format!(
-            "kept dataset {dataset} and the backtests, because some jobs still run; \
-             `chap-devops jobs` lists them"
-        ))],
-        (false, Some(job)) => drop_rows(ctx, &api, &made_backtests, Some(dataset), job, args.keep),
-        (false, None) => drop_rows(ctx, &api, &made_backtests, None, "", args.keep),
-    });
+    let cleaned = cleanup::finish(
+        ctx,
+        &api,
+        &runs,
+        prediction.as_ref(),
+        dataset,
+        made,
+        args.keep,
+    );
 
     let failed = runs.iter().filter(|r| !r.passed()).count()
         + prediction.iter().filter(|p| p.problem.is_some()).count();
     if !ctx.out.json {
-        print!("{}", table(ctx, &runs));
+        crate::output::print_text(&table(ctx, &runs))?;
     }
     let server = super::server::describe(ctx, &api, target.local);
     let value = serde_json::json!({
@@ -223,8 +258,8 @@ pub(super) fn run(ctx: &Ctx, args: &BenchArgs, target: &Target) -> Result<()> {
         "models": models.iter().map(|(_, name)| name).collect::<Vec<_>>(),
         "dataset": dataset,
         "dataset_imported": made,
-        "import_seconds": made.then_some(imported_in),
-        "import_request_seconds": import_took.as_ref().map(|t| t.0),
+        "import_seconds": imported.as_ref().map(|i| i.seconds),
+        "import_request_seconds": imported.as_ref().map(|i| i.request_seconds),
         "backtest_request_seconds": runs.iter().filter_map(|r| r.request_seconds).fold(None, |m: Option<f64>, s| Some(m.map_or(s, |m| m.max(s)))),
         "backtests": runs,
         "prediction": prediction,
@@ -246,15 +281,15 @@ pub(super) fn run(ctx: &Ctx, args: &BenchArgs, target: &Target) -> Result<()> {
         {
             lines.info(line);
         }
-        if args.resources && !target.local {
-            lines.warning(super::RESOURCES_NEED_A_DEPLOYMENT);
+        if let Some(why) = super::no_resources(args, target.local, phases.is_some()) {
+            lines.warning(why);
         }
         for phase in seen.as_deref().unwrap_or_default() {
             lines.info(super::second_user::line(phase));
         }
         match &prediction {
             Some(p) => {
-                let message = super::predict::line(p, args.keep);
+                let message = super::predict::line(&api, p, args.keep);
                 match message.level {
                     Level::Warning => lines.warning(message.text),
                     _ => lines.info(message.text),
@@ -265,46 +300,26 @@ pub(super) fn run(ctx: &Ctx, args: &BenchArgs, target: &Target) -> Result<()> {
             }
             None => {}
         }
-        if cleanup.is_empty() && !still_running {
-            lines.info(deleted_line(made.then_some(dataset), &made_backtests));
-        }
-        for message in &cleanup {
+        for message in &cleaned {
             match message.level {
                 Level::Warning => lines.warning(message.text.as_str()),
                 _ => lines.info(message.text.as_str()),
             };
         }
-        if let Some((_, took)) = &import_took {
-            lines.hint(format!("the import took {took}"));
+        if let Some(imported) = &imported {
+            lines.hint(format!("the import took {}", imported.took()));
         }
         if target.local && failed > 0 {
             lines.hint("`chap-devops logs worker` shows what the worker did");
         }
     })?;
+    if stopped {
+        std::process::exit(crate::interrupt::EXIT_CODE);
+    }
     if failed > 0 {
         std::process::exit(EXIT_FAILED);
     }
     Ok(())
-}
-
-/// What the cleanup deleted, when it deleted all of it.
-pub fn deleted_line(dataset: Option<i64>, backtests: &[i64]) -> String {
-    let mut ids = backtests.to_vec();
-    ids.sort_unstable();
-    ids.dedup();
-    let backtests = match ids.len() {
-        0 => None,
-        1 => Some("1 backtest".to_string()),
-        n => Some(format!("{n} backtests")),
-    };
-    match (dataset, backtests) {
-        (Some(d), Some(b)) => {
-            format!("deleted dataset {d} and the {b} the run made; --keep keeps them")
-        }
-        (Some(d), None) => format!("deleted dataset {d}, which the run made; --keep keeps it"),
-        (None, Some(b)) => format!("deleted the {b} the run made; --keep keeps them"),
-        (None, None) => "the run made no rows to delete".to_string(),
-    }
 }
 
 /// The closing lines: how many passed, and why each other one failed.
@@ -324,15 +339,24 @@ fn closing(
         human_ms(took.as_secs_f64() * 1000.0)
     ));
     let baselines: Vec<&Backtest> = runs.iter().filter(|r| r.baseline).collect();
-    if !baselines.is_empty() {
+    let (apply, other): (Vec<&Backtest>, Vec<&Backtest>) =
+        baselines.into_iter().partition(|r| !r.not_applicable);
+    if !apply.is_empty() {
         lines.info(format!(
             "{} of {} baseline backtests passed",
-            baselines.iter().filter(|r| r.passed()).count(),
-            baselines.len()
+            apply.iter().filter(|r| r.passed()).count(),
+            apply.len()
+        ));
+    }
+    if !other.is_empty() {
+        let names: Vec<&str> = other.iter().map(|r| r.model.as_str()).collect();
+        lines.info(format!(
+            "baselines that do not apply to this data: {}",
+            names.join(", ")
         ));
     }
     if stopped {
-        lines.warning("stopped by Ctrl-C before every backtest finished");
+        lines.warning("stopped by Ctrl-C before every job finished");
     }
     for run in runs.iter().filter(|r| !r.passed()) {
         let job = run
@@ -351,14 +375,16 @@ fn closing(
     }
 }
 
-/// Fill in what a backtest ended as and stored.
-fn inspect(api: &Api, run: &mut Backtest, wait: Duration) {
+/// Fill in what a backtest ended as and stored. `own` has the specifications
+/// of the run: a baseline with another one is not checked further.
+fn inspect(api: &Api, run: &mut Backtest, own: &BTreeSet<i64>, waited: Duration) {
     let Some(job) = run.job.clone() else { return };
     if !run.ended {
         run.problem = Some(format!(
-            "still {} after {} s; `chap-devops jobs show {job}` shows where it is",
+            "still {} after {} s; {} shows where it is",
             run.status,
-            wait.as_secs()
+            waited.as_secs(),
+            api.job_command("show", &job)
         ));
         return;
     }
@@ -367,12 +393,22 @@ fn inspect(api: &Api, run: &mut Backtest, wait: Duration) {
         run.problem = Some(format!("{why}; {next}"));
         return;
     }
+    if run.not_applicable {
+        return;
+    }
     let Some(id) = database_result(api, &job) else {
         run.problem = Some("it finished without saying which backtest it wrote".to_string());
         return;
     };
     run.backtest_id = Some(id);
     let row = api.get_json(&format!("/v1/crud/backtests/{id}")).ok();
+    run.specification_id = run.specification_id.or_else(|| {
+        row.as_ref()
+            .and_then(|r| r.get("specificationId")?.as_i64())
+    });
+    if cleanup::is_other(run, own) {
+        return;
+    }
     run.expected_forecasts = row.as_ref().and_then(expected_forecasts);
     let metrics = row
         .as_ref()
@@ -463,7 +499,6 @@ fn table(ctx: &Ctx, runs: &[Backtest]) -> String {
                 },
                 r.status.clone(),
                 time(r.request_seconds),
-                time(r.queued_seconds),
                 time(r.seconds),
                 r.backtest_id.map(|id| id.to_string()).unwrap_or_default(),
                 match (r.forecasts, r.expected_forecasts) {
@@ -472,9 +507,10 @@ fn table(ctx: &Ctx, runs: &[Backtest]) -> String {
                     _ => String::new(),
                 },
                 r.metrics.map(|m| m.to_string()).unwrap_or_default(),
-                match r.passed() {
-                    true => "ok".to_string(),
-                    false => "failed".to_string(),
+                match (r.not_applicable, r.passed()) {
+                    (true, _) => "not applicable".to_string(),
+                    (_, true) => "ok".to_string(),
+                    (_, false) => "failed".to_string(),
                 },
             ]
         })
@@ -485,8 +521,7 @@ fn table(ctx: &Ctx, runs: &[Backtest]) -> String {
             "MODEL",
             "STATUS",
             "REQUEST",
-            "QUEUED",
-            "RUN",
+            "QUEUE+RUN",
             "BACKTEST",
             "FORECASTS",
             "METRICS",

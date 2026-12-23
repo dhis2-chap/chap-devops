@@ -11,6 +11,7 @@ use crate::registry::{Channel, VersionSelector, load_embedded};
 use yaml_serde::Value;
 
 mod components;
+mod dhis2_tags;
 
 /// Nothing may leave an `@KEY@` behind; `@` on its own is legal YAML (the
 /// base file has one in a postgres URL), so only the token shape counts.
@@ -189,9 +190,9 @@ fn an_external_chap_core_overlay_matches_its_own_golden_fixture() {
     assert!(svc["depends_on"].get("chap").is_none());
 }
 
-/// An image that reads `PORT` (servicekit 2 checks only `SERVICEKIT_PORT`
-/// before it registers) listens on its host port, so that port is mapped on
-/// both sides and handed to the app.
+/// An image whose command names no port reads `PORT` (the Simple Multistep
+/// model), so it gets its host port there, and that port is mapped on both
+/// sides.
 #[test]
 fn an_external_chap_core_overlay_moves_an_image_that_reads_port_to_its_host_port() {
     let mut spec = overlay_spec("chapkit_simple_multistep_model");
@@ -205,7 +206,11 @@ fn an_external_chap_core_overlay_moves_an_image_that_reads_port_to_its_host_port
     let text = render_overlay(&spec);
     let doc: Value = yaml_serde::from_str(&text).unwrap();
     let svc = service(&doc, "chapkit-simple-multistep-model");
-    assert_eq!(svc["ports"][0].as_str(), Some("5001:5001"), "{text}");
+    assert_eq!(
+        svc["ports"][0].as_str(),
+        Some("${CHAP_BIND_ADDRESS:+${CHAP_BIND_ADDRESS}:}5001:5001"),
+        "{text}"
+    );
     assert_eq!(svc["expose"][0].as_str(), Some("5001"));
     assert_eq!(svc["environment"]["PORT"].as_str(), Some("5001"));
     assert_eq!(svc["environment"]["SERVICEKIT_PORT"].as_str(), Some("5001"));
@@ -214,7 +219,10 @@ fn an_external_chap_core_overlay_moves_an_image_that_reads_port_to_its_host_port
     // listens on 8000 on the compose network.
     spec.external_chap_core = None;
     let text = render_overlay(&spec);
-    assert!(text.contains("\"5001:8000\""), "{text}");
+    assert!(
+        text.contains("\"${CHAP_BIND_ADDRESS:+${CHAP_BIND_ADDRESS}:}5001:8000\""),
+        "{text}"
+    );
     assert!(!text.contains("PORT: \"5001\""), "{text}");
 }
 
@@ -234,6 +242,20 @@ fn a_local_image_is_never_pulled() {
         svc["image"].as_str().unwrap().starts_with("my-model:"),
         "{text}"
     );
+}
+
+/// Unquoted, compose reads `/src/co #1` as `/src/co`, and `$x` as a variable.
+#[test]
+fn a_checkout_path_is_read_back_unchanged() {
+    let text = chap_devops_overlay(8000, None, Some(r#"/src/co #1: "$x"\y"#));
+    let doc: Value = yaml_serde::from_str(&text).unwrap();
+    for name in ["chap", "worker"] {
+        assert_eq!(
+            service(&doc, name)["build"]["context"].as_str(),
+            Some(r#"/src/co #1: "$$x"\y"#),
+            "{text}"
+        );
+    }
 }
 
 /// A deployment built from a chap-core checkout builds chap and worker
@@ -342,7 +364,9 @@ fn an_overlay_publishes_a_port_only_when_one_was_asked_for() {
     );
     assert_eq!(
         svc["ports"],
-        Value::Sequence(vec![Value::String("5002:8000".into())])
+        Value::Sequence(vec![Value::String(
+            "${CHAP_BIND_ADDRESS:+${CHAP_BIND_ADDRESS}:}5002:8000".into()
+        )])
     );
 }
 
@@ -371,7 +395,9 @@ fn the_chap_devops_overlay_replaces_the_api_port_rather_than_adding_to_it() {
     assert!(text.starts_with(&format!("{GENERATED_HEADER}\n")));
     // `!override` is what makes this a replacement: a plain `ports:` list
     // would merge with the one compose.yml already has.
-    assert!(text.contains("    ports: !override\n      - \"${CHAP_API_PORT:-8000}:8000\"\n"));
+    assert!(text.contains(
+        "    ports: !override\n      - \"${CHAP_BIND_ADDRESS:+${CHAP_BIND_ADDRESS}:}${CHAP_API_PORT:-8000}:8000\"\n"
+    ));
     assert!(text.ends_with('\n'));
 
     // The recorded port is the variable's default, so the file works
@@ -839,6 +865,7 @@ fn env_spec() -> EnvSpec {
         postgres_db: "chap_core".into(),
         chap_image_tag: None,
         api_port: crate::project::DEFAULT_API_PORT,
+        bind_address: std::net::Ipv4Addr::LOCALHOST.into(),
         api_token: None,
         registration_key: None,
         model_tag_pins: Vec::new(),
@@ -865,6 +892,7 @@ fn env_writes_the_postgres_credentials() {
     assert!(text.contains("\n# SERVICEKIT_REGISTRATION_KEY=\n"));
     assert!(text.contains("\n# CHAP_DATABASE_URL=\n"));
     assert!(text.contains("\n# CHAP_API_WORKERS=1\n"));
+    assert!(text.contains("\nCHAP_BIND_ADDRESS=127.0.0.1\n"));
     assert!(text.ends_with('\n'));
 }
 

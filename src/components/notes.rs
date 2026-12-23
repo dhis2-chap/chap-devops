@@ -88,9 +88,9 @@ pub fn dhis2_seed_password_note() -> String {
 pub fn dhis2_unknown_seed(tag: &str) -> String {
     // A version is named as one; a tag such as `master` is a build, and
     // "DHIS2 master" would read as a release that has no dump yet.
-    let what = match tag.trim().starts_with(|c: char| c.is_ascii_digit()) {
-        true => dhis2_minor(tag).to_string(),
-        false => format!("the image tag `{}`", tag.trim()),
+    let what = match dhis2_version_number(tag) {
+        Some(_) => dhis2_minor(tag),
+        None => format!("the image tag `{}`", tag.trim()),
     };
     format!(
         "chap-devops knows no DHIS2 demo dump for {what}, so a new `dhis2_db` starts empty; name one \
@@ -111,15 +111,14 @@ pub const DHIS2_FIRST_START_NOTE: &str = "the first `chap-devops up` takes minut
 /// them.
 ///
 /// A DHIS2 and a Chap started side by side cannot talk: the Modeling App
-/// reaches chap-core through a DHIS2 route, which this deployment does not have
+/// reaches chap-core through a DHIS2 route, which a new database does not have
 /// until something creates it. `chap-devops up` does not, on purpose - it is a thin
 /// wrapper around compose, DHIS2's API is not ready when it returns, and the
 /// steps need DHIS2 credentials and the network - so the command is named here,
 /// where the component is added and the reader is already being told what the
 /// first start does.
-pub const DHIS2_CONNECT_NOTE: &str = "the Modeling App reaches chap-core through a DHIS2 route, and this deployment has none \
-     yet; once DHIS2 answers, `chap-devops dhis2 connect` adds it, generates analytics and installs \
-     the apps";
+pub const DHIS2_CONNECT_NOTE: &str = "the Modeling App reaches chap-core through a DHIS2 route; once DHIS2 answers, `chap-devops \
+     dhis2 connect` sets it, generates analytics and installs the apps";
 
 /// The line `chap-devops up` and `chap-devops status` close with while
 /// [`Components::dhis2_needs_connecting`] holds.
@@ -200,9 +199,8 @@ pub const DHIS2_CONNECT_FORGOTTEN_UNSEEDED: &str = "the record of `chap-devops d
 /// migrates the database, and that cannot be undone. So that line names the
 /// backup too, and does not talk about an older image.
 pub fn dhis2_tag_change_note(from: &str, to: &str) -> String {
-    let parts = |tag: &str| crate::dhis2::version_parts(super::dhis2_minor(tag));
-    let (old, new) = (parts(from), parts(to));
-    match !old.is_empty() && !new.is_empty() && new > old {
+    let (old, new) = (dhis2_version_number(from), dhis2_version_number(to));
+    match old.is_some() && new > old {
         true => format!(
             "the DHIS2 image moves from {from} to {to} and `dhis2_db` is already there: the next \
              `chap-devops up` migrates the database to {to}, and DHIS2 migrates a schema forward only, \

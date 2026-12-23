@@ -63,6 +63,9 @@ pub struct RestorePlan {
     pub manifest: Manifest,
     /// Project files that will be written, relative to the project directory.
     pub files: Vec<String>,
+    /// The `.chap-devops/` state files of this deployment that will be removed,
+    /// because the archive has none.
+    pub removes: Vec<String>,
     /// Whether the database will be restored over the running one.
     pub database: bool,
     /// Model data volumes that will be emptied and refilled.
@@ -82,6 +85,9 @@ pub struct RestorePlan {
     /// The compose project name the archive was taken under, when it recorded
     /// one.
     pub archived_compose_project: Option<String>,
+    /// The compose project name this deployment has now and gives up, when it
+    /// takes over another one.
+    pub leaves: Option<String>,
     /// Whether `--adopt-identity` was passed.
     pub adopt_identity: bool,
     /// The other directories that record the compose project name this
@@ -159,6 +165,12 @@ pub fn plan_text(plan: &RestorePlan) -> String {
             plan.files.join(", ")
         ));
     }
+    if !plan.removes.is_empty() {
+        text.push_str(&format!(
+            "  removes     {}: the archive has none\n",
+            plan.removes.join(", ")
+        ));
+    }
     match (&plan.database, &manifest.database) {
         (true, Some(db)) => text.push_str(&format!(
             "  database    {} on postgres, dropped and reloaded (pg_restore --clean --if-exists)\n",
@@ -194,6 +206,12 @@ pub fn plan_text(plan: &RestorePlan) -> String {
         }
     }
     text.push_str(&identity_line(plan));
+    if let Some(name) = &plan.leaves {
+        text.push_str(&format!(
+            "  leaves      the containers and volumes of {name}, if it has any, stay in Docker, \
+             and this directory does not name them any more\n"
+        ));
+    }
     for other in &plan.shared_with {
         text.push_str(&format!(
             "  shared      {}\n",

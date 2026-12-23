@@ -21,6 +21,7 @@ fn a_model_opens_its_docs_on_its_port_or_through_chap_core() {
         host_port: Some(5001),
         bind: None,
         data_dir: String::new(),
+        data_dir_given: false,
         user: String::new(),
         user_from: Default::default(),
         platform: None,
@@ -44,6 +45,22 @@ fn a_model_opens_its_docs_on_its_port_or_through_chap_core() {
         err.contains("run `chap-devops models expose chapkit_ewars_model`"),
         "{err}"
     );
+}
+
+/// chap-core v2.4.0 and later serve `/docs` without a token, so the note is
+/// about the requests from that page.
+#[test]
+fn the_token_note_does_not_say_that_the_page_needs_the_token() {
+    let mut project = Project {
+        dir: std::path::PathBuf::from("/tmp/chapx"),
+        state: Default::default(),
+    };
+    assert_eq!(auth_note(&project, Component::ChapCore), None);
+    project.state.auth.api_token = true;
+    let note = auth_note(&project, Component::ChapCore).expect("a note");
+    assert!(!note.contains("/docs"), "{note}");
+    assert!(note.contains("`chap-devops auth show --reveal`"), "{note}");
+    assert_eq!(auth_note(&project, Component::Dhis2), None);
 }
 
 /// The three answers about the container each say something different, and

@@ -7,7 +7,7 @@ one line saying what it adds up to. Under that line, each row that needs a fix
 gets a line that says what to do. With `-v`, the hints are there too:
 
 ```text
-chap-core   up   http://localhost:8700   v2.3.1   auth: on
+chap-core   up   http://localhost:8700   2.3.1   auth: on
 ogs         up   http://localhost:8790   3 datasets   212.0 MB data
 s3          up   internal
 
@@ -26,8 +26,8 @@ hint: models without a host port are reachable through chap-core at http://local
 In a deployment without chap-core nothing registers, so the STATE column says
 what the model answered itself: `up` when `GET /health` on its host port
 answered, `running, not answering` when its container is up and `/health` did
-not answer (still starting, or failed: read `chap-devops logs <id>`), and
-`not running`. The closing line counts those instead of registrations, and the
+not answer (still starting, or failed: read `chap-devops logs <id>`),
+`unhealthy`, and `not running`. The closing line counts those instead of registrations, and the
 exit code is non-zero while any model is not `up`. In `--json`, the list
 `missing` is empty, because no model is expected to register.
 
@@ -53,8 +53,9 @@ For a model of this deployment, the warning is:
   restart` ``
 
 For that row, `status` does not also print the ``run `chap-devops models
-configs sync` `` line. A model registered from outside the deployment gets one of
-these:
+configs sync` `` line. A model of this deployment can also get
+[``ID: it registered git revision REVISION, which is not the commit of its image tag``](./troubleshooting.md#it-registered-git-revision-revision-which-is-not-the-commit-of-its-image-tag).
+A model registered from outside the deployment gets one of these:
 
 - `` ID: it reports no git revision, so chap-core stores no model template for
   it; set `GIT_REVISION` where it runs, then start it again ``
@@ -79,7 +80,7 @@ moving-tag cell. If it does not answer, the error line ends with `` this
 deployment does not run it, so start it there, or set another URL with
 `chap-devops components enable chap-core --url URL` ``.
 
-A deployment pinned to a moving tag (`latest`, `master`, `dev`) gets one more
+A deployment pinned to a moving tag (`latest`, `master`) gets one more
 cell, because the tag alone does not say which build is behind it: the digest
 the running image was pulled at, and the commit chap-core reports at
 `/system/info`. Either is left off when it could not be had. See
@@ -89,10 +90,12 @@ the running image was pulled at, and the commit chap-core reports at
 chap-core   up   http://localhost:8190   2.4.0.dev0   master: running cc09e3654ff2, revision 7bf2a98739f4   auth: off
 ```
 
-`auth: on` means `status` had a token - `CHAP_API_TOKEN` from `.env`, or from
-the environment when `.env` sets none - and sent it as `Authorization: Bearer`
-on every request; `auth: off` means the API is open to
-anyone who can reach the port. See [Authentication](./auth.md).
+`auth: on` means that `status` had a token - `CHAP_API_TOKEN` from `.env`, or
+from the environment when `.env` sets none - and sent it to chap-core as
+`Authorization: Bearer` on every request. `auth: off` means that `status` sent
+no token. With `--url`, the token from `.env` goes only to the address of this
+deployment. Another server gets the token from the environment, or none. See
+[Authentication](./auth.md).
 
 A chap-core that answers `401` to that token is `up, token rejected` rather than
 `down`: it answered, and its log says it started fine. The registry is behind
@@ -101,11 +104,31 @@ the same token, so the model table is left out rather than filled with
 the token. `status` exits non-zero, and `--json` carries `"state": "rejected"`.
 See [401 from the Modeling App](./troubleshooting.md#401-from-the-modeling-app).
 
+The STATE cell of the chap-core line uses the same words as the component
+lines where the state is the same:
+
+| State | Meaning |
+| --- | --- |
+| `up` | chap-core answered as chap-core. |
+| `up, token rejected` | chap-core answered and refused the API token. |
+| `starting` | Its container started moments ago, or its health check is still starting. |
+| `down (container unhealthy)` | Its container runs, it does not answer, and the health check of the container failed. |
+| `down` | It does not answer, and its container runs, chap-core runs elsewhere, or docker could not be asked. |
+| `not running` | Its container is stopped or does not exist. `chap-devops up` starts it. |
+
+Under `--json`, `api.state` is `up`, `rejected`, `down`, `not-running` or
+`off` (no chap-core in the deployment). `not-running` is the word a component
+in that state gets. A starting chap-core is `down`
+there, and `api_starting` is `true`.
+
 Each enabled [component](./components.md) other than chap-core gets a line of
 its own, directly under it and in the order the compose files are rendered. OGS
-is asked over HTTP at `http://localhost:<port>/health`; the object store
-publishes no host port, so the only thing that can be said about it from out
-here is whether its container is up.
+is asked over HTTP at `http://localhost:<port>/health`; the object store is
+judged by its container alone, also when it publishes a host port.
+
+`dhis2` waits for `dhis2-db` and `dhis2-prep`. When one of these fails, DHIS2
+never starts, so the `dhis2` line is `unhealthy` and the closing line names the
+service to read: `` `chap-devops logs dhis2-db` says why ``.
 
 A `dhis2` line is judged by its container first, exactly as the OGS one is, and
 only then asked anything: one request to `/api/ping`, the single route DHIS2
@@ -158,10 +181,12 @@ for what that failure looks like from the outside.
 | State | Meaning |
 | --- | --- |
 | `up` | Answering its health endpoint, or - for a component with no endpoint to ask - running. |
-| `starting` | Its container is up but it is not answering yet. |
-| `unhealthy` | Its container is up, it does not answer, and the health check of the container failed. It is broken, not starting: `chap-devops logs <service>` says why. |
-| `not running` | No container, so nothing to answer. `chap-devops up` starts it. |
+| `starting` | Its container is up but it is not answering yet. For `dhis2`, also while its database starts or restores. |
+| `unhealthy` | It does not answer, and it is broken, not starting: the health check of its container failed, or the container stopped with an error or restarts again and again. A service that it needs can be the broken one. The closing line names the log to read: `chap-devops logs <service>`. |
+| `not running` | It has no container, or somebody stopped it. `chap-devops up` starts it. |
 | `paused` | Its container is paused, as an interrupted `chap-devops backup create` can leave it, so it does not answer. `chap-devops up` resumes it. The closing line says `` 1 of 2 components is paused; run `chap-devops up` to resume it ``. |
+| `elsewhere` | A DHIS2 recorded with `chap-devops dhis2 use`. `status` does not ask it, and it does not change the exit code. `chap-devops dhis2 show` asks it. |
+| `unknown` | It does not answer, and docker could not be asked whether its container runs. |
 
 An OGS line carries two more facts when they can be had, which are the two an
 operator would otherwise open its landing page for:
@@ -198,12 +223,15 @@ taken from the registry and `docker compose ps` together.
 | `registered, not configured` | chap-core knows it, but has no configured model of the version it registered with, so nothing can run it and the Modeling App does not list it. Run `chap-devops models configs sync`. This state does not make `status` exit non-zero. |
 | `running, not registered` | The container is up but chap-core has never heard from it. |
 | `not running` | The project enables it, but no container exists or it is stopped. |
+| `unhealthy` | Its container stopped with an error or restarts again and again. `chap-devops logs <id>` says why. |
 | `paused` | Its container is paused, as an interrupted `chap-devops backup create` can leave it, so it does not answer. `chap-devops up` resumes it. |
+| `unknown` | It is not registered, and docker could not be asked whether its container runs. |
 | `unmanaged` | chap-core has a service registered that this project does not enable. |
 | `registered, unreachable` | chap-core knows it, but cannot reach the model's `/health` through its proxy. Usually the model registered with an address chap-core cannot use, such as `localhost` from inside a container. |
 
 `via chap-core` in `REACH` means the model publishes no host port of its own;
-the way in is a hint under the table (shown with `-v`), not repeated per row. A
+the way in is a hint under the table (shown with `-v`), not repeated per row.
+In a deployment without chap-core, the cell says `no host port`. A
 model that does publish one reads `port 5001`. `--json` is unchanged: it
 carries `internal` and the full `http://localhost:5001` as it always has. See
 [Ports](./ports.md).
@@ -281,13 +309,15 @@ has to be as visible as a model that did not register.
 The rows have already named what is wrong - which models are missing and what
 to do about each one, which component is not up - so that exit adds nothing
 further; only an API that is not answering prints its one error line, because
-nothing else on the screen says why. `starting` counts as not up: a component
+nothing else on the screen says why. Under `--json`, that line is a `warning`
+in `messages`. `starting` counts as not up: a component
 whose container is running but not answering is a deployment that is not ready,
 whatever it will be a moment later.
 
 A project whose containers do not exist at all skips the model table: nothing
-can have registered with a chap-core that has never started. A deployment that
-is chap-core and nothing else is then the one line
+can have registered with a chap-core that has never started. With a chap-core
+elsewhere, the table stays: that chap-core can run while nothing runs here. A
+deployment that is chap-core and nothing else is then the one line
 
 ```text
 Chap is not running; start it with `chap-devops up`
@@ -310,6 +340,15 @@ That wording is the other half of it: a deployment chap-core is not a component
 of is never told that Chap is not running, because there is no Chap in it to be
 running.
 
+If docker cannot be asked, for example because it does not answer within 30
+seconds, a row that would say `not running` says `unknown`. One warning gives
+the reason, and the closing line does not say that nothing runs:
+
+```text
+warning: could not ask docker about this deployment: `docker compose ps -a --format json` did not answer within 30 seconds
+chap-devops does not know what runs in this deployment; `chap-devops doctor` checks docker
+```
+
 `--url` turns the short-circuit off, because then the question is about that
 API and not about this machine. `--url` also overrides the default of
 `http://localhost:<api_port>`, and `--timeout SECONDS` (5 by default) bounds
@@ -331,7 +370,7 @@ when there is one; empty output is a bug.
   alone.
 - `chap-devops docker pull` says how many images it pulled.
 - `chap-devops docker ps` on a deployment with no containers says
-  `` nothing is running for this deployment; start Chap with `chap-devops up` `` rather
+  `` nothing is running for this deployment; start it with `chap-devops up` `` rather
   than printing a bare header.
 
 - `chap-devops models test` prints a header saying which level is being run, one row
@@ -345,10 +384,11 @@ instead of the same fact three times over.
 
 ## Output
 
-On a terminal, errors arrive in a rounded box, and tables and status words
+On a terminal, tables, status words, and the `error:` and `warning:` labels
 have color. Piped into a file or another program, the output is plain text.
-`--no-color`, or `NO_COLOR` in the environment, turns the color off and keeps
-the shapes.
+stdout and stderr are separate: `2>err.log` writes plain text to the file, and
+stdout keeps its color. `--no-color`, or `NO_COLOR` in the environment, turns
+the color off.
 
 ### Levels
 
@@ -403,12 +443,15 @@ script reads:
 
 ```text
 $ chap-devops -vv status
-deployment: /srv/chapx (state in /srv/chapx/.chap-devops/project.yaml)
-registry: https://raw.githubusercontent.com/... from the cache (2 hours old) (7 models)
+$ docker compose -f /srv/chapx/compose.yml -f /srv/chapx/compose.chap-devops.yml -f /srv/chapx/compose.marketplace.yml ps -a --format json
 asking chap-core at http://localhost:8700
+GET http://localhost:8700/health
 GET http://localhost:8700/health -> 200 in 12ms
+GET http://localhost:8700/v2/services
 GET http://localhost:8700/v2/services -> 200 in 8ms
-chap-core   up   http://localhost:8700   v2.3.1   auth: on
+GET http://localhost:8700/system/info
+GET http://localhost:8700/system/info -> 200 in 3ms
+chap-core   up   http://localhost:8700   2.9.0   auth: on
 ```
 
 A token never shows in the trace: a request with a token shows
@@ -456,11 +499,12 @@ The registry options (`--registry-url`, `--offline`, `--cache-dir`) are also
 accepted everywhere, so `chap-devops --offline init` works. The help lists them under
 "Registry options" only for the commands that use them:
 
-- All three: `init`, `run`, `stop`, `models` and its subcommands, `components
-  enable`, `components disable`, `ui`, `registry`, `sync`, `update`, `up`,
+- All three: `init`, `run`, `stop`, `models` and its subcommands (not `models
+  new` and `models dev`), `components
+  enable`, `components disable`, `registry`, `sync`, `update`, `up`,
   `backup restore`, `chap`, `doctor`, `auth enable`, `auth disable`, `auth
   rotate` and `dhis2 connect`.
-- `--offline` only: `dhis2 apps`.
+- `--offline` only: `chapkit` and `dhis2 apps`.
 - `--offline` and `--cache-dir`: `self update`.
 
 On the other commands they change nothing but the once-a-day notice that a
@@ -469,8 +513,8 @@ its record.
 
 ## `--json`
 
-`--json` works on every command except `ui` and `chap`, and prints exactly one
-document on stdout. A line the wrapper has to say for itself goes to stderr there, so a parser's stdin stays
+`--json` works on every command except `chap`, `chapkit` and `completions`, and
+prints exactly one document on stdout. A line the wrapper has to say for itself goes to stderr there, so a parser's stdin stays
 that one document. Warnings always go to stderr for the same reason, and an
 error under `--json` is a JSON object with `error` and `causes`.
 
@@ -481,8 +525,10 @@ chap-devops --json docker ps
 chap-devops --json docker config        # the merged configuration as JSON
 ```
 
-`chap-devops ui` and `chap-devops chap` reject `--json`: `ui` owns the terminal, and `chap`
-prints the output of chap itself, so there is nothing to serialise.
+`chap-devops chap` and `chap-devops chapkit` reject `--json`: they print the output of
+another program, so there is nothing to serialise. `chap-devops completions` prints
+a shell script and ignores it. `chap-devops models` with `--json` prints the list
+and does not open the terminal UI.
 
 The Docker wrappers exit with Compose's own exit code, so `chap-devops up` is a
 drop-in for `docker compose up` in a script.

@@ -26,6 +26,10 @@ use std::time::Duration;
 /// has to compute an answer to.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// The longest a request waits, whatever `--timeout` asks for. ureq adds the
+/// timeout to the clock, and that panics near `u64::MAX` seconds.
+const LONGEST_TIMEOUT: Duration = Duration::from_secs(7 * 24 * 3600);
+
 /// `User-Agent` sent with every request, matching [`crate::chapcore`].
 const USER_AGENT: &str = concat!("chap-devops/", env!("CARGO_PKG_VERSION"));
 
@@ -47,6 +51,9 @@ pub struct Api {
     base: String,
     token: Option<String>,
     timeout: Duration,
+    /// Whether `--url` named this chap-core, so a command that a message
+    /// gives needs `--url` too.
+    by_url: bool,
 }
 
 /// One answer: the status, the body, and enough about both to print them.
@@ -73,6 +80,9 @@ pub struct Transport {
     pub content_encoding: Option<String>,
     pub server: Option<String>,
     pub via: Option<String>,
+    /// Where a redirect that was not followed points to.
+    #[serde(skip)]
+    pub location: Option<String>,
 }
 
 impl Answer {
@@ -151,7 +161,39 @@ impl Api {
         Api {
             base: base.trim_end_matches('/').to_string(),
             token,
-            timeout,
+            timeout: timeout.min(LONGEST_TIMEOUT),
+            by_url: false,
+        }
+    }
+
+    /// This client, for a chap-core that `--url` named when `yes`.
+    pub fn by_url(mut self, yes: bool) -> Api {
+        self.by_url = yes;
+        self
+    }
+
+    /// ` --url BASE` for a chap-core that `--url` named, else nothing: the
+    /// end of a command that a message gives.
+    pub fn url_option(&self) -> String {
+        match self.by_url {
+            true => format!(" --url {}", self.base),
+            false => String::new(),
+        }
+    }
+
+    /// The command that sends `method path` to this chap-core, for a message.
+    pub fn command(&self, method: &str, path: &str) -> String {
+        format!("`chap-devops api {method} {path}{}`", self.url_option())
+    }
+
+    /// The command that shows a job, or with `logs` its log. `chap-devops
+    /// jobs` has no `--url`, so with one it is the request itself.
+    pub fn job_command(&self, verb: &str, job: &str) -> String {
+        let path = format!("{}/{job}", crate::jobs::JOBS_PATH);
+        match (self.by_url, verb) {
+            (false, _) => format!("`chap-devops jobs {verb} {job}`"),
+            (true, "logs") => self.command("GET", &format!("{path}/logs")),
+            (true, _) => self.command("GET", &path),
         }
     }
 
@@ -207,18 +249,23 @@ impl Api {
     /// The one request path: `method path`, with the token and the body.
     pub fn send(&self, method: &str, path: &str, body: Option<&[u8]>) -> Result<Answer> {
         let url = self.url(path);
+        // Only a GET follows a redirect. ureq cannot send a body again, and
+        // it turns a POST into a GET on a 301, so any other method gets the
+        // redirect back as the answer.
+        let redirects = if method == "GET" { 10 } else { 0 };
         let agent = ureq::Agent::new_with_config(
             ureq::Agent::config_builder()
                 .timeout_global(Some(self.timeout))
+                .max_redirects(redirects)
                 .user_agent(USER_AGENT)
                 // A status code is an answer, not a transport failure: the
                 // body of a 4xx is where chap-core says what was wrong with
                 // the request, and dropping it would be dropping the message.
                 .http_status_as_error(false)
-                // Redirects are followed, and the token goes along only to the
-                // same host on the same or a more secure scheme: an http URL
-                // behind an https redirect keeps working, and nothing is
-                // handed to another server.
+                // The token goes along on a redirect only to the same host on
+                // the same or a more secure scheme: an http URL behind an
+                // https redirect keeps working, and nothing is handed to
+                // another server.
                 .redirect_auth_headers(ureq::config::RedirectAuthHeaders::SameHost)
                 .build(),
         );
@@ -283,6 +330,7 @@ impl Api {
             content_encoding: header("content-encoding"),
             server: header("server"),
             via: header("via"),
+            location: header("location").filter(|_| status.is_redirection()),
         };
         let gzipped = transport
             .content_encoding
@@ -316,7 +364,10 @@ impl Api {
 
     /// The error for a non-2xx answer to a request that had to work.
     pub fn status_error(&self, path: &str, answer: &Answer) -> anyhow::Error {
-        let detail = answer.detail();
+        let detail = match &answer.transport.location {
+            Some(location) => format!("it points to {location}"),
+            None => answer.detail(),
+        };
         let where_ = self.url(path);
         if detail.is_empty() {
             anyhow::anyhow!("{where_} answered {}", answer.status_line())

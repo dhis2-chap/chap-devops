@@ -17,7 +17,9 @@ So a model service only gets `expose: ["8000"]`, which declares the container
 port without asking the host for anything.
 
 That one port is open to whatever can reach it, unless the deployment has an API
-token: see [Authentication](./auth.md).
+token: see [Authentication](./auth.md). In a new deployment, only this machine
+can connect to it. To let other machines connect, see
+[Who can connect](#who-can-connect).
 
 ## Reaching a model
 
@@ -47,10 +49,11 @@ while enabling.
 `chap-devops models list` shows either the port or `via chap-core`, `chap-devops status`
 says the same in its `REACH` column, and
 `chap-devops models info ID` prints the proxy URL for a model with no port of its
-own. In `chap-devops ui`, `p` opens a prompt on the row under the cursor that takes
+own. Without chap-core, the two tables say `no host port`, and `unexpose`
+refuses. In the terminal UI (`chap-devops models`), `p` opens a prompt on the row under the cursor that takes
 a port number, `auto`, or nothing at all, and `P` takes the port away.
 
-`p` works the same way on the browser's components page, with a narrower
+`p` works the same way on the components page of the terminal UI, with a narrower
 prompt: a number, or an empty line or `none`, and **not** `auto`. `auto` means
 the lowest free port in the model range, and a component publishes a well-known
 port of its own outside it, so there is nothing for `auto` to pick from. `p` on
@@ -58,8 +61,10 @@ port of its own outside it, so there is nothing for `auto` to pick from. `p` on
 which `CHAP_API_PORT` in `.env` sets - and the footer names that line instead. See
 [The components page](./models.md#the-components-page).
 
-Model ports come from the range 5001 to 5999, with 5001 the default lowest
-(`init --port-base` moves it). A port has to be free twice over: unclaimed by
+Model ports come from the range 5001 to 5999. `init --port-base N` moves the
+range: it starts at N and ends at N + 998, or at 5999 if that is higher, and it
+never goes past 65535. `port_range` in `.chap-devops/project.yaml` holds the two
+numbers. A port has to be free twice over: unclaimed by
 `.chap-devops/models.yaml`, by every `compose*.yml` in the directory and by
 chap-core's API port as `.env` sets it, and with nothing on the machine
 listening on it. So two models never collide, and
@@ -68,10 +73,9 @@ explicitly, and the command fails if it is taken.
 
 ## Which address a model port is published on
 
-Compose publishes a host port on every address the machine has, so a model
-with a port is reachable from the network unless a firewall says otherwise.
-Models have no login, so on a laptop or a shared server that is often more
-than you meant. `--bind` names the address instead:
+A model port is published on the address of the deployment, which is this
+machine only in a new one: see [Who can connect](#who-can-connect). Models
+have no login. `--bind` names another address for one model:
 
 ```sh
 chap-devops models enable chapkit_simple_multistep_model --port auto --bind 127.0.0.1
@@ -83,14 +87,15 @@ The overlay then publishes `"127.0.0.1:5001:8000"`, which only this machine's
 own processes can reach: `docker port <container>` shows `127.0.0.1:5001`. A
 model's own `--bind` is recorded as `bind:` in `.chap-devops/models.yaml` and wins over
 the deployment's `model_bind:` in `.chap-devops/project.yaml`. The deployment that
-`chap-devops run` keeps sets `model_bind:` to `127.0.0.1`. With neither, the port is
-published on every address as before. `--bind 0.0.0.0` asks for every
-address explicitly, which is how one model leaves a loopback default. An IPv6
+`chap-devops run` keeps sets `model_bind:` to `127.0.0.1`. With neither, the port
+follows `CHAP_BIND_ADDRESS` in `.env`. `--bind 0.0.0.0` asks for every
+address, which is how one model leaves a loopback default. An IPv6
 address is written bare (`--bind ::1`) and rendered in brackets.
 [`chap-devops run`](./run.md) groups publish every model on `127.0.0.1`.
 
-The URLs chap-devops prints say `localhost`, which is right for every address and
-for loopback. For a model bound to one LAN address, use that address instead.
+The URLs chap-devops prints say `localhost`, or the address in
+`CHAP_BIND_ADDRESS` if it names one interface. For a model with a `--bind` to
+one LAN address, use that address instead.
 
 A model registered with a chap-core elsewhere must stay reachable from it:
 chap-core calls it back on its host port, and a loopback-only port does not
@@ -160,6 +165,14 @@ is not a conflict at all. As at `init`, a port no one is listening on but
 another deployment on this machine claims gets the same line with that
 deployment named.
 
+Two services of one deployment can also have the same port, for example after
+`init --with ogs --api-port 8790`. They can never both start. `init` warns, and
+the port line of `chap-devops doctor` fails:
+
+```text
+warning: port 8790 (needed by ogs) is also published by chap in this deployment, so `chap-devops up` cannot start both; run `chap-devops components enable ogs --port 8791`
+```
+
 ## How the API port is set
 
 The API's port is not an edit of `compose.yml`. That file is upstream's, byte
@@ -170,7 +183,7 @@ it in the `-f` list:
 services:
   chap:
     ports: !override
-      - "${CHAP_API_PORT:-8700}:8000"
+      - "${CHAP_BIND_ADDRESS:+${CHAP_BIND_ADDRESS}:}${CHAP_API_PORT:-8700}:8000"
 ```
 
 `!override` (Compose 2.24.4+, which is why that is the supported minimum)
@@ -217,6 +230,66 @@ port.
 `CHAP_API_PORT` is written as an active line even at 8700, so the one published
 port is discoverable by reading `.env`.
 
+## Who can connect
+
+`CHAP_BIND_ADDRESS` in `.env` is the address that every host port of the
+deployment is published on: chap-core, OGS, the object store, DHIS2 and the
+models. `init` writes it, and its closing lines say who can connect:
+
+```text
+network: only this machine can connect; for other machines, set `CHAP_BIND_ADDRESS=0.0.0.0` in `.env`, then run `chap-devops up`
+```
+
+| Value | Who can connect |
+| --- | --- |
+| `127.0.0.1` | This machine only. This is the default of a new deployment. |
+| `0.0.0.0` | Every machine that can reach this one. |
+| One address, such as `10.0.0.7` | Machines that can reach that address. `localhost` does not answer then, and `chap-devops` prints and uses that address. |
+
+To set it for a new deployment, use `--host` (`--bind` is the same option):
+
+```sh
+chap-devops init mychap --host 0.0.0.0 --api-token
+```
+
+To change it later, edit the line in `.env` and start the deployment again:
+
+```text
+CHAP_BIND_ADDRESS=0.0.0.0
+```
+
+```sh
+chap-devops up
+```
+
+`up` creates the containers again with the new address. Their data stays. Write
+an IPv6 address in brackets in `.env`: `[::1]`.
+
+If the API answers on the network, give it a token with `chap-devops auth enable`.
+`init` warns when it has none. OGS and the models have no login. On Linux, a
+port that Docker publishes is open even when `ufw` blocks it.
+
+With `127.0.0.1`, these do not reach the deployment:
+
+- a DHIS2 or a browser on another machine;
+- a model on another machine that registers with this chap-core;
+- on Linux, a container of another deployment that uses `host.docker.internal`.
+
+A DHIS2 or a model in the same deployment is not affected: it uses the compose
+network. A reverse proxy on this machine is not affected either.
+
+There are three cases where `init` does not write `127.0.0.1`:
+
+- `--chap-core-url` with a chap-core on another machine, or on Linux in a
+  container. It calls the models back on their host ports, so `init` writes
+  `0.0.0.0`.
+- `--adopt`, when the old `.env` sets the address. The new one keeps it.
+- `--fresh-env`, when the old `.env` sets the address. The new one keeps it.
+
+If `.env` has no `CHAP_BIND_ADDRESS` line, the ports are published on every
+address. `init --force` keeps `.env`, so `--host` then changes nothing, and a
+warning names the line to set.
+
 ## The preflight
 
 `chap-devops up` checks that every host port this deployment is about to publish is free
@@ -225,7 +298,7 @@ before it calls Docker, and refuses with one line per conflict:
 ```text
 error: 2 host ports this deployment needs are already in use; nothing was started
   port 8700 is already in use on this machine (needed by chap); free it, or set CHAP_API_PORT=8701 in `.env`
-  port 5001 is already in use on this machine (needed by chapkit-simple-multistep-model); free it, or run `chap-devops models unexpose chapkit-simple-multistep-model` (the model stays reachable through chap-core) / `chap-devops models expose chapkit-simple-multistep-model --port auto`
+  port 5001 is already in use on this machine (needed by chapkit-simple-multistep-model); free it, or run `chap-devops models expose chapkit-simple-multistep-model --port auto`
   or run `chap-devops up --no-preflight` to hand the conflict to Docker
 ```
 
@@ -264,14 +337,14 @@ address Chap could be published on is tried in turn.
 ## Internal-only models and the proxy URL
 
 `via chap-core` - in `chap-devops status`, in `chap-devops models list` and in the
-browser's `PORT` column - means the model publishes no host port of its own.
+`PORT` column of the terminal UI - means the model publishes no host port of its own.
 The way in is chap-core:
 
 ```text
 http://localhost:8700/v2/services/<service_id>/run/
 ```
 
-`chap-devops status` prints that line once, under the table, rather than repeating a
+`chap-devops -v status` prints that line once, under the table, rather than repeating a
 URL per row. `chap-devops models info ID` prints the model's own proxy URL. The
 model's chapkit endpoints hang off it, so `/run/api/v1/info` and `/run/docs`
 both work.

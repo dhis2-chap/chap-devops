@@ -30,12 +30,13 @@ mod analytics;
 mod apps;
 mod client;
 mod credentials;
+pub mod image;
 mod route;
 mod unstable;
 
 pub use analytics::{
     AnalyticsEvidence, Progress, analytics_evidence, finished_here, job_id_of, jobs_path,
-    queued_job, queued_jobs_query, recorded_success_of, running_job, shown_success,
+    queued_job, queued_jobs_query, recorded_success_of, running_job, shown_success, success_moved,
 };
 pub use apps::{
     InstalledApp, OFFLINE_APPS, app_hub_base, exact_version, fetch_hub_app, install_path,

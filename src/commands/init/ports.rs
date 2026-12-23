@@ -3,6 +3,7 @@
 
 use crate::components::{Component, Components};
 use crate::compose::API_SERVICE;
+use crate::project::DEFAULT_PORT_RANGE;
 
 /// What `init` found out about the host ports the new deployment wants, and
 /// warned about.
@@ -15,6 +16,13 @@ pub(super) struct PortWarnings {
     pub(super) claimed: Vec<crate::ports::PortClaim>,
     /// Every line that was printed, in the order it went out, for `--json`.
     pub(super) lines: Vec<String>,
+}
+
+/// The range model ports come from when `--port-base` is `base`: as many ports
+/// as the default range has, and never less than up to its end.
+pub(super) fn port_range(base: u16) -> (u16, u16) {
+    let (lo, hi) = DEFAULT_PORT_RANGE;
+    (base, base.saturating_add(hi - lo).max(hi))
 }
 
 /// The host ports the new deployment is going to publish.
@@ -51,9 +59,9 @@ pub(super) fn wanted_claims(
 /// listening on it now, or one of `others` - a deployment that is down, so
 /// holding no socket at all - publishes it too. The second is the one nothing
 /// else catches until the `chap-devops up` that finds the other deployment there
-/// first.
+/// first. A port that two services of this deployment want gets a line too.
 ///
-/// Neither is an error. The listener may be a stack this deployment is meant
+/// None of them is an error. The listener may be a stack this deployment is meant
 /// to replace, two deployments on one port is a perfectly good way to take
 /// turns, and the directory is worth writing either way.
 ///
@@ -69,10 +77,17 @@ pub(super) fn warn_about_ports(
 ) -> PortWarnings {
     // A port another deployment publishes is as good as taken when suggesting
     // one: moving onto it would trade one collision for another.
-    let taken = |port: u16| busy(port) || others.iter().any(|other| other.holds(port));
+    let elsewhere = |port: u16| busy(port) || others.iter().any(|other| other.holds(port));
+    let wanted = wanted_claims(components, api_port);
+    let taken = |port: u16| elsewhere(port) || wanted.iter().any(|claim| claim.port == port);
     let mut found = PortWarnings::default();
-    for claim in wanted_claims(components, api_port) {
-        if own.contains(&claim) {
+    for claim in &wanted {
+        if let Some(line) = crate::ports::shared_line(&wanted, claim, &elsewhere) {
+            crate::output::warn(&line);
+            found.lines.push(line);
+            continue;
+        }
+        if own.contains(claim) {
             continue;
         }
         // Upwards from the requested port: the next free number is the one
@@ -82,10 +97,10 @@ pub(super) fn warn_about_ports(
         // A port that is both listening and claimed gets one line, and the
         // listener is the half that is in the way today.
         if busy(claim.port) {
-            let line = crate::ports::busy_line(&claim, suggestion);
+            let line = crate::ports::busy_line(claim, suggestion);
             crate::output::warn(&line);
             found.lines.push(line);
-            found.busy.push(claim);
+            found.busy.push(claim.clone());
             continue;
         }
         let holders: Vec<&crate::ports::Deployment> = others
@@ -95,10 +110,10 @@ pub(super) fn warn_about_ports(
         if holders.is_empty() {
             continue;
         }
-        let line = crate::ports::claimed_line(&claim, &holders, suggestion);
+        let line = crate::ports::claimed_line(claim, &holders, suggestion);
         crate::output::warn(&line);
         found.lines.push(line);
-        found.claimed.push(claim);
+        found.claimed.push(claim.clone());
     }
     found
 }

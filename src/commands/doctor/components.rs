@@ -28,6 +28,11 @@ pub struct OgsFacts<'a> {
     /// layout from before `rasters/` and `vectors/`, which OGS refuses to
     /// start with.
     pub old_plugin_folder: Option<&'static str>,
+    /// Whether `.env` pins an OGS from before `authentication`, which reads
+    /// `read_only` instead.
+    pub old_release: bool,
+    /// What such an OGS ignores of the settings of this deployment.
+    pub ignored: Option<String>,
 }
 
 /// Everything about the `dhis2` component that is on disk rather than in
@@ -131,8 +136,8 @@ fn ogs_part(components: &Components, facts: &OgsFacts) -> Option<ComponentPart> 
             ),
         });
     };
-    // OGS refuses to start in these two cases, so each is a fault.
-    if sync::has_config_key(body, "read_only") {
+    // OGS refuses to start in the next two cases, so each is a fault.
+    if !facts.old_release && sync::has_config_key(body, "read_only") {
         return Some(ComponentPart {
             status: Status::Fail,
             detail: format!("{config} has `read_only`, a key that OGS refuses"),
@@ -157,6 +162,14 @@ fn ogs_part(components: &Components, facts: &OgsFacts) -> Option<ComponentPart> 
                 "move the templates and their modules from {OGS_DIR}/{OGS_PLUGINS_DIR}/{folder}/ \
                  to {OGS_DIR}/{OGS_PLUGINS_DIR}/{to}/"
             )),
+        });
+    }
+    if let Some(ignored) = &facts.ignored {
+        let (what, fix) = ignored.split_once("; ").unwrap_or((ignored, ""));
+        return Some(ComponentPart {
+            status: Status::Fail,
+            detail: what.to_string(),
+            fix: Some(fix.to_string()),
         });
     }
     if body.contains(OGS_EXAMPLE_MARKER) {
@@ -322,6 +335,8 @@ pub fn components_check(project: &Project, running: &BTreeSet<String>) -> Check 
         old_plugin_folder: ["datasets", "features"]
             .into_iter()
             .find(|folder| project.ogs_plugins_path().join(folder).is_dir()),
+        old_release: sync::old_ogs_tag(project).is_some(),
+        ignored: sync::old_ogs_warning(project),
     };
     // Nothing is asked of a running DHIS2 here. What `chap-devops status` can learn
     // over HTTP it has already put on the `dhis2` line, and everything past that

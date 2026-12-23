@@ -2,7 +2,7 @@
 //! stand-in `docker` of the `chap-devops chap` tests, so Unix only.
 #![cfg(unix)]
 
-use crate::chap::{chap_run, fake_docker, value_of, workdir};
+use crate::chap::{chap_run, chap_that_pulls, fake_docker, value_of, workdir};
 use crate::common::*;
 use predicates::prelude::PredicateBooleanExt;
 
@@ -92,6 +92,7 @@ fn chapkit_in_a_deployment_uses_its_tag() {
     let (_temp, bin, log) = fake_docker();
 
     chap_with_docker(&sandbox, &dir, &bin, &["chapkit", "--version"])
+        .env("CORE_HERE", "1")
         .assert()
         .success();
     assert!(chap_run(&log).contains(&format!("ghcr.io/dhis2-chap/chap-core:{tag}")));
@@ -167,7 +168,7 @@ fn mlproject_run_serves_an_r_model_in_the_tidyverse_image() {
     let model = mlproject(&work, "Rscript train.R {train_data}");
     let (_temp, bin, log) = fake_docker();
 
-    let out = chap_with_docker(
+    let out = chap_that_pulls(
         &sandbox,
         &work,
         &bin,
@@ -188,7 +189,9 @@ fn mlproject_run_serves_an_r_model_in_the_tidyverse_image() {
 
     let calls = std::fs::read_to_string(&log).unwrap();
     assert!(
-        calls.contains("pull ghcr.io/dhis2-chap/chapkit-r-tidyverse-cli:latest"),
+        calls.contains(
+            r#"{"services":{"pull":{"image":"ghcr.io/dhis2-chap/chapkit-r-tidyverse-cli:latest"}}}"#
+        ),
         "{calls}"
     );
     let args = chap_run(&log);
@@ -231,6 +234,7 @@ fn mlproject_run_takes_a_short_name_or_a_local_image() {
         &bin,
         &["chapkit", "--image", "r-inla", "mlproject", "run", "model"],
     )
+    .env("IMAGE_HERE", "1")
     .assert()
     .success();
     let joined = chap_run(&log).join(" ");
@@ -258,7 +262,7 @@ fn mlproject_run_takes_a_short_name_or_a_local_image() {
     .assert()
     .success();
     let calls = std::fs::read_to_string(&log).unwrap();
-    assert!(!calls.contains("pull "), "{calls}");
+    assert!(!calls.contains("chap-devops-pull"), "{calls}");
     assert!(
         chap_run(&log)
             .join(" ")
@@ -273,7 +277,7 @@ fn mlproject_run_says_when_the_image_cannot_be_pulled() {
     mlproject(&work, "python train.py");
     let (_temp, bin, log) = fake_docker();
 
-    chap_with_docker(
+    chap_that_pulls(
         &sandbox,
         &work,
         &bin,
@@ -290,6 +294,61 @@ fn mlproject_run_says_when_the_image_cannot_be_pulled() {
             .unwrap()
             .contains("run --rm -i")
     );
+}
+
+/// `--offline` stops before the pull, and docker does not pull by itself.
+#[test]
+fn mlproject_run_pulls_nothing_offline() {
+    let sandbox = Sandbox::new();
+    let work = workdir(&sandbox);
+    mlproject(&work, "python train.py");
+    let (_temp, bin, log) = fake_docker();
+    let run = ["chapkit", "mlproject", "run", "model"];
+    chap_with_docker(&sandbox, &work, &bin, &run)
+        .assert()
+        .code(1)
+        .stderr(predicates::str::contains(
+            "--offline pulls nothing, and this docker does not have \
+             ghcr.io/dhis2-chap/chapkit-py-data-cli:latest",
+        ));
+    let calls = std::fs::read_to_string(&log).unwrap();
+    assert!(!calls.contains("chap-devops-pull"), "{calls}");
+
+    chap_with_docker(&sandbox, &work, &bin, &run)
+        .env("IMAGE_HERE", "1")
+        .assert()
+        .success();
+    let args = chap_run(&log);
+    assert_eq!(value_of(&args, "--pull"), Some("never"));
+    // A file that the service writes belongs to the user who ran it.
+    assert!(value_of(&args, "--user").is_some(), "{args:?}");
+}
+
+/// `localhost` is the container here too, as for a model of `chap`.
+#[test]
+fn a_chapkit_url_on_localhost_is_refused_with_the_url_that_works() {
+    let sandbox = Sandbox::new();
+    let work = workdir(&sandbox);
+    let (_temp, bin, log) = fake_docker();
+    chap_with_docker(
+        &sandbox,
+        &work,
+        &bin,
+        &[
+            "chapkit",
+            "artifact",
+            "list",
+            "--url",
+            "http://localhost:5001",
+        ],
+    )
+    .assert()
+    .code(2)
+    .stderr(predicates::str::contains(
+        "use `--url http://host.docker.internal:5001`",
+    ));
+    let calls = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(!calls.contains("run --rm -i"), "{calls}");
 }
 
 #[test]

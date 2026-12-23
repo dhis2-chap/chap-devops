@@ -1,11 +1,13 @@
 //! `chap-devops init` — write a deployment directory.
 
 mod adopt;
+mod bind;
 mod chap_core;
 mod components;
 mod dropped;
 mod env;
 mod inputs;
+mod ogs;
 mod ports;
 mod summary;
 mod takeover;
@@ -14,26 +16,27 @@ use crate::cli::InitArgs;
 use crate::commands::Ctx;
 use crate::components::{COMPONENTS_FILE, Component};
 use crate::compose::spec::EnvSpec;
-use crate::compose::sync::{write_dhis2_config, write_ogs_config};
+use crate::compose::sync::write_dhis2_config;
 use crate::compose::{API_SERVICE, apply, render_env};
 use crate::error::{ChapError, Result};
 use crate::project::{
-    API_PORT_ENV_VAR, CHAP_DEVOPS_DIR, ComposeSource, DEFAULT_PORT_RANGE, ENV_FILE, MODELS_FILE,
-    PROJECT_FILE, Project, ProjectState,
+    API_PORT_ENV_VAR, CHAP_DEVOPS_DIR, ComposeSource, DEFAULT_API_PORT, ENV_FILE, MODELS_FILE,
+    PROJECT_FILE, Project, ProjectState, StateLock,
 };
 use crate::registry;
-use chap_core::{CHECKOUT_TAG, ChapCore, checkout_source, resolve_chap_core};
-use components::{ComponentFlags, parse_component_list, parse_components};
+use chap_core::{CHECKOUT_TAG, ChapCore, chap_core_off, checkout_source, resolve_chap_core};
+use components::{ComponentFlags, parse_components};
 use dropped::{
-    component_dropped, dropped_components, remove_dropped_component_files, remove_stale_overlays,
-    stop_dropped,
+    asked_off, component_dropped, dropped_components, external_dropped,
+    remove_dropped_component_files, remove_stale_overlays, stop_dropped,
 };
 use env::{
-    EnvAction, KeptTag, env_action, env_api_port, env_auth, move_kept_tag, random_password,
+    EnvAction, KeptTag, env_action, env_auth, missing_secrets, move_kept_tag, random_password,
     resolve_secrets,
 };
 use inputs::{carried_manual, compose_project, parse_models, resolve_dir};
-use ports::{own_running_claims, warn_about_ports};
+use ogs::settle_ogs_config;
+use ports::{own_running_claims, port_range, warn_about_ports};
 use summary::summary;
 use takeover::{adopted_secrets, adoption_lines, finish_adoption, start_adoption};
 
@@ -90,6 +93,9 @@ fn settle_dump_version(
     }))
 }
 
+/// Where `--fresh-env` keeps the `.env` it replaces.
+const FRESH_ENV_COPY: &str = ".env.before-fresh-env";
+
 /// Create compose.yml, compose.marketplace.yml, the model overlays, .env and
 /// the `.chap-devops/` directory in the target directory.
 ///
@@ -129,17 +135,10 @@ pub(crate) fn create(ctx: &Ctx, args: &InitArgs, report_it: bool) -> Result<()> 
     // chap-core's compose files publish the API on 8000, and what calls it
     // (a DHIS2 route, a script) calls it there; a takeover keeps the port
     // unless --api-port names another.
-    let kept_port;
-    let args = match &adoption {
-        Some(_) if args.api_port == crate::project::DEFAULT_API_PORT => {
-            kept_port = InitArgs {
-                api_port: adopt::ADMIN_API_PORT,
-                ..args.clone()
-            };
-            &kept_port
-        }
-        _ => args,
-    };
+    let wanted_port = args.api_port.unwrap_or(match &adoption {
+        Some(_) => adopt::ADMIN_API_PORT,
+        None => DEFAULT_API_PORT,
+    });
     // What the deployment is made of is settled first: it decides which
     // compose files are rendered at all, and an unknown name in --with is a
     // typo to report before anything is written.
@@ -159,20 +158,30 @@ pub(crate) fn create(ctx: &Ctx, args: &InitArgs, report_it: bool) -> Result<()> 
         }
         components.chap_core_external = Some(external);
     }
+    // The state lock every other writer of `.chap-devops/` takes: an `init --force`
+    // over a deployment another chap-devops is changing waits for it, and reads
+    // the old state only then, rather than writing over a change it never saw.
+    let lock = match dir.join(CHAP_DEVOPS_DIR).is_dir() {
+        true => Some(StateLock::acquire(&dir)?),
+        false => None,
+    };
     // The deployment this run is writing over, when there is one: `--force`
     // starts the state over, so anything it had and this run does not ask for is
     // going, and the operator hears which before the directory is rewritten.
     let previous = Project::load(&dir).ok();
     let dropped = match &previous {
-        Some(previous) => dropped_components(
-            &previous.state.components,
-            &components,
-            &parse_component_list(args.without.as_deref()).unwrap_or_default(),
-        ),
+        Some(previous) => {
+            dropped_components(&previous.state.components, &components, &asked_off(args))
+        }
         None => Vec::new(),
     };
     for component in &dropped {
-        crate::output::warn(&component_dropped(*component));
+        crate::output::warn(&component_dropped(*component, args.only.as_deref()));
+    }
+    if let Some(previous) = &previous
+        && let Some(note) = external_dropped(&previous.state.components, &components)
+    {
+        crate::output::warn(&note);
     }
     // A re-init resets the component set from the flags and the defaults, so the
     // DHIS2 pin it records can move while the database the previous one created
@@ -183,19 +192,26 @@ pub(crate) fn create(ctx: &Ctx, args: &InitArgs, report_it: bool) -> Result<()> 
     {
         crate::output::warn(&note);
     }
+    // The volume stays through a re-init, and so does what it was created from.
+    if let Some(previous) = &previous {
+        components.dhis2.database = previous.state.components.dhis2.database.clone();
+    }
     // Settle the chap-core tag and the compose file that goes with it before
     // anything is written: both need the network, and a failure of either is a
     // warning plus a fallback, never a half-written directory.
-    // A deployment without chap-core asks GitHub nothing: the tag is recorded
-    // as given and `compose.yml` would come from the embedded copy, which is
-    // what `chap-devops components enable chap-core` renders and `chap-devops update`
-    // then moves to a release.
+    // A deployment without chap-core asks GitHub nothing.
     if checkout.is_some() && !components.chap_core.enabled {
         return Err(anyhow::anyhow!(
             "--source builds chap-core, and this run leaves chap-core out; \
              drop --source, or keep chap-core in the component set"
         ));
     }
+    // A takeover keeps the chap-core the old `.env` pinned, unless --chap-tag
+    // names another.
+    let requested_tag = args
+        .chap_tag
+        .as_deref()
+        .or(adoption.as_ref().and_then(|a| a.chap_tag.as_deref()));
     let chap_core = if let Some(path) = &checkout {
         // Nothing to look up: the checkout is the version.
         ChapCore {
@@ -204,19 +220,9 @@ pub(crate) fn create(ctx: &Ctx, args: &InitArgs, report_it: bool) -> Result<()> 
             cached: None,
         }
     } else if components.chap_core.enabled {
-        // A takeover keeps the chap-core the old `.env` pinned, unless
-        // --chap-tag names another.
-        let tag = match adoption.as_ref().and_then(|a| a.chap_tag.as_deref()) {
-            Some(old) if args.chap_tag == MOVING_DEFAULT_TAG => old,
-            _ => args.chap_tag.as_str(),
-        };
-        resolve_chap_core(ctx, &dir, tag)
+        resolve_chap_core(ctx, &dir, requested_tag.unwrap_or(MOVING_DEFAULT_TAG))
     } else {
-        ChapCore {
-            tag: args.chap_tag.trim().to_string(),
-            source: ComposeSource::Embedded,
-            cached: None,
-        }
+        chap_core_off(requested_tag, previous.as_ref())
     };
     let state = ProjectState {
         chap_image_tag: chap_core.tag.clone(),
@@ -226,8 +232,8 @@ pub(crate) fn create(ctx: &Ctx, args: &InitArgs, report_it: bool) -> Result<()> 
             None => compose_project(&dir)?,
         },
         registry_url: ctx.registry.url.clone(),
-        api_port: args.api_port,
-        port_range: (args.port_base, DEFAULT_PORT_RANGE.1.max(args.port_base)),
+        api_port: wanted_port,
+        port_range: port_range(args.port_base),
         components: components.clone(),
         // A re-init keeps the deployment's own model definitions: `--force`
         // rewrites the directory, and dropping them would leave `--models`
@@ -235,6 +241,23 @@ pub(crate) fn create(ctx: &Ctx, args: &InitArgs, report_it: bool) -> Result<()> 
         manual: carried_manual(&dir),
         ..ProjectState::default()
     };
+    // `.env` is operator-owned state - the database password, the API token,
+    // the registration key, the image pins - so `init` decides its fate before
+    // it writes anything. Rewriting it under a postgres volume that still
+    // holds the old role password leaves chap-core looping on a failed
+    // authentication, which is why even `--force` keeps the file.
+    let env_path = dir.join(ENV_FILE);
+    let env_exists = env_path.is_file();
+    let env = env_action(env_exists, args.fresh_env, args.no_env);
+    // Compose reads `.env` after the compose files, so a CHAP_API_PORT line in
+    // a file this run is keeping wins over `--api-port`.
+    let api_port = match env {
+        EnvAction::Written => None,
+        _ => std::fs::read_to_string(&env_path)
+            .ok()
+            .and_then(|body| crate::dotenv::port(&body, API_PORT_ENV_VAR)),
+    }
+    .unwrap_or(wanted_port);
     // The ports the deployment publishes, and a taken one is only a problem at
     // `chap-devops up`: the process holding one may well be a previous stack this
     // deployment is meant to replace, and a deployment that is down is not
@@ -245,13 +268,7 @@ pub(crate) fn create(ctx: &Ctx, args: &InitArgs, report_it: bool) -> Result<()> 
         .as_ref()
         .map(own_running_claims)
         .unwrap_or_default();
-    let ports = warn_about_ports(
-        &components,
-        args.api_port,
-        &crate::ports::is_busy,
-        &others,
-        &own,
-    );
+    let ports = warn_about_ports(&components, api_port, &crate::ports::is_busy, &others, &own);
     let api_port_busy = ports.busy.iter().any(|c| c.service == API_SERVICE);
     let mut project = Project {
         dir: dir.clone(),
@@ -269,7 +286,7 @@ pub(crate) fn create(ctx: &Ctx, args: &InitArgs, report_it: bool) -> Result<()> 
         adoption.selection()
     } else if args.interactive {
         // Quitting the browser without saving is "no models", not an error.
-        crate::tui::run_tui(ctx, &project, &registry)?.unwrap_or_default()
+        crate::tui::run_tui(ctx, &project, &registry, crate::tui::Page::Models)?.unwrap_or_default()
     } else {
         parse_models(&args.models, &registry)?
     };
@@ -280,31 +297,29 @@ pub(crate) fn create(ctx: &Ctx, args: &InitArgs, report_it: bool) -> Result<()> 
     // out. apply() checks again; this is the run that has something to lose.
     crate::compose::apply::validate(&project, &registry, &selection)?;
 
-    // `.env` is operator-owned state - the database password, the API token,
-    // the registration key, the image pins - so `init` decides its fate before
-    // it writes anything. Rewriting it under a postgres volume that still
-    // holds the old role password leaves chap-core looping on a failed
-    // authentication, which is why even `--force` keeps the file.
-    let env_path = dir.join(ENV_FILE);
-    let env_exists = env_path.is_file();
-    let env = env_action(env_exists, args.fresh_env, args.no_env);
     // The warnings about `.env` belong to the result: they close the report.
     let mut warnings = Vec::new();
-    // Compose reads `.env` after the compose files, so a CHAP_API_PORT line in
-    // a file this run is keeping wins over `--api-port`. Say so rather than
-    // leaving the API on a port nothing in `.chap-devops/` mentions.
-    if env == EnvAction::Kept
-        && let Ok(body) = std::fs::read_to_string(&env_path)
-        && let Some(pinned) = env_api_port(&body).filter(|p| *p != args.api_port)
-    {
+    // Say so rather than leaving the API on a port nothing in `.chap-devops/`
+    // mentions.
+    if components.chap_core.enabled && api_port != wanted_port {
         warnings.push(format!(
-            ".env already sets {API_PORT_ENV_VAR}={pinned}, and compose reads that after the \
-             compose files, so the API stays on {pinned} rather than {}; edit that line to \
-             move it",
-            args.api_port
+            ".env already sets {API_PORT_ENV_VAR}={api_port}, and compose reads that after the \
+             compose files, so the API stays on {api_port} rather than {wanted_port}; edit that \
+             line to move it"
         ));
     }
 
+    if env == EnvAction::Kept {
+        warnings.extend(bind::kept_env_warning(args.host, bind::kept(&dir)));
+    }
+
+    if args.api_token.is_some() && !components.has_chap_core_api() {
+        return Err(ChapError::Usage(
+            "--api-token protects the API of chap-core, and this deployment has none; leave it out"
+                .to_string(),
+        )
+        .into());
+    }
     // `--api-token` only means something for a `.env` this run writes: the
     // secrets have to be in the file compose reads, and a kept file is the
     // operator's. It is checked here, before any container is stopped or any
@@ -358,12 +373,12 @@ pub(crate) fn create(ctx: &Ctx, args: &InitArgs, report_it: bool) -> Result<()> 
 
     std::fs::create_dir_all(&dir)
         .map_err(|e| anyhow::anyhow!("creating {}: {e}", dir.display()))?;
-    // The state lock every other writer of `.chap-devops/` takes: an `init --force`
-    // over a deployment another chap-devops is changing waits for it rather than
-    // writing over it half-way.
     std::fs::create_dir_all(dir.join(CHAP_DEVOPS_DIR))
         .map_err(|e| anyhow::anyhow!("creating {}: {e}", dir.join(CHAP_DEVOPS_DIR).display()))?;
-    let _lock = crate::project::StateLock::acquire(&dir)?;
+    let _lock = match lock {
+        Some(lock) => lock,
+        None => StateLock::acquire(&dir)?,
+    };
     let mut written = Vec::new();
 
     // The raw copy of chap-core's compose.ghcr.yml goes in first: `sync`
@@ -385,11 +400,14 @@ pub(crate) fn create(ctx: &Ctx, args: &InitArgs, report_it: bool) -> Result<()> 
 
     if env == EnvAction::Written {
         if env_exists {
-            crate::output::warn(
-                "--fresh-env rewrote .env with a new POSTGRES_PASSWORD; a database volume \
-                 from an earlier `chap-devops up` still holds the old one - drop it with \
-                 `chap-devops down --volumes` or change the role with ALTER USER",
-            );
+            let old = std::fs::read(&env_path)
+                .map_err(|e| anyhow::anyhow!("reading {}: {e}", env_path.display()))?;
+            let copy = crate::dotenv::keep_copy(&dir, FRESH_ENV_COPY, &old)?;
+            crate::output::warn(&format!(
+                "--fresh-env wrote a new `.env`, with new credentials for each database and the \
+                 S3 store; volumes that exist open only with the old ones, which are in `{copy}`: \
+                 copy those lines back, or remove the data with `chap-devops down --volumes`"
+            ));
         }
         crate::dotenv::write(
             &env_path,
@@ -408,7 +426,15 @@ pub(crate) fn create(ctx: &Ctx, args: &InitArgs, report_it: bool) -> Result<()> 
                     None => POSTGRES_DB.to_string(),
                 },
                 chap_image_tag: Some(chap_core.tag.clone()),
-                api_port: args.api_port,
+                api_port: wanted_port,
+                bind_address: bind::for_new_env(
+                    args.host,
+                    match &adoption {
+                        Some(a) => a.env.bind_address,
+                        None => bind::kept(&dir),
+                    },
+                    &components,
+                ),
                 api_token: secrets.as_ref().map(|s| s.api_token.clone()),
                 registration_key: secrets.as_ref().map(|s| s.registration_key.clone()),
                 // apply() appends one commented pin per enabled model.
@@ -418,9 +444,10 @@ pub(crate) fn create(ctx: &Ctx, args: &InitArgs, report_it: bool) -> Result<()> 
         written.push(env_path.clone());
     }
     // A kept `.env` keeps its secrets, but its image pin follows the tag this
-    // run records, or compose keeps pulling the previous one.
+    // run records, or compose keeps pulling the previous one. Without
+    // chap-core nothing reads the pin, and it stays for when chap-core is back.
     let mut tag_moved = None;
-    if env == EnvAction::Kept {
+    if env == EnvAction::Kept && (components.chap_core.enabled || args.chap_tag.is_some()) {
         let previous_tag = previous.as_ref().map(|p| p.state.chap_image_tag.as_str());
         match move_kept_tag(&dir, previous_tag, &chap_core.tag)? {
             KeptTag::Same => {}
@@ -452,27 +479,7 @@ pub(crate) fn create(ctx: &Ctx, args: &InitArgs, report_it: bool) -> Result<()> 
     // key - so it has to be settled before apply().
     project.state.auth = env_auth(env, &env_path);
 
-    // The OGS instance config goes in before the sync inside apply(), so the
-    // `--ogs-*` values land in it rather than the example ones sync falls
-    // back to. Like `.env`, an existing file is kept: it is the operator's.
-    if components.ogs.enabled {
-        if let Some(path) = write_ogs_config(
-            &dir,
-            &crate::commands::components::request(&args.ogs).into_spec(),
-        )? {
-            written.push(path);
-        }
-        // And `--ogs-read-only` after it, on the file this run just scaffolded
-        // or on the one that was already there: the scaffold does not carry the
-        // key, and one function owns that edit. A file that already says so is
-        // left untouched, so it is not reported as written either.
-        if components.ogs.read_only
-            && let Some(edit) = crate::compose::sync::set_read_only(&dir, true)?
-            && edit != crate::compose::sync::KeyEdit::Unchanged
-        {
-            written.push(project.ogs_config_path());
-        }
-    }
+    settle_ogs_config(&mut project, args, &mut written, &mut warnings)?;
 
     // DHIS2's instance config goes in on the same terms, and before apply() for
     // the same reason: `dhis.conf` is mandatory - DHIS2 does not start without it
@@ -489,6 +496,9 @@ pub(crate) fn create(ctx: &Ctx, args: &InitArgs, report_it: bool) -> Result<()> 
     let endpoints = crate::manual::Endpoints::from_env(ctx.registry.offline);
     let mut report = apply(&mut project, &registry, &selection, &endpoints)?;
     report.removed.extend(stale);
+    if env == EnvAction::Skipped {
+        warnings.extend(missing_secrets(&project));
+    }
     let adopted = adoption
         .as_ref()
         .map(|adoption| finish_adoption(ctx, &mut project, adoption));
@@ -506,6 +516,7 @@ pub(crate) fn create(ctx: &Ctx, args: &InitArgs, report_it: bool) -> Result<()> 
         written.retain(|path| path != &env_path);
     }
 
+    project.state.components.published_on = project.bind_address();
     let value = serde_json::json!({
         "dir": dir,
         "written": written,
@@ -513,8 +524,9 @@ pub(crate) fn create(ctx: &Ctx, args: &InitArgs, report_it: bool) -> Result<()> 
         "chap_image_tag": chap_core.tag,
         "env_tag_moved": tag_moved.is_some(),
         "chap_compose_source": chap_core.source,
-        "api_port": args.api_port,
+        "api_port": api_port,
         "api_url": project.api_url(),
+        "bind_address": project.bind_address(),
         "api_port_busy": api_port_busy,
         "busy_ports": ports.busy.iter().map(|c| c.port).collect::<Vec<u16>>(),
         "claimed_ports": ports.claimed.iter().map(|c| c.port).collect::<Vec<u16>>(),

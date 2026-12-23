@@ -2,7 +2,8 @@
 //! the entry under its cursor.
 
 use super::{
-    App, COMPONENTS_DOCS_CHAPTER, Command, CommandId, DOCS_CHAPTER, Effect, Mode, Outcome, Page,
+    Action, App, COMPONENTS_DOCS_CHAPTER, Command, CommandId, DOCS_CHAPTER, Effect, Mode, Outcome,
+    Page,
 };
 use crate::components::Component;
 
@@ -31,8 +32,8 @@ impl App<'_> {
                 }
                 self.toggle_component(component);
             }
-            CommandId::Save => return Some(Outcome::Save),
-            CommandId::Discard => self.discard(),
+            CommandId::Save => return self.save(),
+            CommandId::Discard => return self.reduce_browse(Action::Discard),
             CommandId::Refresh => self.effect = Some(Effect::Refresh),
             CommandId::Repository => self.open_repository(),
             CommandId::Web => self.open_component(),
@@ -58,11 +59,10 @@ impl App<'_> {
     /// resolve a version or filter a catalogue belong to the models page, and
     /// on the components page the same three keys act on a component.
     pub fn commands(&self) -> Vec<Command> {
-        let entry = |id, label: String, key, short| Command {
+        let entry = |id, label: String, key| Command {
             id,
             label,
             key,
-            short,
             hit: None,
         };
         let other = match self.page {
@@ -73,7 +73,6 @@ impl App<'_> {
             CommandId::Page,
             format!("Go to the {} page", other.title()),
             "tab",
-            "Other page",
         )];
 
         match self.page {
@@ -87,44 +86,33 @@ impl App<'_> {
                         CommandId::Toggle,
                         format!("Enable or disable {name}"),
                         "space",
-                        "Toggle model",
                     ),
                     entry(
                         CommandId::SetPort,
                         format!("Set a host port for {name}"),
                         "p",
-                        "Set port",
                     ),
                     entry(
                         CommandId::RemovePort,
                         format!("Remove the host port of {name}"),
                         "P",
-                        "Remove port",
                     ),
                     entry(
                         CommandId::SetChannel,
                         format!("Set the channel of {name}: stable or latest"),
                         "v",
-                        "Set channel",
                     ),
                     entry(
                         CommandId::Configs,
                         format!("Show the configured models of {name} in chap-core"),
                         "m",
-                        "Configs",
                     ),
                     entry(
                         CommandId::Starters,
                         "Show or hide starters".to_string(),
                         "t",
-                        "Starters",
                     ),
-                    entry(
-                        CommandId::Filter,
-                        "Filter the model list".to_string(),
-                        "/",
-                        "Filter",
-                    ),
+                    entry(CommandId::Filter, "Filter the model list".to_string(), "/"),
                 ]);
             }
             Page::Components => {
@@ -134,25 +122,21 @@ impl App<'_> {
                         CommandId::Toggle,
                         format!("Enable or disable the {name} component"),
                         "space",
-                        "Toggle component",
                     ),
                     entry(
                         CommandId::SetPort,
                         format!("Set a host port for the {name} component"),
                         "p",
-                        "Set port",
                     ),
                     entry(
                         CommandId::RemovePort,
                         format!("Remove the host port of the {name} component"),
                         "P",
-                        "Remove port",
                     ),
                     entry(
                         CommandId::Web,
                         format!("Open the web interface of the {name} component"),
                         "o",
-                        "Open web interface",
                     ),
                 ]);
             }
@@ -165,28 +149,24 @@ impl App<'_> {
                 CommandId::Component(*component),
                 format!("Turn the {} component on or off", component.name()),
                 "",
-                component.name(),
             ));
         }
 
         commands.extend([
             entry(
                 CommandId::Save,
-                "Save the changes; `chap-devops up` applies them".to_string(),
+                "Save and close; `chap-devops up` applies the changes".to_string(),
                 "s",
-                "Save changes",
             ),
             entry(
                 CommandId::Discard,
                 "Discard the pending changes".to_string(),
                 "u",
-                "Discard changes",
             ),
             entry(
                 CommandId::Refresh,
                 "Refresh the registry from the marketplace".to_string(),
                 "",
-                "Refresh registry",
             ),
         ]);
         if self.page == Page::Models {
@@ -198,7 +178,6 @@ impl App<'_> {
                 CommandId::Repository,
                 format!("Open the repository of {name}"),
                 "o",
-                "Open repository",
             ));
         }
         commands.extend([
@@ -206,21 +185,18 @@ impl App<'_> {
                 CommandId::Screenshot,
                 "Save a screenshot (SVG)".to_string(),
                 "",
-                "Screenshot",
             ),
             entry(
                 CommandId::Docs,
                 "Open the chap-devops documentation".to_string(),
                 "",
-                "Open docs",
             ),
             entry(
                 CommandId::Help,
-                "Show every key the browser binds".to_string(),
+                "Show every key the terminal UI binds".to_string(),
                 "?",
-                "Help",
             ),
-            entry(CommandId::Quit, "Quit the browser".to_string(), "q", "Quit"),
+            entry(CommandId::Quit, "Quit the terminal UI".to_string(), "q"),
         ]);
         commands
     }

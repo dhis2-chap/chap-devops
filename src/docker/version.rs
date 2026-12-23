@@ -1,8 +1,11 @@
 //! The installed `docker compose` version, and whether it is new enough.
 
-use super::{INCLUDE_COMPOSE_VERSION, MIN_COMPOSE_VERSION, spawn_error, trace_command};
+use super::{
+    INCLUDE_COMPOSE_VERSION, MIN_COMPOSE_VERSION, QueryFailure, deadline, spawn_error,
+    trace_command,
+};
 use crate::error::Result;
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 /// The installed `docker compose` version, from `docker compose version --short`.
 pub fn compose_version() -> Result<(u32, u32, u32)> {
@@ -11,11 +14,12 @@ pub fn compose_version() -> Result<(u32, u32, u32)> {
         "version".to_string(),
         "--short".to_string(),
     ]);
-    let out = Command::new("docker")
-        .args(["compose", "version", "--short"])
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| spawn_error(&e))?;
+    let limit = deadline::query_limit();
+    let mut command = Command::new("docker");
+    command.args(["compose", "version", "--short"]);
+    let out = deadline::output_within(&mut command, limit)
+        .map_err(|e| spawn_error(&e))?
+        .ok_or_else(|| anyhow::anyhow!("{}", QueryFailure::silent("version --short", limit)))?;
 
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();

@@ -11,7 +11,7 @@ fn models_new_writes_a_project_and_says_what_to_do_next() {
             "created dengue-lags in dengue-lags (fn-py template, service id dengue-lags)",
         ))
         .stdout(predicate::str::contains(
-            "next: build the image as `dengue-lags/README.md` says, then run `chap-devops run dengue-lags:dev`",
+            "next: commit it, then run `chap-devops models dev dengue-lags` from a deployment to use it with no build, or build the image as `dengue-lags/README.md` says",
         ))
         .stdout(predicate::str::contains("hint:").not());
     let dir = sandbox.home.path().join("dengue-lags");

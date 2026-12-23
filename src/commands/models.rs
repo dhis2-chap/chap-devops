@@ -8,7 +8,7 @@ use crate::commands::Ctx;
 use crate::error::{ChapError, Result};
 use crate::output::{Out, Report};
 use crate::project::{EnabledModel, Project};
-use crate::registry::{AssessedStatus, Channel, Kind, Model};
+use crate::registry::{AssessedStatus, Channel, Kind, Model, VersionStatus};
 
 mod detail;
 
@@ -27,8 +27,13 @@ struct ModelRow {
     /// What that colour means, the way the table prints it. The colour stays
     /// the stable thing to match; this is what a human reads.
     assessed_status_label: &'static str,
-    /// Version the `stable` channel points at.
-    stable: String,
+    /// The marketplace review of the version `models enable` takes:
+    /// `verified`, `unverified`, ... `null` for a model this deployment added
+    /// itself.
+    review: Option<VersionStatus>,
+    /// Version the `stable` channel points at; `None` when no version is
+    /// verified yet.
+    stable: Option<String>,
     /// Version the `latest` channel points at.
     latest: String,
     /// Whether this project has the model enabled at all.
@@ -36,7 +41,8 @@ struct ModelRow {
     /// Host port in this deployment; `null` both for a model that is not enabled
     /// and for one that publishes none (`enabled` tells the two apart).
     enabled_port: Option<u16>,
-    /// Deployable image reference for the stable channel.
+    /// Deployable image reference of the version `models enable` takes: the
+    /// stable one, or the latest one when there is no stable one.
     image: String,
     requires_geo: bool,
     /// Whether the entry is this deployment's own rather than the
@@ -83,11 +89,17 @@ pub fn list(ctx: &Ctx, args: &ModelsListArgs) -> Result<()> {
     let with_kind = args.all || args.starters || rows.iter().any(|r| r.manual);
 
     if !ctx.out.json && !rows.is_empty() {
-        println!("{}", table(&ctx.out, &rows, with_kind));
+        crate::output::print_line(&table(
+            &ctx.out,
+            &rows,
+            with_kind,
+            proxied(project.as_ref()),
+        ));
     }
-    ctx.out.report(&rows, |lines| {
-        list_lines(&rows, args.enabled, project.is_some(), lines)
-    })
+    ctx.out
+        .report(&serde_json::json!({ "models": rows }), |lines| {
+            list_lines(&rows, args.enabled, project.is_some(), lines)
+        })
 }
 
 /// The lines under a `models list` table, or in place of an empty one.
@@ -122,26 +134,27 @@ pub fn search(ctx: &Ctx, args: &ModelsSearchArgs) -> Result<()> {
 
     // A search can turn up starters, so their kind is always shown.
     if !ctx.out.json && !rows.is_empty() {
-        println!("{}", table(&ctx.out, &rows, true));
+        crate::output::print_line(&table(&ctx.out, &rows, true, proxied(project.as_ref())));
     }
-    ctx.out.report(&rows, |lines| {
-        if rows.is_empty() {
-            lines.info(format!("no model matches `{}`", args.query));
-            return;
-        }
-        lines.info(format!(
-            "{} {} `{}`{}",
-            rows.len(),
-            if rows.len() == 1 {
-                "model matches"
-            } else {
-                "models match"
-            },
-            args.query,
-            enabled_clause(rows.as_slice(), project.is_some())
-        ));
-        enable_hint(&rows, project.is_some(), lines);
-    })
+    ctx.out
+        .report(&serde_json::json!({ "models": rows }), |lines| {
+            if rows.is_empty() {
+                lines.info(format!("no model matches `{}`", args.query));
+                return;
+            }
+            lines.info(format!(
+                "{} {} `{}`{}",
+                rows.len(),
+                if rows.len() == 1 {
+                    "model matches"
+                } else {
+                    "models match"
+                },
+                args.query,
+                enabled_clause(rows.as_slice(), project.is_some())
+            ));
+            enable_hint(&rows, project.is_some(), lines);
+        })
 }
 
 /// The line under a `models list` table: how many rows, and how many of them
@@ -198,21 +211,31 @@ fn row(model: &Model, enabled: Option<&EnabledModel>) -> ModelRow {
         kind: model.kind,
         assessed_status: model.assessed_status,
         assessed_status_label: model.assessed_status.label(),
+        review: model.review(),
         stable: model.channels.stable.clone(),
         latest: model.channels.latest.clone(),
         enabled: enabled.is_some(),
         enabled_port: enabled.and_then(|e| e.host_port),
         // Falling back to the tagless reference keeps the column useful even
         // if a channel points at a version the file no longer lists.
-        image: channel_image(model, Channel::Stable).unwrap_or_else(|| model.source.image.clone()),
+        image: model
+            .version(model.default_version())
+            .map(|v| model.image_ref(v))
+            .unwrap_or_else(|| model.source.image.clone()),
         requires_geo: model.compatibility.requires_geo,
         manual: model.manual,
     }
 }
 
-fn table(out: &Out, rows: &[ModelRow], with_kind: bool) -> String {
+/// Whether chap-core's proxy reaches a model with no host port. Outside a
+/// deployment no model is enabled, so the answer does not matter there.
+fn proxied(project: Option<&Project>) -> bool {
+    project.is_none_or(|p| p.state.components.has_chap_core_api())
+}
+
+fn table(out: &Out, rows: &[ModelRow], with_kind: bool, proxied: bool) -> String {
     let mut headers = vec![
-        "ID", "SERVICE", "NAME", "STATUS", "STABLE", "LATEST", "PORT",
+        "ID", "SERVICE", "NAME", "STATUS", "REVIEW", "STABLE", "LATEST", "PORT",
     ];
     if with_kind {
         headers.push("KIND");
@@ -225,9 +248,10 @@ fn table(out: &Out, rows: &[ModelRow], with_kind: bool) -> String {
                 r.service_id.clone(),
                 r.display_name.clone(),
                 status_cell(out, r.assessed_status),
-                r.stable.clone(),
+                review_cell(out, r.review),
+                r.stable.clone().unwrap_or_else(|| out.dim("-")),
                 out.dim(&r.latest),
-                port_cell(out, r),
+                port_cell(out, r, proxied),
             ];
             if with_kind {
                 cells.push(out.dim(row_kind(r)));
@@ -239,13 +263,14 @@ fn table(out: &Out, rows: &[ModelRow], with_kind: bool) -> String {
 }
 
 /// The PORT cell: the host port when the model publishes one, `via chap-core`
-/// when it is enabled and reachable only through the proxy, and a dash when it
-/// is not enabled at all. The tick is not needed: a row with nothing in this
-/// column is a row this project does not run.
-fn port_cell(out: &Out, row: &ModelRow) -> String {
+/// when it is enabled and reachable only through the proxy (`no host port`
+/// without a chap-core), and a dash when it is not enabled at all. The tick is
+/// not needed: a row with nothing in this column is a row this project does not
+/// run.
+fn port_cell(out: &Out, row: &ModelRow, proxied: bool) -> String {
     match (row.enabled, row.enabled_port) {
         (_, Some(port)) => out.key(&port.to_string()),
-        (true, None) => out.dim("via chap-core"),
+        (true, None) => out.dim(crate::status::no_port_label(proxied)),
         (false, None) => out.dim("-"),
     }
 }
@@ -261,6 +286,17 @@ fn status_cell(out: &Out, status: AssessedStatus) -> String {
         AssessedStatus::Yellow | AssessedStatus::Orange => out.warn(label),
         AssessedStatus::Red => out.bad(label),
         AssessedStatus::Gray => out.dim(label),
+    }
+}
+
+/// The REVIEW cell: the marketplace review of the version `models enable`
+/// takes. A model this deployment added itself has none.
+fn review_cell(out: &Out, review: Option<VersionStatus>) -> String {
+    match review {
+        Some(VersionStatus::Verified) => out.ok("verified"),
+        Some(VersionStatus::Yanked) => out.bad("yanked"),
+        Some(other) => out.warn(other.label()),
+        None => out.dim("-"),
     }
 }
 
@@ -284,10 +320,7 @@ fn kind_label(kind: Kind) -> &'static str {
 }
 
 fn channel_image(model: &Model, channel: Channel) -> Option<String> {
-    let wanted = match channel {
-        Channel::Stable => &model.channels.stable,
-        Channel::Latest => &model.channels.latest,
-    };
+    let wanted = model.channel_version(channel)?;
     model.version(wanted).map(|v| model.image_ref(v))
 }
 

@@ -18,8 +18,8 @@ use minijinja::Environment;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
-/// The chapkit versions a new chapkit service depends on: the release the
-/// templates were checked against, up to the next major version.
+/// The chapkit versions a new chapkit service depends on: from the oldest
+/// release the templates were checked with, up to the next major version.
 pub const CHAPKIT_REQUIREMENT: &str = "chapkit>=2.4.1,<3";
 
 /// Where the chapkit base images are published.

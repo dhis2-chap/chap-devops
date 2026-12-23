@@ -1,12 +1,18 @@
-//! Checks of the images the deployment pulls, the users they run as, and whether it is up.
+//! Checks of the images the deployment pulls and the users they run as.
 
 use super::*;
+use crate::compose::is_local_image;
+use crate::compose::spec::{host_platform, overlay_platform};
+use crate::parallel;
+use crate::project::EnabledModel;
 
 /// One enabled model's image, from what `docker manifest inspect` said.
+/// `platform` is the one that the overlay runs.
 pub fn image_verdict(
     marketplace_id: &str,
     service_id: &str,
     reference: &str,
+    platform: &str,
     outcome: &Outcome,
 ) -> Check {
     let id = format!("image-{service_id}");
@@ -14,17 +20,17 @@ pub fn image_verdict(
     match outcome {
         Outcome::Done {
             ok: true, stdout, ..
-        } => match manifest_has_amd64(stdout) {
+        } => match manifest_has(stdout, platform) {
             Some(false) => Check::warn(
                 id,
                 name,
-                format!("{reference} has no linux/amd64 image"),
+                format!("{reference} has no {platform} image"),
                 format!(
-                    "the overlay pins platform: linux/amd64, so this tag cannot run; \
+                    "the overlay pins platform: {platform}, so this tag cannot run; \
                      re-resolve it with `chap-devops models enable {marketplace_id}`"
                 ),
             ),
-            Some(true) => Check::ok(id, name, format!("{reference} (linux/amd64)")),
+            Some(true) => Check::ok(id, name, format!("{reference} ({platform})")),
             None => Check::ok(id, name, format!("{reference} exists")),
         },
         Outcome::TimedOut => Check::skip(
@@ -54,6 +60,41 @@ pub fn image_verdict(
             format!("run `chap-devops models enable {marketplace_id}` to resolve the pin again"),
         ),
     }
+}
+
+/// One enabled model whose image has no registry: only the local image store
+/// can have it. `held` is whether it does, or `None` when there was no docker
+/// daemon to ask.
+pub fn local_image_verdict(
+    service_id: &str,
+    reference: &str,
+    platform: &str,
+    held: Option<bool>,
+) -> Check {
+    let id = format!("image-{service_id}");
+    let name = format!("image {service_id}");
+    match held {
+        None => Check::skip(id, name, "no docker daemon to ask"),
+        Some(true) => Check::ok(
+            id,
+            name,
+            format!("{reference} is in the local image store ({platform})"),
+        ),
+        Some(false) => Check::fail(
+            id,
+            name,
+            format!("{reference} is not in the local image store for {platform}"),
+            build_fix(reference, platform),
+        ),
+    }
+}
+
+/// How to get an image that no registry has.
+fn build_fix(reference: &str, platform: &str) -> String {
+    format!(
+        "build it with `docker build --platform {platform} -t {reference} .` in the model's \
+         checkout"
+    )
 }
 
 /// Whether `docker manifest inspect` said the tag does not exist, as opposed
@@ -192,7 +233,7 @@ pub fn component_images(components: &Components, env: &str) -> Vec<(String, Stri
 
 /// The image reference compose pulls for one model: its tag variable in
 /// `.env` when that sets one, the pinned tag and digest otherwise.
-pub fn model_reference(id: &str, model: &crate::project::EnabledModel, env: &str) -> String {
+pub fn model_reference(id: &str, model: &EnabledModel, env: &str) -> String {
     let tag = crate::dotenv::non_empty(env, &crate::compose::tag_env_var(id))
         .unwrap_or_else(|| model.pinned_tag());
     crate::compose::image_ref(&model.image, &tag)
@@ -213,18 +254,23 @@ fn env_body(project: &Project) -> String {
 /// is also what a model that has moved the other way looks like, which is why
 /// the check compares rather than looks for root. Only a locally pulled
 /// image can be asked without a network round trip per model, so a model whose
-/// amd64 image is not in this machine's image store is skipped rather than
-/// guessed at.
+/// image is not in this machine's image store, for the platform that its
+/// overlay runs, is skipped rather than guessed at.
 pub(super) fn user_checks(project: &Project, daemon: bool) -> Vec<Check> {
-    user_checks_with(project, daemon, &crate::docker::image_config)
+    user_checks_with(project, daemon, &crate::docker::image_config_on)
+}
+
+/// What an image declares for a platform: its user and its directory.
+type Declared<'a> = &'a dyn Fn(&str, &str) -> Option<(String, String)>;
+
+/// The platform compose runs a model as: the one its overlay names, and the
+/// platform of this machine without one.
+fn run_platform(model: &EnabledModel) -> &str {
+    overlay_platform(model).unwrap_or_else(|| host_platform())
 }
 
 /// [`user_checks`] with the daemon injected, so the verdicts can be tested.
-fn user_checks_with(
-    project: &Project,
-    have_cli: bool,
-    declared: &dyn Fn(&str) -> Option<(String, String)>,
-) -> Vec<Check> {
+fn user_checks_with(project: &Project, have_cli: bool, declared: Declared) -> Vec<Check> {
     let env = env_body(project);
     project
         .state
@@ -232,11 +278,12 @@ fn user_checks_with(
         .iter()
         .map(|(id, model)| {
             let reference = model_reference(id, model, &env);
+            let platform = run_platform(model);
             let found = have_cli
-                .then(|| declared(&reference))
+                .then(|| declared(&reference, platform))
                 .flatten()
                 .map(|(user, _)| user);
-            let asked = have_cli.then_some(reference.as_str());
+            let asked = have_cli.then_some((reference.as_str(), platform));
             user_check(id, &model.service_id, asked, &model.user, found.as_deref())
         })
         .collect()
@@ -245,21 +292,21 @@ fn user_checks_with(
 /// The verdict for one model, given what its image declares.
 ///
 /// `declared` is `None` when the image the overlay pins is not in this
-/// machine's image store as the `linux/amd64` variant every overlay runs -
-/// the usual state before the first `chap-devops up`, and no reason to say anything
-/// is wrong. `reference` is the tag that was asked about, or `None` when
-/// there was no docker CLI to ask through.
+/// machine's image store for the platform that the overlay runs - the usual
+/// state before the first `chap-devops up`, and no reason to say anything is
+/// wrong. `asked` is the tag and the platform that were asked about, or
+/// `None` when there was no docker CLI to ask through.
 pub fn user_check(
     id: &str,
     service_id: &str,
-    reference: Option<&str>,
+    asked: Option<(&str, &str)>,
     recorded: &str,
     declared: Option<&str>,
 ) -> Check {
     let check_id = format!("user-{service_id}");
     let name = format!("user {service_id}");
     let Some(declared) = declared else {
-        let Some(reference) = reference else {
+        let Some((reference, platform)) = asked else {
             return Check::skip(
                 check_id,
                 name,
@@ -269,10 +316,13 @@ pub fn user_check(
         return Check::skip_with(
             check_id,
             name,
-            format!("{recorded}; the amd64 variant of {reference} is not in the local image store"),
-            format!(
-                "run `chap-devops docker pull`, or `docker pull --platform linux/amd64 {reference}`"
-            ),
+            format!("{recorded}; {reference} is not in the local image store for {platform}"),
+            match is_local_image(reference) {
+                true => build_fix(reference, platform),
+                false => format!(
+                    "run `chap-devops docker pull`, or `docker pull --platform {platform} {reference}`"
+                ),
+            },
         );
     };
     let wanted = crate::compose::resolve::normalize(declared);
@@ -298,257 +348,65 @@ pub fn user_check(
     )
 }
 
-/// One line per enabled model, asked in parallel.
+/// An enabled model and its marketplace id, as the state lists them.
+type Enabled<'a> = (&'a String, &'a EnabledModel);
+
+/// One line per enabled model and component, asked in parallel: each is a
+/// registry round trip.
 pub(super) fn image_checks(
     project: &Project,
     probed: Option<&Probed>,
     have_cli: bool,
+    daemon: bool,
 ) -> Vec<Check> {
-    // Marketplace id, service id and the exact reference compose pulls.
     let env = env_body(project);
-    let models: Vec<(String, String, String)> = project
+    // The name on the line, the exact reference compose pulls, and the model
+    // that pulls it.
+    let mut images: Vec<(String, String, Option<Enabled>)> = project
         .state
         .models
         .iter()
         .map(|(id, model)| {
             (
-                id.clone(),
                 model.service_id.clone(),
                 model_reference(id, model, &env),
+                Some((id, model)),
             )
         })
         .collect();
-    let components = component_images(&project.state.components, &env);
-
-    if let Some(reason) = image_skip_reason(probed, have_cli) {
-        let model_skips = models.iter().map(|(_, service_id, _)| service_id);
-        let component_skips = components.iter().map(|(name, _)| name);
-        return model_skips
-            .chain(component_skips)
-            .map(|name| {
-                Check::skip(
-                    format!("image-{name}"),
-                    format!("image {name}"),
-                    reason.clone(),
-                )
-            })
-            .collect();
-    }
-
-    // One thread per image: each is a registry round trip, and a deployment
-    // with four models would otherwise wait out four of them in a row.
-    std::thread::scope(|scope| {
-        let references: Vec<String> = models
-            .iter()
-            .map(|(_, _, reference)| reference.clone())
-            .chain(components.iter().map(|(_, reference)| reference.clone()))
-            .collect();
-        let handles: Vec<_> = references
-            .iter()
-            .map(|reference| {
-                let reference = reference.clone();
-                scope.spawn(move || {
-                    run_bounded(
-                        "docker",
-                        &["manifest", "inspect", &reference],
-                        MANIFEST_TIMEOUT,
-                    )
-                })
-            })
-            .collect();
-        let mut outcomes = handles.into_iter().map(|handle| {
-            handle
-                .join()
-                .unwrap_or_else(|_| Outcome::Failed("the probe did not finish".to_string()))
-        });
-        let mut checks: Vec<Check> = models
-            .iter()
-            .zip(outcomes.by_ref())
-            .map(|((marketplace_id, service_id, reference), outcome)| {
-                image_verdict(marketplace_id, service_id, reference, &outcome)
-            })
-            .collect();
-        checks.extend(
-            components
-                .iter()
-                .zip(outcomes)
-                .map(|((name, reference), outcome)| {
-                    component_image_verdict(name, reference, &outcome)
-                }),
-        );
-        checks
-    })
-}
-
-/// What a deployment without chap-core adds up to: its components alone.
-fn components_only_verdict(report: &StatusReport) -> (Status, String, Option<String>) {
-    // Models without chap-core are judged by their own /health, the same rows
-    // `chap-devops status` prints, and count beside the components.
-    let models = report
-        .models
-        .iter()
-        .map(|m| (m.id.as_str(), m.state == crate::status::ModelState::Up));
-    let (up, down): (Vec<&str>, Vec<&str>) = report
-        .components
-        .iter()
-        .map(|c| (c.name.as_str(), c.state == ComponentState::Up))
-        .chain(models)
-        .fold(
-            (Vec::new(), Vec::new()),
-            |(mut up, mut down), (name, is_up)| {
-                if is_up {
-                    up.push(name);
-                } else {
-                    down.push(name);
-                }
-                (up, down)
-            },
-        );
-    if down.is_empty() {
-        return (
-            Status::Ok,
-            format!("no chap-core here; up: {}", up.join(", ")),
-            None,
-        );
-    }
-    (
-        Status::Warn,
-        format!("no chap-core here; not up: {}", down.join(", ")),
-        Some("run `chap-devops status` for what each one is doing".to_string()),
-    )
-}
-
-/// What the running deployment adds up to.
-pub fn stack_verdict(report: &StatusReport) -> (Status, String, Option<String>) {
-    match &report.api {
-        ApiHealth::Off => components_only_verdict(report),
-        // A container that is up and unhealthy is a sharper answer than "the
-        // port does not answer", and its own last error line is sharper still.
-        ApiHealth::Down { .. } if report.api_container_unhealthy() => {
-            let cause = crate::diagnose::headline(&report.unhealthy)
-                .map(|line| format!(": {line}"))
-                .unwrap_or_default();
-            (
-                Status::Fail,
-                format!(
-                    "the chap container is up and unhealthy{}",
-                    first_line(&cause)
-                ),
-                Some(
-                    report
-                        .unhealthy
-                        .iter()
-                        .find_map(|entry| entry.hint.clone())
-                        .unwrap_or_else(|| "run `chap-devops logs chap` to see why".to_string()),
-                ),
-            )
-        }
-        ApiHealth::Down { error } => (
-            Status::Fail,
-            // Whatever its container last said about itself beats the
-            // connection error out here, which is only the symptom.
-            match crate::diagnose::headline(&report.unhealthy) {
-                Some(line) => format!(
-                    "chap-core at {} is down: {}",
-                    report.api_url,
-                    first_line(&line)
-                ),
-                None => format!("chap-core at {} is down: {error}", report.api_url),
-            },
-            Some(
-                report
-                    .unhealthy
-                    .iter()
-                    .find_map(|entry| entry.hint.clone())
-                    .unwrap_or_else(|| {
-                        "run `chap-devops logs chap` to see why, and `chap-devops status` for the detail"
-                            .to_string()
-                    }),
-            ),
-        ),
-        ApiHealth::Rejected { .. } => (
-            Status::Fail,
-            format!(
-                "chap-core at {} is up and did not accept the API token",
-                report.api_url
-            ),
-            Some(
-                "`chap-devops auth show --reveal` prints the token in .env; after `chap-devops auth \
-                 rotate` or `enable`, `chap-devops up` hands it to chap-core"
-                    .to_string(),
-            ),
-        ),
-        ApiHealth::Up { .. } if report.missing.is_empty() => (
-            Status::Ok,
-            format!(
-                "chap-core up at {}, {} of {} models registered",
-                report.api_url,
-                report.expected.len(),
-                report.expected.len()
-            ),
-            // Registration is a heartbeat, so a green line here is not proof
-            // that any of these models can produce a prediction. There is a
-            // check that settles it, and `doctor` cannot make it: it runs the
-            // models, which takes minutes.
-            (!report.expected.is_empty()).then(|| crate::status::TEST_HINT.to_string()),
-        ),
-        ApiHealth::Up { .. } => (
-            Status::Warn,
-            format!(
-                "chap-core up at {}, not registered: {}",
-                report.api_url,
-                report.missing.join(", ")
-            ),
-            Some("run `chap-devops status` for what to do about each one".to_string()),
-        ),
-    }
-}
-
-/// The way out when nothing runs: "Chap" only where this deployment has a
-/// chap-core of its own to start.
-fn start_fix(own_chap_core: bool) -> &'static str {
-    match own_chap_core {
-        true => "run `chap-devops up` to start Chap",
-        false => "run `chap-devops up` to start the deployment",
-    }
-}
-
-/// The `stack` line, which has nothing to check when nothing is up.
-pub(super) fn stack_check(
-    project: &Project,
-    containers: Option<&[docker::Container]>,
-    running: &BTreeSet<String>,
-) -> Check {
-    const ID: &str = "health";
-    const NAME: &str = "health";
-    if running.is_empty() {
-        return Check::skip_with(
-            ID,
-            NAME,
-            "no container of this deployment is running",
-            start_fix(project.state.components.chap_core.enabled),
-        );
-    }
-    let url = project.api_url();
-    crate::output::verbose(&format!("asking chap-core at {url}"));
-    let token = crate::api::token_for(Some(&project.dir));
-    let mut report = crate::status::status(
-        project,
-        &url,
-        STACK_TIMEOUT,
-        running,
-        token.as_deref(),
-        true,
+    images.extend(
+        component_images(&project.state.components, &env)
+            .into_iter()
+            .map(|(name, reference)| (name, reference, None)),
     );
-    // The same diagnosis `chap-devops status` makes: when the API does not answer,
-    // its container has been saying why in its own log.
-    if matches!(report.api, ApiHealth::Down { .. })
-        && let Some(containers) = containers
-    {
-        report.unhealthy =
-            crate::diagnose::failing_containers(project, containers, Some(API_SERVICE));
-    }
-    Check::from_verdict(ID, NAME, stack_verdict(&report))
+
+    let skipped = image_skip_reason(probed, have_cli);
+    parallel::map(&images, parallel::AT_ONCE, |(name, reference, model)| {
+        if let Some((_, model)) = model
+            && is_local_image(reference)
+        {
+            let platform = run_platform(model);
+            let held =
+                daemon.then(|| crate::docker::image_config_on(reference, platform).is_some());
+            return local_image_verdict(name, reference, platform, held);
+        }
+        if let Some(reason) = &skipped {
+            return Check::skip(
+                format!("image-{name}"),
+                format!("image {name}"),
+                reason.clone(),
+            );
+        }
+        let outcome = run_bounded(
+            "docker",
+            &["manifest", "inspect", reference],
+            MANIFEST_TIMEOUT,
+        );
+        match model {
+            Some((id, model)) => image_verdict(id, name, reference, run_platform(model), &outcome),
+            None => component_image_verdict(name, reference, &outcome),
+        }
+    })
 }
 
 #[cfg(test)]

@@ -52,7 +52,9 @@ fn ogs_publishes_its_port_and_mounts_the_scaffolded_config() {
     );
     assert_eq!(
         svc["ports"],
-        Value::Sequence(vec![Value::String("8790:9000".into())])
+        Value::Sequence(vec![Value::String(
+            "${CHAP_BIND_ADDRESS:+${CHAP_BIND_ADDRESS}:}8790:9000".into()
+        )])
     );
     // Quoted: an unquoted number is not a string, which is what compose
     // wants of an environment value.
@@ -204,7 +206,9 @@ fn a_custom_ogs_port_moves_only_the_host_side() {
     });
     assert_eq!(
         parse(&text)["services"]["ogs"]["ports"],
-        Value::Sequence(vec![Value::String("9010:9000".into())])
+        Value::Sequence(vec![Value::String(
+            "${CHAP_BIND_ADDRESS:+${CHAP_BIND_ADDRESS}:}9010:9000".into()
+        )])
     );
     // The container port is what chap-core reaches, and it never moves.
     assert_eq!(
@@ -233,7 +237,9 @@ fn the_store_is_internal_until_a_port_is_asked_for() {
     let svc = &parse(&published)["services"]["s3"];
     assert_eq!(
         svc["ports"],
-        Value::Sequence(vec![Value::String("9002:9000".into())])
+        Value::Sequence(vec![Value::String(
+            "${CHAP_BIND_ADDRESS:+${CHAP_BIND_ADDRESS}:}9002:9000".into()
+        )])
     );
     assert_eq!(
         svc["expose"],
@@ -365,7 +371,7 @@ fn the_ogs_config_scaffold_fills_the_values_it_is_given() {
 
 /// A seeded deployment publishing the container port on the host: what
 /// `init --with dhis2` would ask for.
-fn dhis2_spec() -> Dhis2Spec {
+pub(super) fn dhis2_spec() -> Dhis2Spec {
     Dhis2Spec {
         host_port: Some(DHIS2_CONTAINER_PORT),
         image_tag: crate::components::DHIS2_DEFAULT_TAG.to_string(),
@@ -482,7 +488,9 @@ fn dhis2_publishes_a_port_only_when_one_was_asked_for() {
     );
     assert_eq!(
         svc["ports"],
-        Value::Sequence(vec![Value::String("8081:8080".into())])
+        Value::Sequence(vec![Value::String(
+            "${CHAP_BIND_ADDRESS:+${CHAP_BIND_ADDRESS}:}8081:8080".into()
+        )])
     );
 }
 
@@ -1202,4 +1210,25 @@ fn the_restore_time_grows_with_the_size_of_the_dump() {
             && render_dhis2(&unseeded_dhis2_spec())
                 .contains("start_period: ${DHIS2_DB_START_PERIOD:-600s}")
     );
+}
+
+/// A one-shot ends, so compose must not restart it; every other service stays
+/// up. `chap-devops top` counts on the names to tell the two apart.
+#[test]
+fn the_one_shots_are_the_services_that_do_not_restart() {
+    for text in [
+        render_ogs(&ogs_spec()),
+        render_s3(&s3_spec()),
+        render_dhis2(&dhis2_spec()),
+    ] {
+        let doc = parse(&text);
+        for (name, service) in doc["services"].as_mapping().unwrap() {
+            let name = name.as_str().unwrap();
+            assert_eq!(
+                crate::compose::is_one_shot(name),
+                service["restart"].as_str() == Some("no"),
+                "{name}"
+            );
+        }
+    }
 }

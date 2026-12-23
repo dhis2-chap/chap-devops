@@ -287,31 +287,109 @@ fn the_component_rows_follow_the_render_order() {
     assert_eq!(names, vec!["ogs", "s3", "dhis2"]);
 }
 
-/// A container that docker reports unhealthy is broken, not starting, and
-/// the closing line says where to look.
+/// One container, as docker reports it.
+fn container(service: &str, state: &str, health: &str, status: &str) -> crate::docker::Container {
+    crate::docker::Container {
+        service: service.to_string(),
+        state: state.to_string(),
+        health: health.to_string(),
+        status: status.to_string(),
+        ..Default::default()
+    }
+}
+
+/// The state and the service to read of one row, after docker had its say.
+fn settled(
+    name: &str,
+    state: ComponentState,
+    containers: &[crate::docker::Container],
+) -> (ComponentState, Option<String>) {
+    let mut row = super::component(state);
+    row.name = name.to_string();
+    let api = crate::status::ApiHealth::Off;
+    let mut report = super::report(api, &[], vec![row]);
+    mark_broken(&mut report, containers);
+    let row = report.components.remove(0);
+    (row.state, row.broken)
+}
+
+/// A container that docker reports unhealthy is broken, not starting.
 #[test]
 fn an_unhealthy_component_is_not_reported_as_starting() {
-    let row = |name: &str, state| components::ComponentStatus {
-        name: name.to_string(),
-        state,
-        reach: String::new(),
-        health_url: None,
-        read_only: false,
-        datasets: None,
-        data_bytes: None,
-    };
-    let mut rows = vec![
-        row("dhis2", ComponentState::Starting),
-        row("ogs", ComponentState::Starting),
-        row("s3", ComponentState::Up),
-    ];
-    let unhealthy: BTreeSet<String> = ["dhis2".to_string(), "s3".to_string()].into();
-    mark_unhealthy(&mut rows, &unhealthy);
-    assert_eq!(rows[0].state, ComponentState::Unhealthy);
+    use ComponentState::{Starting, Unhealthy, Up};
+    let sick = |service: &str| vec![container(service, "running", "unhealthy", "Up 5 minutes")];
+    assert_eq!(
+        settled("ogs", Starting, &sick("ogs")),
+        (Unhealthy, Some("ogs".to_string()))
+    );
     // Not unhealthy in docker: still starting.
-    assert_eq!(rows[1].state, ComponentState::Starting);
+    assert_eq!(settled("ogs", Starting, &sick("s3")), (Starting, None));
     // Answering wins over a stale health state.
-    assert_eq!(rows[2].state, ComponentState::Up);
-    assert!(ComponentState::Unhealthy.is_problem());
-    assert_eq!(ComponentState::Unhealthy.label(), "unhealthy");
+    assert_eq!(settled("s3", Up, &sick("s3")), (Up, None));
+    assert!(Unhealthy.is_problem());
+    assert_eq!(Unhealthy.label(), "unhealthy");
+}
+
+/// DHIS2 waits for its database and for the one-shot beside it, so it is
+/// broken, not starting, when one of them fails or when it exits itself.
+#[test]
+fn a_dhis2_that_cannot_start_is_broken() {
+    use ComponentState::{NotRunning, Starting, Unhealthy};
+    let database = |health| container("dhis2-db", "running", health, "Up 5 minutes");
+
+    let created = container("dhis2", "created", "", "Created");
+    assert_eq!(
+        settled("dhis2", Starting, &[database("unhealthy"), created.clone()]),
+        (Unhealthy, Some("dhis2-db".to_string()))
+    );
+    assert_eq!(
+        settled("dhis2", Starting, &[database("starting"), created]),
+        (Starting, None)
+    );
+    let failed = container("dhis2", "exited", "", "Exited (1) 2 minutes ago");
+    assert_eq!(
+        settled("dhis2", Starting, &[database("healthy"), failed]),
+        (Unhealthy, Some("dhis2".to_string()))
+    );
+    let prep = container("dhis2-prep", "exited", "", "Exited (3) 2 minutes ago");
+    assert_eq!(
+        settled("dhis2", Starting, &[database("healthy"), prep]),
+        (Unhealthy, Some("dhis2-prep".to_string()))
+    );
+    // Someone stopped it: `up` starts it.
+    let stopped = container("dhis2", "exited", "", "Exited (143) 2 minutes ago");
+    assert_eq!(
+        settled("dhis2", Starting, &[database("healthy"), stopped]),
+        (NotRunning, None)
+    );
+}
+
+/// A container that restarts again and again is not one that nobody started.
+#[test]
+fn a_crash_loop_is_broken_and_not_not_running() {
+    use ComponentState::{NotRunning, Unhealthy};
+    let looping = container("ogs", "restarting", "", "Restarting (1) 3 seconds ago");
+    assert_eq!(
+        settled("ogs", NotRunning, std::slice::from_ref(&looping)),
+        (Unhealthy, Some("ogs".to_string()))
+    );
+    for clean in ["Exited (0) 1 hour ago", "Exited (137) 1 hour ago"] {
+        let stopped = container("ogs", "exited", "", clean);
+        assert_eq!(settled("ogs", NotRunning, &[stopped]), (NotRunning, None));
+    }
+
+    // A model the same way.
+    let model = container("m", "restarting", "", "Restarting (1) 3 seconds ago");
+    let api = crate::status::ApiHealth::Off;
+    let mut report = super::report(api, &[], Vec::new());
+    report.models =
+        standalone_model_rows(&[("m".to_string(), Some(5001))], &BTreeSet::new(), &|_| {
+            false
+        });
+    mark_broken(&mut report, &[model]);
+    assert_eq!(report.models[0].state, ModelState::Unhealthy);
+    assert_eq!(
+        standalone_closing_lines(&report.models, &[]),
+        vec!["1 of 1 model is unhealthy; `chap-devops logs m` says why"]
+    );
 }

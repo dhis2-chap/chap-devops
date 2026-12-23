@@ -1,13 +1,13 @@
 //! `chap-devops models expose|unexpose`: give an enabled model a host port,
 //! or take it away.
 
-use super::{enabled_id, relative};
+use super::{enabled_id, not_enabled, relative};
 use crate::cli::{ModelsExposeArgs, ModelsUnexposeArgs};
 use crate::commands::Ctx;
 use crate::compose::PortRequest;
 use crate::compose::ports::{PortAllocator, allocator_for};
 use crate::compose::sync::sync;
-use crate::error::{ChapError, Result};
+use crate::error::Result;
 use crate::output::Report;
 use crate::ports::OwnPorts;
 use crate::project::Project;
@@ -98,7 +98,13 @@ fn set_host_port(
 ) -> Result<()> {
     let (mut project, _lock) = ctx.project_mut()?;
     let registry = crate::commands::registry_for(ctx, Some(&project))?;
-    let id = enabled_id(&project, wanted).ok_or_else(|| ChapError::UnknownModel(wanted.into()))?;
+    let id = enabled_id(&project, wanted).ok_or_else(|| not_enabled(&registry, wanted))?;
+    if matches!(request, PortRequest::None) && !project.state.components.has_chap_core_api() {
+        return Err(anyhow::anyhow!(
+            "this deployment has no chap-core, so nothing outside it reaches {id} without a host \
+             port; to change the port, run `chap-devops models expose {id} --port auto`"
+        ));
+    }
     let previous = project.state.models[&id].host_port;
     let previous_bind = project.state.models[&id].bind;
     let service_id = project.state.models[&id].service_id.clone();
@@ -143,7 +149,7 @@ fn set_host_port(
         running,
         id,
         url: match host_port {
-            Some(port) => format!("http://localhost:{port}"),
+            Some(port) => project.state.components.host_url(port),
             None => project.proxy_url(&service_id),
         },
         service_id,
@@ -167,9 +173,9 @@ pub(super) fn port_summary(
     // apply.
     if change.host_port == change.previous && change.written.is_empty() {
         match change.host_port {
-            Some(port) => lines.info(format!(
-                "{} is already exposed on http://localhost:{port}; nothing changed",
-                change.service_id
+            Some(_) => lines.info(format!(
+                "{} is already exposed on {}; nothing changed",
+                change.service_id, change.url
             )),
             None => lines.info(format!(
                 "{} was already unexposed; nothing changed, and it is reachable at {}",
@@ -198,9 +204,9 @@ pub(super) fn port_summary(
         false => "",
     };
     match change.host_port {
-        Some(port) => lines.info(format!(
-            "exposed {} on http://localhost:{port}{same}",
-            change.service_id
+        Some(_) => lines.info(format!(
+            "exposed {} on {}{same}",
+            change.service_id, change.url
         )),
         None => lines.info(format!(
             "unexposed {}{same}; it stays registered with chap-core and reachable at {}",

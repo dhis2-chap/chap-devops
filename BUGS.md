@@ -9,62 +9,56 @@ bug that is fixed leaves the file.
 
 ### The unstable build has the version of the last release
 
-- Seen: chap-frontend `latest` pre-release, build of `0c30f8d`, 2026-11-19.
+- Seen: chap-frontend `latest` pre-release, build of `d4c86b3`, 2026-12-17.
 - `manifest.webapp` and `d2.config.json` in `modeling-app-latest.zip` say
-  `"version": "7.6.1"`, the same as the release `v7.6.1`. DHIS2's App
-  Management page shows the unstable build as 7.6.1, and nothing in DHIS2 can
+  `"version": "7.9.0"`, the same as the release `v7.9.0`. DHIS2's App
+  Management page shows the unstable build as 7.9.0, and nothing in DHIS2 can
   tell the two apart. chap-devops records the build it installed to work
   around this.
 - Fix: give the unstable build a pre-release version, such as
-  `7.6.2-dev.20261119.0c30f8d`, in the build of the `latest` job.
+  `7.9.1-dev.20261217.d4c86b3`, in the build of the `latest` job.
 
-### A copied evaluation shows `&#x2F;` in place of `/` in its name
+### The jobs list shows a 12-hour time without AM or PM
 
-- Seen: Modeling App 7.6.1, DHIS2 2.42.7.1, chap-core v2.8.0, 2026-11-24.
-- **Create new based on...** on the evaluation
-  `Multistep Laos dengue/chapkit-simple-multistep-model:monthly_climate` fills
-  the name of the copy with
-  `Multistep Laos dengue&#x2F;chapkit-simple-multistep-model:monthly_climate (Copy)`.
-  chap-core stores that text as the name, so the dashboard, **Compare** and
-  `chap-devops jobs` all show `&#x2F;`.
-- The app escapes the name as HTML when it copies it, and the field shows the
-  escaped text.
-- Fix: copy the name as text, without HTML escaping.
+- Seen: Modeling App 7.9.0, DHIS2 2.42.7.1, chap-core v2.9.0, 2026-12-22.
+- An evaluation that started at 19:11 local time shows `22-12-2026 07:11` in
+  **Jobs**. The API gives `2026-12-22T18:11:11+00:00`, which is correct.
+- Fix: format the time with 24 hours (`HH:mm`), not with 12 (`hh:mm`).
 
-### A new model on a copied evaluation clears the data mapping
+### A new evaluation starts with the monthly configuration on weekly data
 
-- Seen: Modeling App 7.3.2, DHIS2 2.42.7.1, chap-core `master` (2.6.0.dev0,
-  `sha256:ccbfaada86a0`), 2026-10-31. Still so in Modeling App 7.6.1, DHIS2
-  2.42.7.1, chap-core v2.8.0, 2026-11-24.
-- On a copy from **Create new based on...**, **Select model** with
-  `Simple Multistep Model (chapkit) [Monthly selfhistory]` shows
-  `0/1 data items mapped` and `Please map all model covariates to valid data
-  items`. **Start import** then starts no job.
-- The copy came from `[Monthly climate]`, which has the same target, so the
-  mapping of `Disease cases` could stay. The message also names covariates, and
-  this model has none: the item it needs is the target.
-- Fix: keep the mapping of each input that the new model also has, and name the
-  target in the message.
+- Seen: Modeling App 7.9.0, MSTL + AutoARIMA 0.2.0, a weekly dataset,
+  2026-12-22.
+- The model has the configurations `monthly`, `weekly` and
+  `weekly_missing_as_zero`. The app selects `monthly` for a weekly dataset, and
+  **Start evaluation** accepts it with no message.
+- Fix: select a configuration of the period type of the dataset first, or warn.
 
-### An evaluation of about 570 org units or more shows `Unable to load data`
+### A prediction setup stops when its model gets a new version
 
-- Seen: Modeling App 7.4.0, DHIS2 2.43.2.1, chap-core `master`, 2026-11-06,
-  an evaluation of 2000 synthetic org units.
-- **Evaluation details** shows `Unable to load data` and `There was a problem
-  loading required data`. The app asks DHIS2 for the names of all the org
-  units in one GET:
-  `/api/43/organisationUnits?paging=false&fields=id,displayName,path,level&filter=id%3Ain%3A%5B...%5D`.
-  DHIS2 (Tomcat) answers `HTTP Status 400 – Bad Request` when the request
-  line is longer than about 8 kB: with 7-character ids, 800 passed and 1000
-  failed.
-- A DHIS2 id has 11 characters, and the app encodes each comma as `%2C`, so
-  the limit is at about 570 org units. The 500-location evaluation loaded.
-- Fix: ask for the org units in pages of about 200 ids, or filter by the
-  parent and level instead of by id.
+- Seen: Modeling App 7.9.0, DHIS2 2.42.7.1, chap-core v2.9.0, 2026-12-22, with
+  `my-model` 0.1.0 to 0.2.0, and with the marketplace model
+  `chapkit_simple_multistep_model` 0.1.4 to 0.1.5 through `chap-devops update`.
+- A setup of the old version ran. After the new version registered, **Run
+  prediction** shows `Cannot run prediction` and `Missing prediction setup
+  details. Open the setup configuration and ensure model, period type, training
+  start, and data mappings are configured.`
+- chap-core refuses the setup too (tested with the marketplace model). `POST
+  /v1/crud/prediction-setups/1/run` gives a job, and the job fails: `Model
+  template 'chapkit-simple-multistep-model' version '0.1.4' is stored from
+  revision '82dbe6a...', but its source now reports revision '409ec80...'`. A
+  setup with a schedule likely fails in the same way; that is not tested.
+- `GET /v1/crud/configured-models` lists only the configured models of the new
+  version, so the app likely does not find the one that the setup names.
+- The way back: `chap-devops models enable ID --version OLD`, then `chap-devops
+  up --wait`. The setup then runs again. This pins the model.
+- Fix: in chap-core, move a setup to the live version of its model, or refuse
+  the run with a message that names the new version. In the app, say that the
+  model has a newer version, and offer to move the setup to it.
 
 ## chap-core (`master`)
 
-### Plot requests grow with the locations, and from 500 they kill the API worker
+### Plot requests grow with the locations
 
 - Seen: chap-core `master` `sha256:d1c31a63198239f1f44037fc0e9b`, worker
   `sha256:69c5363b7d14`, 2026-11-06, synthetic monthly data, 60
@@ -84,45 +78,10 @@ bug that is fixed leaves the file.
 - A DHIS2 route has `responseTimeoutSeconds: 30`. At about 35 ms per location,
   the Modeling App likely cannot load the `predicted_vs_actual` plots from
   about 900 locations (not tested through DHIS2).
-- With 8 requests at a time, 9 requests failed at 500 locations and 24 at
-  2000. The API log has `WORKER TIMEOUT (pid:2422)` and `Worker (pid:2422) was
-  sent SIGABRT!`: an `async def` handler (`get_evaluation_entries`,
-  `get_actual_cases`, `get_dataset`) ran blocking database and pandas work for
-  more than 30 s, gunicorn killed the only worker, and every open request
-  failed with it.
-- Fix: make the blocking handlers plain `def`, so FastAPI runs them in its
-  thread pool; compute the plot data once per backtest and store it; send the
+- From v2.8.0 the handlers run in the thread pool, so they do not block the
+  event loop. The times above are from before that change.
+- Fix: compute the plot data once per backtest and store it; send the
   Modeling App the data for one panel, not the whole set.
-
-### Deleting a large backtest or dataset runs past the worker timeout and deletes nothing
-
-- Seen: chap-core v2.7.0 (`ghcr.io/dhis2-chap/chap-core:latest` on
-  2026-11-10), a deployment of its own, with `chap-devops bench --write
-  --model seasonal_median --locations 300 --periods 156 --backtests 8`.
-- The 8 backtests and the 4 backtests of the baselines had 25,200 forecasts
-  each, 302,400 rows in all. `DELETE /v1/crud/backtests?ids=22,...,33`
-  stopped with `WORKER TIMEOUT (pid:26)` and `Worker (pid:26) was sent
-  SIGABRT!` in the log, the client got `Peer disconnected`, and every
-  backtest was still there. The dataset could then not be deleted (409).
-  While the delete ran, the one API worker answered nothing else.
-- The dataset of that run (300 locations, 156 weeks, 4 features: 187,200
-  observations) does the same: `DELETE /v1/crud/datasets/4` ended with
-  `WORKER TIMEOUT (pid:574)`, and the dataset is still there.
-  `DataSet.observations` also has `cascade_delete=True`.
-- `delete_backtest` and `delete_backtest_batch` (`rest_api/v1/routers/crud.py`)
-  call `session.delete(backtest)`, and the dataset delete does the same with
-  its dataset. `Backtest.forecasts` has
-  `cascade_delete=True`, so SQLAlchemy loads every forecast row into memory
-  and deletes them one at a time. Both handlers are `async def`, so the work
-  also blocks the event loop.
-- Fix: delete the children with one statement each (`delete(BacktestForecast)
-  .where(BacktestForecast.backtest_id.in_(ids))`, the same for the metrics),
-  and `delete(Observation).where(Observation.dataset_id == id)` for a
-  dataset; or set `passive_deletes=True` with `ON DELETE CASCADE` on the
-  foreign keys;
-  and make the handlers plain `def`. chap-devops now deletes one backtest per
-  request, which keeps each request smaller, but one backtest of this size
-  still takes a long time.
 
 ### `facet-coords` of the sample bias plots takes 0.2 to 22 s to answer `{}`
 
@@ -142,10 +101,27 @@ bug that is fixed leaves the file.
 - 14 minutes later, `GET /v1/jobs` still says `STARTED`. The worker log has
   no line about the task after its restart: it is not delivered again and not
   marked failed. The Modeling App shows the evaluation as running.
-- A worker restart is normal: an update, a deploy, the out-of-memory killer.
+- From v2.7.0 a job fails with a clear message when its worker process is
+  killed. A restart of the whole container still leaves the job `STARTED`.
+- A worker restart is normal: an update or a deploy.
 - Fix: set `task_acks_late` and `task_reject_on_worker_lost` so the task goes
   back to the queue, or mark the `STARTED` jobs of a dead worker as failed when
   a worker starts.
+
+### `start_time` of a job is the time when it was queued
+
+- Seen: in the code of chap-core v2.4.0 to v2.9.0 and `master` (`726ab1b2`),
+  2026-12-22; not run. `TrackedTask` in `chap_core/rest_api/celery_tasks.py`:
+  `apply_async` writes `status: PENDING` and `start_time: now` when it queues
+  the job. `__call__` writes `status: STARTED` when a worker starts it, and
+  its line that sets `start_time` is commented out.
+- Thus `end_time - start_time` in `GET /v1/jobs` is the time in the queue and
+  the run together, and nothing gives the run time. By this code, with one
+  worker process, the third of three jobs of 4 s gives 12 s. The description of the
+  field in `JobDescription` says something else: when the job started to run,
+  and `None` while it is still queued.
+- Fix: set `start_time` in `__call__`, and give the time of the queue its own
+  field, for example `queued_time`.
 
 ### A model that stops answering fails the job with a raw `httpx` traceback
 
@@ -184,17 +160,15 @@ bug that is fixed leaves the file.
 
 ### The worker starts one process for each CPU it sees
 
-- Seen: chap-core `master`, 2026-11-09, `compose.yml`, `compose.ghcr.yml` and
-  the Helm chart (`charts/chap/values.yaml`).
+- Seen: chap-core `master`, 2026-11-09, `compose.yml` and `compose.ghcr.yml`.
 - The worker starts with `celery -A chap_core.rest_api.celery_tasks worker
   --loglevel=info`, with no `--concurrency` and no setting for it. Celery then
   starts one child process for each CPU. In a container this is usually the
   number of CPUs of the host, not the CPU limit of the container.
 - Each job loads its own copy of the dataset. At 2000 locations the worker
   used 9.1 GiB and 1,706% CPU with a backtest and 3 baselines at the same time.
-- Fix: read the concurrency from one setting in the compose files and the
-  Helm chart, with a low default, and document how to size it by the memory
-  of one job.
+- Fix: read the concurrency from one setting in the compose files, with a low
+  default, and document how to size it by the memory of one job.
 
 ### A facility-scale import as rows blocks the API's event loop for about 10 s; under emulation the worker is killed
 
@@ -281,6 +255,29 @@ bug that is fixed leaves the file.
   connection tracking that drops a reused connection) and at the KEDA HTTP
   interceptor timeouts.
 
+## Open Geo Service (`main`)
+
+### An upgrade stops OGS when its catalog is in a bucket, and the takeover setting does not help
+
+- Seen: `main` of 2026-12-10 (`9831be9`) to `main` of 2026-12-22 (`8a0952b`),
+  catalog in RustFS, one ingested dataset. A new container of the same build
+  starts.
+- OGS restarts again and again with `WriterLeaseHeld: this data_dir's records
+  are not those server (...) left when it released the writer lease; the
+  takeover setting does not override this, in bucket ogs.`
+- The start upgrades the state database first. Its step 2 gives each raster
+  store the name `data.icechunk` in the records. The digest of the records then
+  differs from the digest in the lease, so OGS refuses its own bucket.
+- After `writer.json` is deleted and OGS starts with
+  `GEOSERVICE_TAKE_OVER_WRITER_LEASE=1`, `GET /datasets` is empty. The records
+  have the new store name, but the bucket still has `<id>.icechunk`.
+- The instance guide gives these steps by hand, but only for the move to the
+  state database. The build of 2026-12-10 already had that database. The way
+  back is in `docs/troubleshooting.md`.
+- Fix: compute the digest before the schema upgrade, and rename the stores in
+  the bucket too. If the rename stays a step by hand, name the instance guide in
+  the message, and say when a store of a record is missing.
+
 ## DHIS2 demo database (Laos, 2.42)
 
 ### The CHAP output elements are weekly, the forecasts monthly
@@ -329,17 +326,6 @@ bug that is fixed leaves the file.
   an environment variable, a config option can change it, and the default is
   1. Put it in the model templates and the docs for model developers.
 
-### `auto_regressive_weekly` needs `population`, but does not say so
-
-- Seen: configured model `auto_regressive_weekly` (weekly_ar_model
-  `ede034ac`), chap-core `master` as above, 2026-11-06.
-- `GET /v1/crud/configured-models` lists no required covariates for it, so
-  chap-core takes a dataset without `population`. The job then sets up its
-  environment, trains, and fails after 5 min 38 s with `KeyError:
-  'population'` (100 locations, 520 weeks).
-- Fix: declare `population` as a required covariate of the model, so chap-core
-  and the Modeling App refuse the data at once.
-
 ### `chapkit_simple_multistep_model` trains on one core and needs 12 GiB at 2000 locations
 
 - Seen: v0.1.5, chap-core `master` as above, 2026-11-06, synthetic monthly
@@ -361,8 +347,9 @@ bug that is fixed leaves the file.
 - After **Import**, DHIS2 holds negative values: `Quantile Low` down to -27.67
   (52 values) and `Quantile Mid Low` down to -13.12 (37 values). The chart of
   01 Vientiane Capital goes down to -7.60.
-- Fix: the model clips its quantiles at 0, or chap-core does when it stores
-  them.
+- Fix: in the model, limit the samples to 0 in `SkproDistribution.sample`, as
+  `ResidualDistribution.sample` does. Or chap-core limits the quantiles to 0
+  when it stores them.
 
 ### `deep_auto_regressive` scores two to four times better on arm64 than on amd64
 

@@ -32,7 +32,7 @@ fn bench_times_the_newest_backtest_and_warns_about_a_failed_request() {
         &["bench", "--repeat", "2", "--parallel", "3"],
     )
     .assert()
-    .success()
+    .code(1)
     .get_output()
     .clone();
     let stdout = String::from_utf8(output.stdout).expect("text");
@@ -206,7 +206,7 @@ const SMALL: &[&str] = &[
     "--locations",
     "3",
     "--periods",
-    "12",
+    "24",
     "--period-type",
     "month",
 ];
@@ -242,6 +242,9 @@ fn bench_write_imports_a_dataset_runs_the_backtests_and_cleans_up() {
     // Each job with its own run time from /v1/jobs, and the baseline that
     // the runs queued.
     assert!(stdout.contains(" 2.50 s "), "{stdout}");
+    // The time has the queue in it, and the table says so.
+    assert!(stdout.contains(" QUEUE+RUN "), "{stdout}");
+    assert!(!stdout.contains("QUEUED"), "{stdout}");
     assert!(stdout.contains("persistence (baseline)"), "{stdout}");
     assert!(
         stdout.contains("1 of 1 baseline backtests passed"),
@@ -265,9 +268,9 @@ fn bench_write_imports_a_dataset_runs_the_backtests_and_cleans_up() {
     );
 
     let seen = recorded(&sandbox, &dir);
-    // 3 locations by 12 months by the target and 3 covariates, one object
+    // 3 locations by 24 months by the target and 3 covariates, one object
     // each, as the Modeling App sends them.
-    assert_eq!(seen["observations"], 3 * 12 * 4);
+    assert_eq!(seen["observations"], 3 * 24 * 4);
     assert_eq!(seen["backtests"].as_array().expect("backtests").len(), 2);
     assert_eq!(
         seen["backtests"][0]["modelIds"],
@@ -314,8 +317,8 @@ fn bench_write_predict_makes_a_prediction_as_the_modeling_app_and_cleans_up() {
 
     let seen = recorded(&sandbox, &dir);
     assert_eq!(seen["setups"][0]["backtestId"], TEST_BACKTEST);
-    // 3 locations by 12 months by the target and 3 covariates, one object each.
-    assert_eq!(seen["predicted"], 3 * 12 * 4);
+    // 3 locations by 24 months by the target and 3 covariates, one object each.
+    assert_eq!(seen["predicted"], 3 * 24 * 4);
     // The prediction, its dataset and the setup go before the backtest the
     // setup holds.
     assert_eq!(
@@ -521,6 +524,9 @@ fn bench_workers_refuses_a_chap_core_elsewhere() {
 fn bench_workers_refuses_more_than_one_on_an_old_chap_core_before_any_run() {
     let sandbox = Sandbox::new();
     let dir = served_project(&sandbox);
+    let state = dir.join(".chap-devops/project.yaml");
+    let old = read(&state).replace("chap_image_tag: latest", "chap_image_tag: v2.7.0");
+    std::fs::write(&state, old).expect("project.yaml");
     let (_temp, bin, log) = quiet_docker();
 
     chap_with_docker(&sandbox, &dir, &bin, &["bench", "--workers", "1,4"])

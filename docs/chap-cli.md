@@ -46,8 +46,9 @@ chap-devops mounts the current directory in the container at the same path. Thus
 
 A path outside the current directory also works: an absolute path, a `../`
 path, or the same after `=` (`--output-file=/data/out/r.nc`). chap-devops mounts
-the nearest existing directory above the path, at the same path. chap does not
-make a directory that does not exist, so make the output directory first.
+the nearest existing directory above the path, at the same path. Thus chap also
+finds the GeoJSON beside a dataset there. If the directory of `--output-file`
+or `--out-file` does not exist, chap-devops makes it before the run.
 
 Before the run, chap-devops writes on stderr which directories chap can see. After
 the run, it names the files that are new or changed. With `-v`, it also gives
@@ -74,14 +75,18 @@ apply to this command. A run that only asks for help
 ## Which image
 
 chap-core publishes two images with the same tags. chap-devops selects one from
-`--model-name`:
+the model:
 
-| The model | The image | Size |
+| The model | The image | Size on disk |
 | --- | --- | --- |
 | A GitHub repository, or a model directory | `chap-worker` | about 12 GB |
 | A chapkit service (an `http://` URL that is not GitHub, or a model id) | the image that is on this machine; else `chap-core` | |
 | A built-in model (`builtin:persistence`) | the image that is on this machine; else `chap-core` | |
 | No model (`--help`, `plot-backtest`, `export-metrics`, ...) | the image that is on this machine; else `chap-core` | |
+
+The model is the value of `--model-name`, or one of `--base-model-names` of
+`chap evaluate-ensemble`. In a Chap project, it is `model_name` in the
+`chap.yaml` of the current directory, for the chap commands that read that file.
 
 The worker image has uv, R and INLA, and chap-core's own worker runs models in
 it, so a model that needs R always runs there. Everything else is plain chap
@@ -91,14 +96,18 @@ machine has at the tag of the run, and downloads nothing:
 - Only `chap-worker` is here, as in a deployment that runs chap-core: chap-devops
   uses it.
 - `chap-core` is here, or neither image is: chap-devops uses `chap-core`, the smaller
-  download (about 2.4 GB). A deployment without chap-core, such as `chap-devops init
+  image (about 2.6 GB on disk). A deployment without chap-core, such as `chap-devops init
   --only dhis2`, does not pull the 12 GB worker image for `chap-devops chap --help`.
 
 `--image core` or `--image worker` overrides the choice. A model that needs R
 fails in the core image with `Rscript: not found`.
 
 The first run pulls the image. The line before the run says so, with the
-size.
+size. chap-devops pulls the image before `docker run`, through `docker compose
+pull`, so the progress looks the same as in `chap-devops up`. If the pull
+fails, chap-devops stops with `could not pull IMAGE`, and the message from
+docker is above that line. With `--offline`, chap-devops does not pull it: if the
+image is not on this machine, chap-devops stops and names it.
 
 ## Which version
 
@@ -111,7 +120,7 @@ size.
   of either image.
 - `--tag TAG` overrides all of these, for example `--tag master`.
 
-A moving tag (`master`, `dev`, `latest`) can point at a new image every day.
+A moving tag (`master`, `latest`) can point at a new image every day.
 `docker run` uses the image that is on this machine, so chap-devops pulls a
 moving tag first when `--tag` names it. Without the pull, `--tag master`
 runs the master of the day of the first pull. With `--offline`, chap-devops
@@ -152,8 +161,10 @@ model: auto_arima_chapkit at http://auto-arima-chapkit:8000 answers
 
 A model that chap-devops started keeps running, so the next evaluation starts at
 once. The last line says how to stop it. `--stop` stops it after the run
-instead. A model that ran before the command is never stopped. `--timeout
-SECONDS` (300) is how long chap-devops waits for a model that it starts.
+instead, also when the run fails or you press Ctrl-C. A second Ctrl-C ends
+chap-devops at once, and a warning names the command that stops the model. A model
+that ran before the command is never stopped. `--timeout SECONDS` (300) is how
+long chap-devops waits for a model that it starts.
 
 A model that chap-devops starts in a deployment does not register with chap-core,
 because chap-core does not run. If you run `chap-devops up` later, compose recreates
@@ -182,6 +193,9 @@ Do not use the `http://localhost:PORT` URL that `chap-devops ps` or `chap-devops
 shows. In the container, `localhost` is the container itself, so that URL
 reaches nothing. chap-devops refuses such a URL before the run, and names the
 service URL of the same model when it knows it.
+
+chap-devops also refuses `docker://IMAGE`. chap starts such a model with the
+`docker` command, and the chap-core images do not have it.
 
 An evaluation of a chapkit service stores a model configuration and its
 artifacts in that service's own database, as it does without chap-devops.
@@ -216,8 +230,9 @@ chap-devops chap eval --model-name builtin:seasonal_median \
   --dataset-csv laos_subset.csv --output-file seasonal_median.nc
 ```
 
-The names are `persistence`, `global_median` and `seasonal_median`. A
-built-in model runs in chap itself, so chap-devops starts no model and uses either
+The names are `persistence`, `global_median` and `seasonal_median`. chap-core
+v2.7.0 adds `seasonal_shift_persistence`, and `master` has `recent_mean` and
+`seasonal_shift_recent_mean` too. A built-in model runs in chap itself, so chap-devops starts no model and uses either
 image. An older tag does not have these models, and chap-devops refuses them there.
 
 ## An MLproject as a chapkit service
@@ -266,5 +281,7 @@ rm -rf ~/.local/share/chap-devops/chap
 
 - chap-devops runs the amd64 images of chap-core. On Apple silicon, Docker runs
   them under emulation, which is slower.
+- `chap plot-dataset` shows its plot in a browser, and the container has none.
+  Add `--output-file FILE.html`, which needs chap-core v2.7.0 or later.
 - `chap ui` is not part of chap-core yet, so `chap-devops chap ui` does not work.
 - On Windows, use WSL with the Linux binary, as for the rest of chap-devops.

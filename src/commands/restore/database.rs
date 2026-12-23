@@ -6,7 +6,6 @@ use crate::docker;
 use crate::error::Result;
 use crate::output;
 use crate::project::{ENV_FILE, Project};
-use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -22,7 +21,6 @@ pub(super) fn restore_database(
     project: &Project,
     archive: &Path,
     stage: &Stage,
-    running: &BTreeSet<String>,
     report: &mut RestoreReport,
 ) -> Result<()> {
     let Some(db) = report.plan.manifest.database.clone() else {
@@ -33,7 +31,10 @@ pub(super) fn restore_database(
     let env_body = std::fs::read_to_string(project.dir.join(ENV_FILE)).unwrap_or_default();
     let (user, name) = backup::postgres_credentials(&env_body);
 
-    if !running.contains("postgres") {
+    // Asked here and not taken from the plan: after `--adopt-identity`, this
+    // directory names another compose project than the plan asked about.
+    let up = docker::running_containers_or_why(project).map_err(|why| anyhow::anyhow!("{why}"))?;
+    if !docker::running_of(&up).contains("postgres") {
         compose(
             project,
             &["up".to_string(), "-d".to_string(), "postgres".to_string()],
@@ -58,6 +59,8 @@ pub(super) fn restore_database(
             "--no-owner",
         ],
     );
+    super::go_on()?;
+    report.half_done = Some(format!("the {name} database may be incomplete"));
     let piped = docker::run_compose_piped(project, &args, Some(&dump), None)?;
     match backup::pg_restore_outcome(piped.code, &piped.stderr) {
         PgRestore::Ok => {}
@@ -66,9 +69,10 @@ pub(super) fn restore_database(
         // restored. See `backup::pg_restore_outcome`.
         PgRestore::Warnings => {
             report.database_warnings = backup::pg_restore_warnings(&piped.stderr);
-            for warning in &report.database_warnings {
-                output::warn(&format!("pg_restore: {warning}"));
-            }
+            let said = report.database_warnings.iter();
+            report
+                .warnings
+                .extend(said.map(|warning| format!("pg_restore: {warning}")));
         }
         PgRestore::Failed => {
             // What pg_restore said is the only useful thing here, and it says
@@ -77,13 +81,13 @@ pub(super) fn restore_database(
                 output::warn(&line);
             }
             return Err(anyhow::anyhow!(
-                "pg_restore failed (exit {}): {}. The database is as pg_restore left it; \
-                 nothing else was restored and Chap was not started",
+                "pg_restore failed (exit {}): {}",
                 piped.code,
                 failure_reason(&piped.stderr)
             ));
         }
     }
+    report.half_done = None;
     report.database = true;
     Ok(())
 }
@@ -104,8 +108,8 @@ fn check_connection(project: &Project, user: &str, name: &str) -> Result<()> {
     let (code, _, stderr) = docker::compose_output(project, &args)?;
     if code != 0 {
         return Err(anyhow::anyhow!(
-            "the database {name} could not be reached as {user} (psql exited {code}): {}. \
-             Nothing was restored",
+            "the database {name} could not be reached as {user} (psql exited {code}): {}; \
+             pg_restore did not run",
             backup::first_line(&stderr)
         ));
     }
@@ -142,6 +146,7 @@ fn wait_for_postgres(project: &Project) -> Result<()> {
     let started = Instant::now();
     let args = ["ps".to_string(), "--format".to_string(), "json".to_string()];
     loop {
+        super::go_on()?;
         if let Ok((0, stdout, _)) = docker::compose_output(project, &args)
             && docker::service_is_healthy(&stdout, "postgres")
         {

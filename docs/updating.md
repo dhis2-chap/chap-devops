@@ -113,6 +113,20 @@ A run is four steps, printed in that order:
    reference is `pinned, skipped`. A repository or registry that will not
    answer is a warning and a row reading `unchanged (could not check)`: the
    pin stays where it is, and the rest of the update goes ahead.
+
+   A marketplace model with no version to move to gets the same row and one
+   warning: the marketplace does not list the model now, its stable version is
+   not verified, or its version is yanked. The warning gives the way out:
+
+   ```text
+   warning: chapkit_simple_multistep_model keeps v0.1.1, because its stable version 0.1.2 is unstable, not verified; `chap-devops models enable chapkit_simple_multistep_model --version 0.1.2` takes it anyway
+   ```
+
+   A new image can run as another user, and the row then has a line such as
+   `user 1000:1000 -> 10001:10001 (image config)`. A user from `--user` stays.
+   If the image names an account, only a pull tells its ids. A dry run pulls
+   nothing, so its line says ``runs as `app`; the update pulls the image to
+   read its ids``.
 2. **The sync**, which renders the compose files from `.chap-devops/`.
 3. **The pull**: `docker compose pull`. In a terminal, docker shows its own
    progress. Without a terminal (a pipe, a log file, CI), chap-devops tells docker
@@ -147,7 +161,7 @@ Something moved and there is nothing running for it to be ahead of. With
 
 ```text
 updated chap-core v2.4.0 -> latest
-hint: Chap is not running; `chap-devops up` starts the new versions
+hint: nothing is running; `chap-devops up` starts the new versions
 ```
 
 Something moved, Chap is up, and none of it was affected. With `-v`, a hint
@@ -203,6 +217,40 @@ nothing new, and the line has no `pulled` clause:
 updated chap-core latest -> master; restart needed: chap, worker
 run `chap-devops restart` to apply
 ```
+
+## Prediction setups and model updates
+
+A prediction setup in the Modeling App belongs to one version of its model. When
+a new version of the model starts, chap-core refuses to run the old setup, and
+the app shows `Cannot run prediction`. We tested this with chap-core v2.9.0 and
+Modeling App 7.9.0.
+
+So `chap-devops update` asks chap-core for the prediction setups of each model
+that moves to a new version. If a model has some, a warning says so.
+`--dry-run` gives the same warning:
+
+```text
+warning: 1 prediction setup uses chapkit_simple_multistep_model 0.1.4, and chap-core can refuse to run it when 0.1.5 starts; to keep it, run `chap-devops models enable chapkit_simple_multistep_model --version 0.1.4` before you start the new version; to move to 0.1.5, evaluate it and make a new prediction setup
+```
+
+`update` does not start the new version, so the setups still run at that time.
+Decide before you run `chap-devops restart` or `chap-devops up`:
+
+- **Keep the setups.** Run the `chap-devops models enable` command from the
+  warning. It pins the model to the old version, and later updates do not move
+  it.
+- **Move to the new version.** Start it, evaluate it in the Modeling App, and
+  make a new prediction setup from that evaluation.
+
+`chap-devops models enable ID` moves an enabled model to the version it selects, and
+gives the same warning.
+
+If the new version runs already, the same `models enable` command and
+`chap-devops up --wait` make the old setups run again.
+
+If chap-core does not answer, chap-devops cannot check. This is a warning when
+the deployment runs. When it is stopped, only `-v` shows it. `chap-devops models
+enable` says nothing when chap-core does not answer.
 
 ## What "needs a restart" means
 
@@ -272,7 +320,7 @@ it does have. A deployment with nothing running at all is not this command's
 job, and it says which command it is, then exits non-zero:
 
 ```text
-Chap is not running; start it with `chap-devops up`
+this deployment is not running; start it with `chap-devops up`
 ```
 
 `--all` is for the case where nothing has changed and a restart is still what
@@ -319,12 +367,12 @@ warning saying what Chap will actually run.
 
 ## Moving tags
 
-`--chap-tag latest|master|dev` keeps a moving tag instead. There is nothing to
+`--chap-tag latest|master` keeps a moving tag instead. There is nothing to
 move, so `update` only re-pulls it. Compose never re-pulls a tag it already
 has, so the image is refreshed by `chap-devops docker pull`, `chap-devops update` or
 `chap-devops up --pull`. The first `chap-devops up` of a deployment is the
-exception: when no chap or worker container exists yet, it pulls those two
-images first, and says so:
+exception: when the database of chap-core does not exist yet, it pulls the chap
+and worker images first, and says so:
 
 ```text
 pulled chap, worker first: `master` is a moving tag, and this is the first start
@@ -335,6 +383,13 @@ machine starts, and the API and the worker can come from different days. See
 [Every job fails with `unexpected keyword argument`](./troubleshooting.md#every-job-fails-with-unexpected-keyword-argument).
 `--offline` skips the pull. A pull that fails is a warning, and the images on
 the machine start.
+
+The DHIS2 tag moves too: `2.42` is the newest patch release of 2.42. While the
+database does not exist yet, `up` pulls the DHIS2 image first, because the demo
+database can be newer than an old image on the machine. After that, `up` keeps
+the image, because a newer one migrates the database. A full version such as
+`2.42.7.1` moves too, because DHIS2 builds it again. Only a tag with a build
+time, such as `42.7.1-20261211T150435Z`, does not move, so `up` does not pull it.
 
 The plan row of `update` says so:
 
@@ -348,7 +403,7 @@ chap-devops update --pin-chap-core
 
 converts such a tag into the newest release pin, the way `init` does by
 default. From `latest`, it pins the release that `latest` points at, so there
-is no warning and no question. From `dev` or `master`, it is a move backwards
+is no warning and no question. From `master`, it is a move backwards
 (see [Moving backwards](#moving-backwards)), so it shows the warning and asks.
 In a script, give `--yes`: `chap-devops update --pin-chap-core --yes`.
 
@@ -426,7 +481,7 @@ refuses the pair with
 | --- | --- | --- |
 | A release to the newest release | `chap-devops update` | The ordinary run. Nothing to name: `update` looks the newest release up itself. |
 | A release to `master` and back | `chap-devops update --chap-tag master`, then `chap-devops update --chap-tag v2.4.0 --yes` | Onto `master` without a question; back to the release with the warning below, and an answer. |
-| To a release the day it is out | `chap-devops update --chap-tag v2.4.1` | The same as waiting for `chap-devops update` to find it, except that it happens now. A release that does not exist is refused. |
+| To a release the day it is out | `chap-devops update --chap-tag v2.9.0` | The same as waiting for `chap-devops update` to find it, except that it happens now. A release that does not exist is refused. |
 
 A release that does not exist is refused before anything is written:
 
@@ -449,6 +504,21 @@ a branch bring their own, and `latest` - which is an image tag rather than a
 ref - brings the one the newest release publishes. A ref that has no
 `compose.ghcr.yml` is a warning: the image pin moves and `compose.yml` keeps
 the layout it has.
+
+A deployment that has the compose file built into chap-devops does not have
+the file of its own tag. `init --offline` and `components enable chap-core`
+make such a deployment. The next plain `chap-devops update` fetches the file of
+the tag, and the pin stays where it is:
+
+```text
+  chap-core  latest  moving tag, re-pulled; pin it with `chap-devops update --pin-chap-core`  (compose.ghcr.yml too)
+updated the chap-core compose file to v2.9.0
+```
+
+The same occurs on a moving tag when its file changed since the last update: a
+new release for `latest`, or a new version of the file on the branch for
+`master`. If you edited the copy in `.chap-devops/`, a plain update on `master`
+keeps your copy.
 
 If the newest release cannot be looked up, `--chap-tag latest` still moves the
 pin, because you named the tag. Only the compose file of the newest release is
@@ -478,7 +548,7 @@ An answer other than `y` stops the run with
 `error: cancelled; nothing was fetched, written or pulled`.
 
 Two moves count as backwards: a release to an older release, and a moving tag
-to any release, since `dev` and `master` are ahead of every release and
+to any release, since `master` is ahead of every release and
 `latest` is the newest of them. Going forward, and moving between moving tags,
 needs no answer. `chap-devops update --pin-chap-core` from `latest` needs no answer
 either: it pins the release that `latest` points at.
@@ -493,7 +563,7 @@ error: moving chap-core backwards needs an answer and this is not a terminal; ru
 With `--json`, the `error` field says `--json has nobody to ask`, and the
 `hint` field holds the same `--yes` command.
 
-The same refusal comes from `chap-devops update --pin-chap-core` from `dev` or
+The same refusal comes from `chap-devops update --pin-chap-core` from
 `master`; it ends with `` run `chap-devops update --pin-chap-core --yes` to confirm
 it ``. A `--dry-run` prints the warning and stops there, because it writes
 nothing to confirm.
@@ -523,7 +593,7 @@ than printed as a hole.
 chap-devops update --list-tags
 ```
 
-lists where this deployment can move chap-core to, newest first: the three
+lists where this deployment can move chap-core to, newest first: the two
 moving tags, then the newest releases GitHub publishes.
 
 That list, and the release lookup behind every `chap-devops update`, come from
@@ -534,26 +604,27 @@ no credential; set `GITHUB_TOKEN` (or `GH_TOKEN`) and `chap-devops` sends it, fo
 
 ```text
 TAG     KIND     PUBLISHED   NOTE
-dev     moving   -           -
-master  moving   2026-10-07  pinned (moving, running ad5aec7dc76f)
-latest  moving   2026-10-05  -
-v2.4.0  release  2026-10-05  newest
-v2.3.1  release  2026-09-21  -
-v2.3.0  release  2026-09-11  -
+master  moving   2026-12-22  -
+latest  moving   2026-12-07  -
+v2.9.0  release  2026-12-07  pinned, newest
+v2.8.0  release  2026-11-17  -
+v2.7.0  release  2026-11-10  -
 ...
 
-chap-core is pinned to master
+chap-core is pinned to v2.9.0
 ```
 
 With `-v`, a hint names `chap-devops update --chap-tag <TAG>`, which moves the pin.
 
 `PUBLISHED` is the day the release was published, or the day the branch behind
 a moving tag was last committed to; `latest` carries the date of the release it
-publishes. A cell that could not be had cheaply is `-`. The `dev` row has `-`
-because chap-core has no `dev` branch at the time of writing.
+publishes. A cell that could not be had cheaply is `-`.
 
 `NOTE` marks the tag this deployment records (`pinned`, with the running build
 for a moving tag whose container is up) and the newest release (`newest`).
+
+A deployment without chap-core has no pin to move, so `--list-tags` is an error
+there, as `--chap-tag` is.
 
 It writes nothing, pulls nothing, asks for no confirmation and ignores
 `--dry-run`. Under `--offline` it prints the moving tags and this deployment's
@@ -569,6 +640,8 @@ warning: --offline: the chap-core releases were not listed, so this is the movin
 given and renders `compose.yml` from the copy of `compose.ghcr.yml` compiled
 into the binary, warning on stderr both times. With `--chap-tag latest` that
 means the deployment does follow the moving tag rather than a resolved release.
+The next `chap-devops update` with a network fetches the `compose.ghcr.yml` of
+the tag; see [Which compose file comes with which tag](#which-compose-file-comes-with-which-tag).
 
 An already cached `.chap-devops/compose.chap-core.<tag>.yml` is reused rather than
 re-downloaded, so a second `init --force` at the same tag works offline.

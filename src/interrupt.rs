@@ -11,6 +11,7 @@
 //! `Created` and holds its volume. A container started under a
 //! [`Throwaway`] guard has a known name, and is removed on the way out.
 
+use crate::error::{ChapError, Result};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -19,6 +20,10 @@ static REQUESTED: AtomicBool = AtomicBool::new(false);
 
 /// The names of the throwaway containers that run now.
 static THROWAWAYS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// What a second Ctrl-C says before it exits: what still runs, and the command
+/// that stops it.
+static LEFT_BEHIND: Mutex<Option<String>> = Mutex::new(None);
 
 /// The exit code of a command that Ctrl-C stopped, as a shell gives it.
 pub const EXIT_CODE: i32 = 130;
@@ -37,6 +42,9 @@ pub fn install() {
             for name in names {
                 remove_container(&name);
             }
+            if let Some(message) = LEFT_BEHIND.lock().ok().and_then(|text| text.clone()) {
+                crate::output::warn(&message);
+            }
             std::process::exit(EXIT_CODE);
         }
     });
@@ -45,6 +53,44 @@ pub fn install() {
 /// Whether Ctrl-C was pressed since [`install`].
 pub fn requested() -> bool {
     REQUESTED.load(Ordering::SeqCst)
+}
+
+/// Wait until this process has noted the Ctrl-C that ended a child.
+///
+/// A terminal sends Ctrl-C to both, and the child can be gone before the
+/// handler here, which has a thread of its own, has run. Without the wait, the
+/// child looks like one that failed. `status` of another end waits for nothing.
+pub fn settle(status: std::process::ExitStatus) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        const SIGINT: i32 = 2;
+        let start = std::time::Instant::now();
+        while status.signal() == Some(SIGINT)
+            && !requested()
+            && start.elapsed() < std::time::Duration::from_secs(2)
+        {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = status;
+}
+
+/// Fail when Ctrl-C was pressed since [`install`]; `what` is what the command
+/// did not do.
+pub fn check(what: &str) -> Result<()> {
+    match requested() {
+        true => Err(ChapError::Interrupted(what.to_string()).into()),
+        false => Ok(()),
+    }
+}
+
+/// Set what a second Ctrl-C says, or take it away again.
+pub fn set_left_behind(message: Option<String>) {
+    if let Ok(mut text) = LEFT_BEHIND.lock() {
+        *text = message;
+    }
 }
 
 /// A throwaway container this process starts with `docker run --rm --name`.

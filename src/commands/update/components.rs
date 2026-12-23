@@ -7,9 +7,9 @@ use serde::Serialize;
 
 /// One enabled component's image, and where its tag comes from.
 ///
-/// Neither OGS nor the object store publishes a release feed this CLI can
-/// consult, so both follow a moving tag: `docker compose pull` takes whatever
-/// it points at today, and there is nothing in `.chap-devops/` to move. An active
+/// OGS and the object store follow a moving tag: `docker compose pull` takes
+/// whatever it points at today, and there is nothing in `.chap-devops/` to
+/// move. An active
 /// `*_IMAGE_TAG` line in `.env` is the operator's own pin, and is reported as
 /// such rather than silently overridden.
 #[derive(Debug, Clone, Serialize)]
@@ -78,7 +78,8 @@ pub fn dhis2_pull_warning(image: &str, tag: &str) -> String {
 }
 
 /// That warning, when this run has earned it: the component is enabled and its
-/// database volume is already on this machine.
+/// database volume is already on this machine. A tag that stays one image
+/// brings nothing newer.
 ///
 /// Best-effort about docker like every other step that needs it: no CLI and no
 /// daemon both answer "no such volume", which is the quiet answer - a warning
@@ -86,12 +87,36 @@ pub fn dhis2_pull_warning(image: &str, tag: &str) -> String {
 pub(super) fn dhis2_pull_note(project: &Project, components: &[ComponentUpdate]) -> Option<String> {
     let row = components
         .iter()
-        .find(|c| c.name == crate::compose::DHIS2_SERVICE)?;
+        .find(|c| c.name == crate::compose::DHIS2_SERVICE)
+        .filter(|c| crate::dhis2::image::is_moving_tag(&c.tag))?;
     let volume = project.prefixed_volume(crate::compose::render::DHIS2_DB_VOLUME)?;
     if !docker::volume_exists(&volume) {
         return None;
     }
     Some(dhis2_pull_warning(&row.image, &row.tag))
+}
+
+/// The warning before a pull can bring a newer OGS whose datasets are in the
+/// object store: a newer build can refuse the state that an older one left
+/// there. Only when the tag moves and the store holds something already.
+pub(super) fn ogs_pull_note(project: &Project, components: &[ComponentUpdate]) -> Option<String> {
+    let row = components
+        .iter()
+        .find(|c| c.name == crate::components::Component::Ogs.name() && !c.pinned)?;
+    if !project.state.components.s3.enabled {
+        return None;
+    }
+    let volume = project.prefixed_volume(crate::compose::render::S3_VOLUME)?;
+    docker::volume_exists(&volume).then(|| ogs_pull_warning(&row.image, &row.tag))
+}
+
+pub(super) fn ogs_pull_warning(image: &str, tag: &str) -> String {
+    format!(
+        "this pull can bring a newer `{image}:{tag}`, and a newer OGS can refuse the datasets that \
+         an older one keeps in the object store: run `chap-devops backup create` first; if OGS does \
+         not start then, see {}troubleshooting.html",
+        crate::cli::DOCS_URL
+    )
 }
 
 fn component_update(
@@ -119,11 +144,13 @@ fn component_update(
 
 /// The row one component gets in the human list.
 pub fn component_line(c: &ComponentUpdate) -> String {
-    if c.pinned {
-        return format!(
-            "{}  {}  pinned in .env, re-pulled at that tag",
-            c.name, c.tag
-        );
-    }
-    format!("{}  {}  moving tag, re-pulled", c.name, c.tag)
+    let what = if c.pinned {
+        "pinned in .env, re-pulled at that tag"
+    } else if c.name == crate::compose::DHIS2_SERVICE && !crate::dhis2::image::is_moving_tag(&c.tag)
+    {
+        "pinned in .chap-devops/components.yaml, re-pulled at that tag"
+    } else {
+        "moving tag, re-pulled"
+    };
+    format!("{}  {}  {what}", c.name, c.tag)
 }

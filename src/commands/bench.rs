@@ -8,6 +8,7 @@
 //! to open. With `--parallel` above one, a slow request that holds up the
 //! others shows as a high p95 on requests that are fast alone.
 
+mod cleanup;
 mod compare;
 mod measure;
 mod plan;
@@ -38,6 +39,7 @@ pub fn run(ctx: &Ctx, args: &BenchArgs) -> Result<()> {
     if let Some(crate::cli::BenchSub::Dataset(dataset)) = &args.command {
         return super::dataset::generate(ctx, dataset);
     }
+    predict::check_periods(args)?;
     let chap = super::chap_jobs::chap_core(ctx, args.url.as_deref(), "`chap-devops bench`")?;
     if !args.workers.is_empty() {
         return compare::run(ctx, args, chap.local);
@@ -48,8 +50,7 @@ pub fn run(ctx: &Ctx, args: &BenchArgs) -> Result<()> {
     if args.write {
         return write::run(ctx, args, &chap);
     }
-    let (base, token) = (chap.base.clone(), chap.token.clone());
-    let ask = Api::new(&base, token.clone(), DISCOVERY_TIMEOUT);
+    let ask = chap.api(DISCOVERY_TIMEOUT);
     ctx.out
         .verbose(&format!("asking chap-core at {}", ask.base()));
 
@@ -80,7 +81,7 @@ pub fn run(ctx: &Ctx, args: &BenchArgs) -> Result<()> {
         return Err(anyhow::anyhow!("nothing to time ({})", why.join("; ")));
     }
 
-    let timer = Api::new(&base, token, Duration::from_secs(args.timeout));
+    let timer = chap.api(Duration::from_secs(args.timeout));
     let mut recorder = recorder(ctx, args, chap.local);
     if let Some(r) = recorder.as_mut() {
         r.phase("requests");
@@ -117,7 +118,7 @@ pub fn run(ctx: &Ctx, args: &BenchArgs) -> Result<()> {
         .collect();
 
     if !ctx.out.json {
-        print!("{}", table(ctx, &results));
+        crate::output::print_text(&table(ctx, &results))?;
     }
     let server = server::describe(ctx, &ask, chap.local);
     let backtest = facts.backtest.as_ref().map(|b| b.id);
@@ -166,8 +167,8 @@ pub fn run(ctx: &Ctx, args: &BenchArgs) -> Result<()> {
         for line in phases.as_deref().map(resources::lines).unwrap_or_default() {
             lines.info(line);
         }
-        if args.resources && !local {
-            lines.warning(RESOURCES_NEED_A_DEPLOYMENT);
+        if let Some(why) = no_resources(args, local, phases.is_some()) {
+            lines.warning(why);
         }
         if let Some(slow) = results
             .iter()
@@ -205,12 +206,26 @@ pub fn run(ctx: &Ctx, args: &BenchArgs) -> Result<()> {
                 "`--parallel 8` sends eight at a time, as the Modeling App does when a page opens",
             );
         }
-    })
+    })?;
+    // The report is complete on both streams; only the exit code is left.
+    compare::exit(false, results.iter().any(|r| r.failed > 0))
 }
 
-/// Why `--resources` gave nothing with `--url`.
-const RESOURCES_NEED_A_DEPLOYMENT: &str = "--resources reads docker, which cannot see a chap-core \
-     at --url; run `chap-devops bench --resources` in the deployment that runs chap-core";
+/// Why `--resources` gave nothing, when it was asked for and `recorded` is
+/// false.
+fn no_resources(args: &BenchArgs, local: bool, recorded: bool) -> Option<&'static str> {
+    match (args.resources && !recorded, local) {
+        (false, _) => None,
+        (true, false) => Some(
+            "--resources reads docker, which cannot see a chap-core at --url; run \
+             `chap-devops bench --resources` in the deployment that runs chap-core",
+        ),
+        (true, true) => Some(
+            "--resources gave no numbers, because docker gave no container of this deployment \
+             that runs; `chap-devops status` shows what runs",
+        ),
+    }
+}
 
 /// The resource recorder, when `--resources` asks for one and docker can
 /// see this deployment's services.

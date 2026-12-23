@@ -104,7 +104,7 @@ fn init_writes_every_file_of_a_deployment() {
     // override rather than an edit of the upstream base file.
     let chap_devops_overlay = read(&dir.join("compose.chap-devops.yml"));
     assert!(chap_devops_overlay.contains("ports: !override"));
-    assert!(chap_devops_overlay.contains("\"${CHAP_API_PORT:-8700}:8000\""));
+    assert!(chap_devops_overlay.contains(":}${CHAP_API_PORT:-8700}:8000\""));
 
     // The generated .env carries a fresh password and the model's pin.
     let env = read(&dir.join(".env"));
@@ -537,13 +537,15 @@ fn fresh_env_rewrites_the_env_file_and_warns() {
         .init(&["--models", "chapkit_ewars_model", "--force", "--fresh-env"])
         .assert()
         .success()
-        .stderr(predicates::str::contains("POSTGRES_PASSWORD"))
+        .stderr(predicates::str::contains("`.env.before-fresh-env`"))
         .stderr(predicates::str::contains("chap-devops down --volumes"))
         .get_output()
         .stdout
         .clone();
     let stdout = String::from_utf8(out).expect("utf-8 stdout");
     assert!(!stdout.contains("kept .env"), "{stdout}");
+    // The only place that still has the credentials of the volumes.
+    assert_eq!(read(&dir.join(".env.before-fresh-env")), before);
 
     let after = read(&dir.join(".env"));
     assert_ne!(
@@ -750,8 +752,10 @@ fn a_cached_compose_file_that_goes_missing_leaves_compose_yml_alone() {
         .assert()
         .success()
         .stderr(predicates::str::contains(
-            "warning: .chap-devops/compose.chap-core.v9.9.9.yml is missing",
+            "warning: `.chap-devops/compose.chap-core.v9.9.9.yml` is missing",
         ))
+        // `init --force` would reset the components and the models too.
+        .stderr(predicates::str::contains("init --force").not())
         .get_output()
         .stdout
         .clone();
@@ -777,7 +781,11 @@ fn the_port_base_moves_the_whole_range() {
         ])
         .assert()
         .success();
-    assert_eq!(state(&dir)["port_range"], serde_json::json!([base, 5999]));
+    assert_eq!(
+        state(&dir)["port_range"],
+        serde_json::json!([base, base + 998]),
+        "as many ports as the default range has"
+    );
 
     // The range only matters once a port is asked for.
     sandbox
@@ -814,13 +822,15 @@ fn the_api_port_reaches_the_env_file_the_state_and_status() {
     );
 
     // `status --url` defaults to the port the project records. The API is not
-    // running, so the report is a down one - at the right URL.
+    // running, so the report is a down one - at the right URL. With a docker
+    // to ask, the missing `chap` container makes it `not-running`.
     let mut status = sandbox.chap();
     status.arg("-C").arg(&dir).args(["status", "--json"]);
     let out = status.assert().failure().get_output().stdout.clone();
     let value: Json = serde_json::from_slice(&out).expect("status --json is JSON");
     assert_eq!(value["api_url"], format!("http://localhost:{port}"));
-    assert_eq!(value["api"]["state"], "down");
+    let api_state = &value["api"]["state"];
+    assert!(api_state == "down" || api_state == "not-running", "{value}");
 }
 
 #[test]
@@ -1230,7 +1240,7 @@ fn restart_on_a_deployment_that_was_never_started_says_to_start_it() {
         .assert()
         .failure()
         .stdout(predicates::str::contains(
-            "Chap is not running; start it with `chap-devops up`",
+            "this deployment is not running; start it with `chap-devops up`",
         ));
 
     // And the same before it has any opinion about the service names it was
@@ -1238,7 +1248,7 @@ fn restart_on_a_deployment_that_was_never_started_says_to_start_it() {
     chap_in(&sandbox, &dir, &["restart", "--all", "chap"])
         .assert()
         .failure()
-        .stdout(predicates::str::contains("Chap is not running"));
+        .stdout(predicates::str::contains("this deployment is not running"));
 }
 
 #[test]
@@ -1292,8 +1302,7 @@ fn the_help_lists_only_the_commands_that_can_work_here() {
         .clone();
     let inside = String::from_utf8(inside).expect("help is text");
     for name in [
-        "up", "down", "logs", "restart", "docker", "backup", "status", "sync", "update", "ui",
-        "auth",
+        "up", "down", "logs", "restart", "docker", "backup", "status", "sync", "update", "auth",
     ] {
         assert!(
             inside.contains(&format!("\n  {name} ")),
@@ -1545,4 +1554,93 @@ fn init_writes_the_seed_password_to_the_env_file_only() {
     }
     assert!(read(".chap-devops/components.yaml").contains("seed_password: true"));
     assert!(read("compose.dhis2.yml").contains("DHIS2_SEED_PASSWORD: ${DHIS2_SEED_PASSWORD:-}"));
+}
+
+fn env_of(dir: &std::path::Path) -> String {
+    std::fs::read_to_string(dir.join(".env")).expect("the .env")
+}
+
+/// A new deployment is for this machine, and `init` says how to change that.
+#[test]
+fn init_publishes_for_this_machine_unless_host_says_otherwise() {
+    let sandbox = Sandbox::new();
+    let new = |name: &str, args: &[&str]| {
+        let dir = sandbox.home.path().join(name);
+        let mut init = sandbox.chap();
+        init.arg("init")
+            .arg(&dir)
+            .args(["--models", "none"])
+            .args(args);
+        (dir, init.assert().success())
+    };
+    let (dir, done) = new("local", &["--with", "ogs"]);
+    done.stdout(predicates::str::contains(
+        "network: only this machine can connect; for other machines, set \
+         `CHAP_BIND_ADDRESS=0.0.0.0` in `.env`",
+    ));
+    assert!(env_of(&dir).contains("\nCHAP_BIND_ADDRESS=127.0.0.1\n"));
+    let ogs = std::fs::read_to_string(dir.join("compose.ogs.yml")).unwrap();
+    assert!(
+        ogs.contains("- \"${CHAP_BIND_ADDRESS:+${CHAP_BIND_ADDRESS}:}8790:9000\""),
+        "{ogs}"
+    );
+
+    let (dir, done) = new("open", &["--host", "0.0.0.0"]);
+    done.stdout(predicates::str::contains(
+        "network: other machines can connect",
+    ))
+    .stderr(predicates::str::contains("`chap-devops auth enable`"));
+    assert!(env_of(&dir).contains("\nCHAP_BIND_ADDRESS=0.0.0.0\n"));
+
+    // With a token there is nothing to warn about.
+    let (_, done) = new("token", &["--host", "0.0.0.0", "--api-token"]);
+    done.stderr(predicates::str::contains("the API has no token").not());
+
+    // One address: `localhost` does not answer, so no line may say it.
+    let (_, done) = new("lan", &["--bind", "10.0.0.7", "--with", "ogs"]);
+    done.stdout(predicates::str::contains("http://10.0.0.7:8790"))
+        .stdout(predicates::str::contains("http://localhost").not());
+}
+
+/// A chap-core that runs as a process here reaches the models on loopback.
+#[test]
+fn init_stays_closed_beside_a_chap_core_on_this_machine() {
+    let sandbox = Sandbox::new();
+    let dir = sandbox.home.path().join("models");
+    let mut init = sandbox.chap();
+    init.arg("init")
+        .arg(&dir)
+        .args(["--models", "chapkit_ewars_model", "--chap-core-url"])
+        .arg("http://localhost:18999");
+    init.assert().success();
+    assert!(env_of(&dir).contains("\nCHAP_BIND_ADDRESS=127.0.0.1\n"));
+}
+
+/// `.env` is the operator's: a run that keeps it says what to edit.
+#[test]
+fn init_force_with_host_keeps_env_and_says_which_line_to_set() {
+    let sandbox = Sandbox::new();
+    sandbox.init(&["--models", "none"]).assert().success();
+    let dir = sandbox.project();
+    let before = env_of(&dir);
+    sandbox
+        .init(&["--models", "none", "--force", "--host", "0.0.0.0"])
+        .assert()
+        .success()
+        .stderr(predicates::str::contains(
+            "set `CHAP_BIND_ADDRESS=0.0.0.0` in `.env`",
+        ));
+    assert_eq!(env_of(&dir), before);
+
+    // A deployment from before the setting stays open to other machines.
+    let old = before.replace("\nCHAP_BIND_ADDRESS=127.0.0.1\n", "\n");
+    std::fs::write(dir.join(".env"), &old).unwrap();
+    sandbox
+        .init(&["--models", "none", "--force"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains(
+            "network: other machines can connect",
+        ));
+    assert_eq!(env_of(&dir), old);
 }

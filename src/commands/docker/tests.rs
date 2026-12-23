@@ -17,6 +17,7 @@ fn text(build: impl FnOnce(&mut Report)) -> String {
 /// A `docker compose ps` that ran and was refused.
 fn refused_ps() -> docker::QueryFailure {
     docker::QueryFailure {
+        timed_out: false,
         query: "ps -a --format json".to_string(),
         code: Some(1),
         detail: "error during connect: the daemon is not running".to_string(),
@@ -458,7 +459,7 @@ fn container(service: &str, id: &str, created: &str) -> docker::Container {
 fn up_summarises_what_it_started_and_what_it_left_alone() {
     let plain = Components::default();
     let summary = |before: &[docker::Container], after: &[docker::Container]| {
-        text(|lines| up_lines(before, after, &plain, false, lines))
+        text(|lines| up_lines(before, after, &plain, &[], false, lines))
     };
     let before = vec![
         container("chap", "aaa", "t1"),
@@ -488,7 +489,7 @@ fn up_summarises_what_it_started_and_what_it_left_alone() {
         "warning: nothing is running after `chap-devops up`; run `chap-devops logs` to see why\n"
     );
     // After `--wait` the hint to check is redundant: the wait checked.
-    let waited = text(|lines| up_lines(&[], &after, &plain, true, lines));
+    let waited = text(|lines| up_lines(&[], &after, &plain, &[], true, lines));
     assert!(!waited.contains("chap-devops status"), "{waited}");
 }
 
@@ -505,7 +506,7 @@ fn up_names_the_connect_a_dhis2_deployment_still_needs() {
     ];
 
     let up = |components: &Components, after: &[docker::Container]| {
-        text(|lines| up_lines(&[], after, components, false, lines))
+        text(|lines| up_lines(&[], after, components, &[], false, lines))
     };
     let asked = up(&components, &after);
     assert!(
@@ -544,6 +545,65 @@ fn up_names_the_connect_a_dhis2_deployment_still_needs() {
         !standalone.contains("chap-devops dhis2 connect"),
         "{standalone}"
     );
+}
+
+/// `up` ends with a link per running service that has a page, and with none
+/// for a service that is not running or publishes no port.
+#[test]
+fn up_links_to_the_pages_of_what_is_running() {
+    use crate::components::Component;
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::write(temp.path().join(".env"), "CHAP_API_PORT=18700\n").unwrap();
+    let mut project = Project {
+        dir: temp.path().to_path_buf(),
+        state: Default::default(),
+    };
+    project.state.components.set_enabled(Component::Dhis2, true);
+    project.state.components.dhis2.port = Some(18780);
+    let links = |project: &Project, services: &[&str]| {
+        let after: Vec<_> = services.iter().map(|s| container(s, s, "t1")).collect();
+        let links = web_links(&after, project);
+        text(|lines| {
+            up_lines(
+                &after,
+                &after,
+                &project.state.components,
+                &links,
+                false,
+                lines,
+            )
+        })
+        .lines()
+        .filter(|line| line.starts_with("  "))
+        .map(|line| format!("{line}\n"))
+        .collect::<String>()
+    };
+    assert_eq!(
+        links(&project, &["chap", "dhis2", "dhis2-db", "postgres"]),
+        "  chap-core  http://localhost:18700/docs\n  dhis2      http://localhost:18780\n"
+    );
+    assert_eq!(
+        links(&project, &["chap", "postgres"]),
+        "  chap-core  http://localhost:18700/docs\n"
+    );
+    assert_eq!(links(&project, &[]), "");
+    project.state.components.dhis2.port = None;
+    assert_eq!(links(&project, &["dhis2"]), "");
+}
+
+/// Only the base tables with no recorded migration are a half-built DHIS2
+/// database: the counts are those of a real one, an empty one and a full one.
+#[test]
+fn a_dhis2_database_with_tables_and_no_migration_is_half_built() {
+    assert!(half_built::is_half_built(420, 0));
+    assert!(!half_built::is_half_built(2, 0));
+    assert!(!half_built::is_half_built(310, 372));
+    assert!(half_built::migration_failed(
+        "* ERROR Migration of schema \"public\" to version \"2.31.1 - x\" failed! Please restore"
+    ));
+    assert!(!half_built::migration_failed(
+        "Migration of schema\nit failed"
+    ));
 }
 
 /// A mounted config written after its container was created is the edit
@@ -894,7 +954,7 @@ fn logs_names_the_services_there_are() {
 fn the_empty_state_line_says_what_to_do_about_it() {
     assert_eq!(
         NOTHING_RUNNING,
-        "nothing is running for this deployment; start Chap with `chap-devops up`"
+        "nothing is running for this deployment; start it with `chap-devops up`"
     );
 }
 
@@ -1001,23 +1061,57 @@ fn chap_core_at(tag: &str) -> Project {
 
 #[test]
 fn the_first_up_on_a_moving_tag_pulls_the_chap_core_images() {
+    let pulled = |project: &Project, before: &[docker::Container], offline: bool| {
+        fresh::pulls(project, before, true, false, offline)
+            .into_iter()
+            .flat_map(|pull| pull.services)
+            .collect::<Vec<_>>()
+    };
     let fresh = chap_core_at("master");
-    assert_eq!(fresh::pulls(&fresh, &[], false), vec!["chap", "worker"]);
+    assert_eq!(pulled(&fresh, &[], false), vec!["chap", "worker"]);
     assert_eq!(
-        fresh::pull_args(&fresh::pulls(&fresh, &[], false)),
-        vec!["pull", "--quiet", "chap", "worker"]
+        fresh::pull_args(&pulled(&fresh, &[], false)),
+        vec!["pull", "chap", "worker"]
     );
     // Any later up keeps the images that run.
     let started = [container("worker", "a1", "2026-11-06 10:00:00 +0100 CET")];
-    assert!(fresh::pulls(&fresh, &started, false).is_empty());
+    assert!(pulled(&fresh, &started, false).is_empty());
+    // And so does an up after a down: no container is left, but its database is.
+    assert!(fresh::pulls(&fresh, &[], false, false, false).is_empty());
     // --offline never pulls.
-    assert!(fresh::pulls(&fresh, &[], true).is_empty());
+    assert!(pulled(&fresh, &[], true).is_empty());
     // A release tag names one image, so what is on the machine is it.
-    assert!(fresh::pulls(&chap_core_at("v2.6.0"), &[], false).is_empty());
+    assert!(pulled(&chap_core_at("v2.6.0"), &[], false).is_empty());
     // A deployment without its own chap-core has nothing to pull.
     let mut elsewhere = chap_core_at("master");
     elsewhere.state.components.chap_core.enabled = false;
-    assert!(fresh::pulls(&elsewhere, &[], false).is_empty());
+    assert!(pulled(&elsewhere, &[], false).is_empty());
+}
+
+/// An old `2.42` on the machine does not know the migrations of the demo
+/// database, so a new database gets the newest image. A database that exists
+/// keeps its image: a newer one would migrate it.
+#[test]
+fn a_new_dhis2_database_pulls_the_dhis2_image() {
+    let mut project = chap_core_at("v2.9.0");
+    project
+        .state
+        .components
+        .set_enabled(crate::components::Component::Dhis2, true);
+    assert_eq!(
+        fresh::pulls(&project, &[], false, true, false),
+        vec![fresh::Pull {
+            services: vec!["dhis2".to_string()],
+            tag: "2.42".to_string(),
+        }]
+    );
+    assert!(fresh::pulls(&project, &[], false, false, false).is_empty());
+    assert!(fresh::pulls(&project, &[], false, true, true).is_empty());
+    // DHIS2 builds a version of four numbers again too.
+    project.state.components.dhis2.image_tag = "2.42.7.1".to_string();
+    assert_eq!(fresh::pulls(&project, &[], false, true, false).len(), 1);
+    project.state.components.dhis2.image_tag = "42.7.1-20261211T150435Z".to_string();
+    assert!(fresh::pulls(&project, &[], false, true, false).is_empty());
 }
 
 /// The unstable Modeling App lives in `dhis2_home`: a `down --volumes` that
@@ -1042,11 +1136,15 @@ fn down_volumes_forgets_the_modeling_app_build_with_dhis2_home() {
     });
     project.save().unwrap();
 
-    forget_modeling_app_build(&mut project, &["demo-1ab2c3_dhis2_db".to_string()]);
-    assert!(project.state.components.dhis2.modeling_app_build.is_some());
+    project.state.components.dhis2.database = Some(project.state.components.new_dhis2_database());
+    project.save().unwrap();
 
-    forget_modeling_app_build(&mut project, &["demo-1ab2c3_dhis2_home".to_string()]);
-    assert!(project.state.components.dhis2.modeling_app_build.is_none());
-    let reloaded = Project::load(temp.path()).unwrap();
-    assert!(reloaded.state.components.dhis2.modeling_app_build.is_none());
+    forget_dhis2_volumes(&mut project, &["demo-1ab2c3_dhis2_db".to_string()]);
+    let kept = Project::load(temp.path()).unwrap().state.components.dhis2;
+    assert!(kept.modeling_app_build.is_some());
+    assert!(kept.database.is_none(), "it went with its volume");
+
+    forget_dhis2_volumes(&mut project, &["demo-1ab2c3_dhis2_home".to_string()]);
+    let kept = Project::load(temp.path()).unwrap().state.components.dhis2;
+    assert!(kept.modeling_app_build.is_none());
 }

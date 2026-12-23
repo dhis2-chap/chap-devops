@@ -6,20 +6,24 @@
 //! under chap-devops's data directory, mounted the same way. See `docs/chap-cli.md`.
 
 pub(crate) mod files;
+mod model;
 mod place;
 pub(crate) mod plan;
+mod pull;
 mod start;
 
-use crate::cli::{ChapArgs, ChapImage, ModelRunArgs, PortArg};
+use crate::cli::{ChapArgs, ChapImage};
 use crate::commands::Ctx;
 use crate::docker;
 use crate::error::{ChapError, Result};
+use crate::interrupt::{self, Throwaway};
 use crate::output;
 use crate::project::Project;
 use files::Snapshot;
-use place::{Place, keeps_running, loopback_refusal};
+use model::{Named, runs_in_docker, set_model_name};
+use place::Place;
 use plan::{ModelKind, RunSpec};
-use start::{Model, Started};
+pub(crate) use pull::{pull_missing, pull_moving_tag, refuse_offline, size_note};
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -48,73 +52,64 @@ pub fn run(ctx: &Ctx, args: &ChapArgs) -> Result<()> {
     }
     let mut place = Place::find(ctx, args.group.as_deref())?;
     let mut chap_args = args.args.clone();
-    let mut kind = plan::model_kind(plan::model_name(&chap_args));
-
-    if let ModelKind::Chapkit(url) = &kind
-        && let Some(port) = plan::loopback_port(url)
-    {
-        return Err(ChapError::Usage(loopback_refusal(url, port, &place)).into());
-    }
-
-    if let ModelKind::Local(path) = &kind
-        && !cwd.join(path).exists()
-        && plan::id_candidate(&kind, false).is_none()
-    {
-        return Err(ChapError::Usage(format!(
-            "`{}` is not a directory here; give a model directory, a GitHub URL or a model id \
-             such as `auto_arima_chapkit`",
-            path.display()
-        ))
-        .into());
-    }
-
-    // A model id, or the URL of a model chap-devops knows: start the model when it
-    // does not run, and give chap its URL on the network.
-    let (model, started) = resolve_model(ctx, args, &cwd, &kind, &mut place)?;
-    if let Some(model) = &model {
-        let url = model.url();
-        set_model_name(&mut chap_args, &url);
-        kind = ModelKind::Chapkit(url);
-    }
+    // A run that only asks for help touches no model.
+    let named = match help {
+        true => Named::default(),
+        false => Named::read(&chap_args, &cwd),
+    };
+    named.check(&cwd, &place)?;
+    let kinds = named.kinds();
+    let found = model::find(ctx, &named, &cwd, &place)?;
 
     // The tag first: both images have the same chap at a tag, and which of
     // them is already on this machine decides the image.
-    let needs_worker = args.image == Some(ChapImage::Worker)
-        || (args.image.is_none() && matches!(kind, ModelKind::GitHub { .. } | ModelKind::Local(_)));
+    let runs_models = named.id(&cwd).is_none() && kinds.iter().any(plan::needs_worker);
+    let needs_worker = match args.image {
+        Some(image) => image == ChapImage::Worker,
+        None => runs_models,
+    };
     let tag = resolve_tag(
         ctx,
         args.tag.as_deref(),
         place.deployment.as_ref(),
         needs_worker,
     )?;
-    if let Some(why) = plan::too_old(&chap_args, &kind, &tag) {
+    if let Some(why) = kinds
+        .iter()
+        .find_map(|kind| plan::too_old(&chap_args, kind, &tag))
+    {
         return Err(ChapError::Usage(why).into());
     }
     let image = args.image.unwrap_or_else(|| {
         let core = format!("{}:{tag}", plan::CORE_REPOSITORY);
         let worker = format!("{}:{tag}", plan::WORKER_REPOSITORY);
         let here = docker::image_ids(&[core.clone(), worker.clone()]);
-        plan::image_for(&kind, here.contains_key(&core), here.contains_key(&worker))
+        plan::image_for(
+            needs_worker,
+            here.contains_key(&core),
+            here.contains_key(&worker),
+        )
     });
     let repository = plan::repository(image);
     let reference = format!("{repository}:{tag}");
-    pull_moving_tag(ctx, args.tag.as_deref(), &reference);
+    refuse_offline(ctx, &reference)?;
 
-    if args.image == Some(ChapImage::Core)
-        && matches!(kind, ModelKind::GitHub { .. } | ModelKind::Local(_))
-    {
+    if args.image == Some(ChapImage::Core) && runs_models {
         output::warn(
             "the core image has no R, so an R model fails in it with `Rscript: not found`; \
              without --image, chap-devops runs this model in the worker image",
         );
     }
-    if !args.docker && !plan::as_chapkit(&chap_args) && runs_in_docker(ctx, &kind, &cwd) {
-        return Err(ChapError::Usage(format!(
-            "`{}` runs in docker (`docker_env` in its MLproject), and the container has no \
-             docker socket; run it again with `chap-devops chap --docker ...`",
-            plan::model_name(&chap_args).unwrap_or_default()
-        ))
-        .into());
+    if !args.docker && !named.as_chapkit {
+        for (name, kind) in named.names.iter().zip(&kinds) {
+            if runs_in_docker(ctx, kind, &cwd) {
+                return Err(ChapError::Usage(format!(
+                    "`{name}` runs in docker (`docker_env` in its MLproject), and the container \
+                     has no docker socket; run it again with `chap-devops chap --docker ...`"
+                ))
+                .into());
+            }
+        }
     }
 
     let data = crate::paths::data_dir().join("chap");
@@ -136,17 +131,23 @@ pub fn run(ctx: &Ctx, args: &ChapArgs) -> Result<()> {
                 .map_err(|e| anyhow::anyhow!("creating {}: {e}", dir.display()))?;
         }
     }
-    let outside = plan::outside_paths(&chap_args, &cwd);
+    // A model in `chap.yaml` or in a list is not an argument of its own.
+    // The list itself is no path: read as one, it would mount a directory
+    // above the models.
+    let lists = plan::values_of(&chap_args, &["--base-model-names"]);
+    let paths: Vec<String> = chap_args
+        .iter()
+        .filter(|arg| {
+            let value = arg.strip_prefix("--base-model-names=").unwrap_or(arg);
+            !(value.contains(',') && lists.contains(&value))
+        })
+        .chain(&named.names)
+        .cloned()
+        .collect();
     let mounts =
-        plan::mount_dirs(&outside, &[cwd.clone(), data.clone()], Path::exists).map_err(|path| {
-            ChapError::Usage(format!(
-                "`{}` is outside the current directory, and no directory above it exists to \
-                 mount; create its directory first, or use a path in {}",
-                path.display(),
-                cwd.display()
-            ))
-        })?;
+        plan::mounts(&paths, &cwd, std::slice::from_ref(&data)).map_err(ChapError::Usage)?;
 
+    pull_moving_tag(ctx, args.tag.as_deref(), &reference);
     announce(&Announce {
         args: &chap_args,
         image,
@@ -155,18 +156,41 @@ pub fn run(ctx: &Ctx, args: &ChapArgs) -> Result<()> {
         mounts: &mounts,
         place: &place,
         socket: args.docker,
-        list_models: model.is_none() && matches!(kind, ModelKind::Chapkit(_)),
+        list_models: found.is_none() && matches!(named.single(), ModelKind::Chapkit(_)),
     });
+    // Before anything runs in the image: the check of the model does too.
+    pull_missing(&reference)?;
+
+    // A model id, or the URL of a model chap-devops knows: start the model when it
+    // does not run, and give chap its URL on the network.
+    let (model, mut guard) = match found {
+        Some(found) => {
+            let (model, guard) = start::start(ctx, args, found, &place)?;
+            (Some(model), guard)
+        }
+        None => (None, None),
+    };
+    if place.network.is_none() && model.is_some() {
+        place = Place::find(ctx, args.group.as_deref())?;
+    }
+    let service = match (&model, named.single()) {
+        (Some(model), _) => Some(model.url()),
+        (None, ModelKind::Chapkit(url)) => Some(url),
+        _ => None,
+    };
 
     // A chapkit service has to answer before chap is started, or chap ends
     // in a traceback. One that this run started is given the time to.
-    if let ModelKind::Chapkit(url) = &kind {
+    if let Some(url) = &service {
+        set_model_name(&mut chap_args, url);
         let network = place.network.as_deref();
-        let wait = match &started {
+        let wait = match &guard {
             Some(_) => Duration::from_secs(args.timeout),
             None => Duration::ZERO,
         };
-        if !start::wait_for(&reference, network, url, wait) {
+        let answers = start::wait_for(&reference, network, url, wait);
+        interrupt::check("chap was not started")?;
+        if !answers {
             let message = match &model {
                 Some(model) => format!(
                     "{} did not answer on {url} within {}s; `chap-devops -C {} logs {}` says why",
@@ -183,17 +207,18 @@ pub fn run(ctx: &Ctx, args: &ChapArgs) -> Result<()> {
             };
             return Err(ChapError::Usage(message).into());
         }
-        if !help {
-            let name = model
-                .as_ref()
-                .map(|m| format!("{} at ", m.id))
-                .unwrap_or_default();
-            output::notice(&format!("model: {name}{url} answers"));
+        if let Some(guard) = &mut guard {
+            guard.answered();
         }
+        let name = model
+            .as_ref()
+            .map(|m| format!("{} at ", m.id))
+            .unwrap_or_default();
+        output::notice(&format!("model: {name}{url} answers"));
     }
 
     let socket_group = args.docker.then(|| {
-        let gid = docker::socket_gid(crate::backup::BUSYBOX_IMAGE);
+        let gid = docker::socket_gid(crate::backup::BUSYBOX_IMAGE, ctx.registry.offline);
         if gid.is_none() {
             output::warn(
                 "could not read the docker socket's group; the run may be refused the socket",
@@ -201,8 +226,12 @@ pub fn run(ctx: &Ctx, args: &ChapArgs) -> Result<()> {
         }
         gid
     });
+    interrupt::install();
+    let mut container = Throwaway::new("chap-devops-chap");
     let spec = RunSpec {
         image: reference.clone(),
+        name: Some(container.name().to_string()),
+        offline: ctx.registry.offline,
         cwd: cwd.clone(),
         mounts: mounts.clone(),
         data,
@@ -216,26 +245,25 @@ pub fn run(ctx: &Ctx, args: &ChapArgs) -> Result<()> {
 
     let roots: Vec<PathBuf> = std::iter::once(cwd.clone()).chain(mounts).collect();
     let before = Snapshot::take(&roots, &outputs);
-    let code = docker::run_plain(&plan::docker_args(&spec))?;
+    let code = docker::run_stoppable(&plan::docker_args(&spec), container.name())?;
+    if code != DOCKER_RUN_FAILED {
+        container.finished();
+    }
+    drop(container);
     let written = before.written(&Snapshot::take(&roots, &outputs));
 
     let mut result = Ok(());
     ctx.out.report_stderr(|lines| {
         result = finish(code, help, &written, &cwd, &reference, lines);
-        match (&started, &model, args.stop) {
-            (Some(started), _, true) => start::stop(ctx, started, lines),
-            (Some(_), Some(model), false) => {
-                lines.info(keeps_running(model, &place));
-            }
-            (None, Some(model), true) => {
-                lines.info(format!(
-                    "{} ran before this run, so --stop left it running",
-                    model.id
-                ));
-            }
-            _ => {}
+        if let (Some(model), None, true) = (&model, &guard, args.stop) {
+            lines.info(format!(
+                "{} ran before this run, so --stop left it running",
+                model.id
+            ));
         }
     })?;
+    // The guard goes last: it stops the model, or says that it keeps running.
+    drop(guard);
     result
 }
 
@@ -255,6 +283,16 @@ fn finish(
                 report(written, cwd, lines);
             }
             Ok(())
+        }
+        _ if interrupt::requested() => {
+            let wrote = match written.is_empty() {
+                true => String::new(),
+                false => format!(
+                    "; it wrote {}",
+                    files::describe(written, cwd, WRITTEN_LIMIT)
+                ),
+            };
+            Err(ChapError::Interrupted(format!("chap did not finish{wrote}")).into())
         }
         DOCKER_RUN_FAILED => Err(ChapError::Exited {
             command: "docker run",
@@ -279,147 +317,10 @@ fn finish(
     }
 }
 
-/// The model the run needs, when `--model-name` is a model id or the URL of
-/// a model chap-devops knows, and what the run started for it.
-///
-/// - A model of the deployment or group: started on its own when it does
-///   not run, with no chap-core.
-/// - A marketplace id outside a deployment: started in a `chap-devops run` group.
-/// - A marketplace id in a deployment: refused, because enabling a model
-///   changes the deployment, and that is `chap-devops models enable`.
-fn resolve_model(
-    ctx: &Ctx,
-    args: &ChapArgs,
-    cwd: &Path,
-    kind: &ModelKind,
-    place: &mut Place,
-) -> Result<(Option<Model>, Option<Started>)> {
-    let exists = matches!(kind, ModelKind::Local(path) if cwd.join(path).exists());
-    let id = plan::id_candidate(kind, exists);
-    let host = match kind {
-        ModelKind::Chapkit(url) => plan::url_host(url),
-        _ => None,
-    };
-    if id.is_none() && host.is_none() {
-        return Ok((None, None));
-    }
-    let known = place
-        .project
-        .as_ref()
-        .and_then(|project| start::model_in(project, id.as_deref(), host.as_deref()));
-
-    if let Some(model) = known {
-        let project = place.project.clone().expect("the model was found in it");
-        if docker::running_services(&project).contains(&model.service) {
-            return Ok((Some(model), None));
-        }
-        output::notice(&format!(
-            "starting {} for this run, without chap-core",
-            model.service
-        ));
-        let files = start::start_service(&project, &model)?;
-        *place = Place::find(ctx, args.group.as_deref())?;
-        let started = Started::Service {
-            project: Box::new(project),
-            model: model.clone(),
-            files,
-        };
-        return Ok((Some(model), Some(started)));
-    }
-
-    let Some(id) = id else {
-        // A URL of something chap-devops does not run: the probe before the run
-        // says whether it answers.
-        return Ok((None, None));
-    };
-    let registry = super::registry_for(ctx, place.deployment.as_ref())?;
-    if registry.get(&id).is_none() {
-        return Err(ChapError::Usage(format!(
-            "`{id}` is not a directory here and not a marketplace model id; give a model \
-             directory, a GitHub URL, or an id from `chap-devops models search {id}`"
-        ))
-        .into());
-    }
-    if let Some(project) = &place.deployment {
-        return Err(ChapError::Usage(format!(
-            "`{id}` is not a model of the deployment at {}; `chap-devops models enable {id}` adds \
-             it, and `chap-devops models list` lists the ids",
-            project.dir.display()
-        ))
-        .into());
-    }
-    let run = ModelRunArgs {
-        source: id.clone(),
-        port: "auto".parse::<PortArg>().map_err(|e| anyhow::anyhow!(e))?,
-        bind: None,
-        id: None,
-        group: args.group.clone(),
-        allow_starter: false,
-        no_wait: false,
-        attach: false,
-        rm: false,
-        chap_core: None,
-        models_host: None,
-        timeout: args.timeout,
-        // A model id, which the marketplace lists, so nothing to ask.
-        yes: false,
-    };
-    let group = crate::commands::run::start_quietly(ctx, &run)?;
-    *place = Place::find(ctx, args.group.as_deref())?;
-    let project = place
-        .project
-        .as_ref()
-        .ok_or_else(|| anyhow::anyhow!("the group at {} did not load", group.dir.display()))?;
-    let model = start::model_in(project, Some(&group.id), None)
-        .ok_or_else(|| anyhow::anyhow!("{} is not in the group it was started in", group.id))?;
-    let started = group.enabled.then(|| Started::Group {
-        dir: group.dir.clone(),
-        model: model.clone(),
-    });
-    Ok((Some(model), started))
-}
-
-/// Put `url` in place of the `--model-name` value, in either spelling.
-fn set_model_name(args: &mut [String], url: &str) {
-    let mut next_is_value = false;
-    for arg in args.iter_mut() {
-        if next_is_value {
-            *arg = url.to_string();
-            return;
-        }
-        if arg == "--model-name" {
-            next_is_value = true;
-        } else if arg.starts_with("--model-name=") {
-            *arg = format!("--model-name={url}");
-            return;
-        }
-    }
-}
-
-/// Pull `reference` before the run when [`plan::pulls_first`] says so.
-///
-/// A failed pull is a warning, not an error: the image this machine has may
-/// still run, and if there is none, `docker run` says so itself.
-pub(crate) fn pull_moving_tag(ctx: &Ctx, asked: Option<&str>, reference: &str) {
-    if !plan::pulls_first(asked, ctx.registry.offline) {
-        return;
-    }
-    output::notice(&format!(
-        "pulling {reference}: the tag moves, and the image on this machine can be old"
-    ));
-    if !docker::pull_image(reference) {
-        output::warn(&format!(
-            "could not pull {reference}; the run uses the image on this machine, which can be              old; run `docker pull --platform {} {reference}` to see why",
-            crate::compose::AMD64_PLATFORM
-        ));
-    }
-}
-
 /// The tag to run: `--tag`, else the deployment's own, else the newest
-/// release, else the newest one this docker has.
-/// The tag of the run. Without network, the newest local tag: of the worker
-/// image when the run needs it, and else of either image, since both carry
-/// the same chap at a tag.
+/// release. Without network, the newest local tag: of the worker image when
+/// the run needs it, and else of either image, since both carry the same chap
+/// at a tag.
 pub(crate) fn resolve_tag(
     ctx: &Ctx,
     asked: Option<&str>,
@@ -467,29 +368,6 @@ pub(crate) fn resolve_tag(
     }
 }
 
-/// Whether the model's `MLproject` asks for `docker_env`. `false` when it
-/// cannot be read: chap-core says so itself if it does, so this check only
-/// moves the answer before the run.
-fn runs_in_docker(ctx: &Ctx, kind: &ModelKind, cwd: &Path) -> bool {
-    let text = match kind {
-        ModelKind::Local(dir) => std::fs::read_to_string(cwd.join(dir).join("MLproject")).ok(),
-        ModelKind::GitHub {
-            owner,
-            repo,
-            git_ref,
-        } if !ctx.registry.offline => {
-            let url = format!(
-                "{}/{owner}/{repo}/{}/MLproject",
-                crate::chapcore::raw_base(),
-                git_ref.as_deref().unwrap_or("HEAD")
-            );
-            crate::chapcore::get_raw(&url, ctx.registry.timeout).ok()
-        }
-        _ => None,
-    };
-    text.is_some_and(|text| plan::uses_docker_env(&text))
-}
-
 /// The user and group to run as, so the files chap writes belong to the
 /// person who ran it.
 #[cfg(unix)]
@@ -533,13 +411,7 @@ fn announce(what: &Announce) {
         list_models,
     } = *what;
     let command = args.first().map(String::as_str).unwrap_or("--help");
-    let pull = match docker::image_is_local(reference) {
-        true => String::new(),
-        false => format!(
-            "; the first run pulls it, about {}",
-            plan::approximate_size(image)
-        ),
-    };
+    let pull = size_note(reference, image);
     output::notice(&format!("running `chap {command}` in {reference}{pull}"));
     if plan::is_help(args) {
         return;

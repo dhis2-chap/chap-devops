@@ -22,7 +22,8 @@ const HEADER: &str = "\
 # Command reference
 
 Generated from the `--help` texts by `make docs-reference`; edit
-`src/cli.rs` and run that target rather than editing this file.
+`src/cli.rs` and `src/cli/*.rs`, and run that target rather than editing this
+file.
 
 Every command accepts the options listed under [chap-devops](#chap-devops), `--json`
 included. The registry options (`--registry-url`, `--offline`, `--cache-dir`)

@@ -2,7 +2,7 @@ name: e2e
 run-name: ${{ github.workflow }} ${{ github.ref_name }} (${{ github.event_name }})
 
 # scripts/e2e.sh against real images, one job per chap-core tag. Weekly and on
-# demand, not on every push: each job pulls chap-core, the models, OCS and
+# demand, not on every push: each job pulls chap-core, the models, OGS and
 # DHIS2, and waits out DHIS2's first start.
 on:
   schedule:

@@ -3,7 +3,7 @@
 chap-core and its models on a server, used by an existing DHIS2 instance.
 
 ```sh
-chap-devops init mychap --models chapkit_simple_multistep_model --api-token
+chap-devops init mychap --models chapkit_simple_multistep_model --api-token --host 0.0.0.0
 cd mychap
 chap-devops up                     # returns when the containers start
 chap-devops status                 # run it again until the chap-core line says up
@@ -17,6 +17,10 @@ Replace the two URLs in `chap-devops dhis2 use`:
   reaches it.
 - `https://chap.example.org` is the address of chap-core, as the DHIS2 server
   reaches it. The route points there.
+
+`--host 0.0.0.0` lets other machines connect. Leave it out if a reverse proxy on
+this machine serves the `--chap-url` address: then only the proxy has to reach
+chap-core. See [Who can connect](../ports.md#who-can-connect).
 
 `--api-token` protects chap-core's API from the start. `dhis2 use` records the
 external DHIS2 and the address it reaches chap-core at. `connect` then creates
@@ -90,7 +94,8 @@ If `connect` warns `nothing answered through it`, read the rest of the
 warning:
 
 - If it says `chap-core answers at`, chap-core is up, but the DHIS2 server may
-  not reach the `--chap-url` address. Set the correct address with
+  not reach the `--chap-url` address. Check `CHAP_BIND_ADDRESS` in `.env`
+  ([Who can connect](../ports.md#who-can-connect)), or set the correct address with
   `chap-devops dhis2 use --chap-url URL`. Then run `chap-devops dhis2 connect` again.
 - If it says `` run `chap-devops status` ``, chap-core did not answer on this
   machine. Run `chap-devops status`.
@@ -99,7 +104,7 @@ See [The route is there but nothing answers through
 it](../troubleshooting.md#the-route-is-there-but-nothing-answers-through-it).
 
 Until `connect` gets an answer from chap-core through the route, `chap-devops up`
-ends with this line:
+prints this line:
 
 ```text
 chap-devops has not connected this DHIS2 to Chap; run `chap-devops dhis2 connect` once DHIS2 answers
@@ -117,7 +122,9 @@ installed for this.
 - A DHIS2 on another server needs the name or IP address of this machine.
 - `localhost` works only for a DHIS2 that runs directly on this machine.
   `chap-devops dhis2 use` warns about it.
-- A DHIS2 in Docker on this machine uses `http://host.docker.internal:8700`.
+- A DHIS2 in Docker on this machine uses `http://host.docker.internal:8700`. On
+  Linux, first give its service `extra_hosts: ["host.docker.internal:host-gateway"]`
+  in its own compose file. A DHIS2 that chap-devops starts has that line.
 
 chap-devops serves chap-core over http on port 8700. An `https://` address needs a
 reverse proxy in front of it. If you use `http://SERVER:8700`, the DHIS2 admin

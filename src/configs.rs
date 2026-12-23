@@ -1,5 +1,5 @@
 //! chap-core's configured models of the models this deployment runs:
-//! `chap-devops models configs`, the configurations page of `chap-devops ui`, and the
+//! `chap-devops models configs`, the configurations page of the terminal UI, and the
 //! step other commands run ([`sync`]).
 //!
 //! A configured model is a model template with a name, values for its user

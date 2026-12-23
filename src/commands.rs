@@ -21,6 +21,7 @@ pub mod init;
 pub mod jobs;
 pub mod manual_models;
 pub mod models;
+pub mod models_dev;
 pub mod models_new;
 pub mod modeltest;
 pub mod open;
@@ -139,6 +140,15 @@ impl Ctx {
         &self,
     ) -> crate::error::Result<(crate::project::Project, crate::project::StateLock)> {
         let (project, lock) = crate::project::Project::find_locked(&self.project_dir)?;
+        self.trace_project(&project);
+        Ok((project, lock))
+    }
+
+    /// [`Ctx::project_mut`] for the command that puts a lost state file back.
+    pub fn project_to_restore(
+        &self,
+    ) -> crate::error::Result<(crate::project::Project, crate::project::StateLock)> {
+        let (project, lock) = crate::project::Project::find_locked_to_restore(&self.project_dir)?;
         self.trace_project(&project);
         Ok((project, lock))
     }

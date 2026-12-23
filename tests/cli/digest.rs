@@ -78,6 +78,30 @@ fn a_listed_digest_is_pinned_with_the_tag() {
         )));
 }
 
+/// The reference `models info` prints, tag and digest, names the version it
+/// came from, so `models add` enables that version.
+#[test]
+fn the_printed_reference_enables_the_version_it_came_from() {
+    let (sandbox, dir, port) = added_sandbox(
+        Hub::new()
+            .publishing(MARKETPLACE_TAG)
+            .listing_digest(&digest()),
+    );
+    sandbox
+        .online(port)
+        .args(["models", "add", "--yes"])
+        .arg(format!(
+            "ghcr.io/chap-models/chapkit_ewars_model:{MARKETPLACE_TAG}@{}",
+            digest()
+        ))
+        .assert()
+        .success();
+    let model = &state(&dir)["models"]["chapkit_ewars_model"];
+    assert_eq!(model["version"], "1.0.0");
+    assert_eq!(model["image_tag"], MARKETPLACE_TAG);
+    assert_eq!(model["image_digest"], digest().as_str());
+}
+
 /// A digest that is not `sha256:<64 hex>` stops the enable and names the
 /// version, so nothing is pinned to a reference docker cannot pull.
 #[test]

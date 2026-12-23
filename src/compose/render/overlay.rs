@@ -52,9 +52,8 @@ pub fn render_overlay(spec: &OverlaySpec) -> String {
             container_port => container_port(spec),
             host_port => spec.host_port,
             bind => match spec.bind {
-                Some(std::net::IpAddr::V4(addr)) => format!("{addr}:"),
-                Some(std::net::IpAddr::V6(addr)) => format!("[{addr}]:"),
-                None => String::new(),
+                Some(address) => format!("{}:", crate::dotenv::address(address)),
+                None => super::bind_prefix(),
             },
             external => external.is_some(),
             register_url => external.map(|e| e.register_url.as_str()),
@@ -80,15 +79,12 @@ pub fn render_overlay(spec: &OverlaySpec) -> String {
 
 /// The port the model listens on inside its container.
 ///
-/// 8000, except for a model registered with a chap-core elsewhere whose image
-/// reads `PORT`: that model listens on its host port.
-///
-/// Before servicekit registers, it checks that the app answers inside the
-/// container. servicekit 2 checks only `SERVICEKIT_PORT`, the host port, so
-/// its app has to listen there, and it is told through `PORT`. servicekit 3
-/// also checks 8000, so an image that fixes `--port 8000` (every marketplace
-/// model but one) stays on 8000, with its host port mapped to it: `PORT`
-/// would not move it, and a mapping to the host port would reach nothing.
+/// 8000, except for a model registered with a chap-core elsewhere whose
+/// image command names no port, so that the app reads `PORT` (the Simple
+/// Multistep model): that model listens on its host port, which is mapped on
+/// both sides. An image that fixes `--port 8000` stays on 8000, with its host
+/// port mapped to it: `PORT` would not move it, and a mapping to the host
+/// port would reach nothing.
 fn container_port(spec: &OverlaySpec) -> u16 {
     match (&spec.external_chap_core, spec.host_port) {
         (Some(_), Some(port)) if spec.reads_port => port,

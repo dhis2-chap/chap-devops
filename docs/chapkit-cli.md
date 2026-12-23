@@ -22,15 +22,17 @@ chapkit is a dependency of chap-core, so the chap-core image has the chapkit
 CLI. chap-devops runs it in that image, and there is no other image to pin or to
 update. The chap-core image v2.4.0 has chapkit 2.1.0. From v2.5.0 it has
 chapkit 2.4.0, which adds `chapkit mlproject export` and writes the full
-MLproject contract with `migrate`; v2.5.1 has chapkit 2.4.1, and v2.6.0 has
-chapkit 2.5.0. In a deployment on an older tag, add `--tag v2.5.1` for these.
+MLproject contract with `migrate`; v2.5.1 has chapkit 2.4.1, and v2.6.0 to
+v2.9.0 have chapkit 2.5.0. In a deployment on an older tag, add `--tag v2.5.1` for these.
 
 The version follows the rules of `chap-devops chap`: in a deployment, the
 deployment's chap-core tag; outside a deployment, the newest chap-core
 release; `--tag TAG` overrides both, and a moving tag that `--tag` names is
-pulled first. See
-[Which version](./chap-cli.md#which-version). The image is amd64 only, so on
-an arm64 machine, such as a Mac with Apple silicon, it runs under emulation.
+pulled first. An image that this machine does not have is pulled before the
+run, as for `chap-devops chap`, and with `--offline` chap-devops stops instead.
+See [Which version](./chap-cli.md#which-version). chap-devops runs the amd64
+image, so on an arm64 machine, such as a Mac with Apple silicon, it runs under
+emulation.
 
 `chapkit mlproject run` is the exception: it runs in a chapkit `-cli` image.
 See [Serve an MLproject model](#serve-an-mlproject-model).
@@ -41,6 +43,13 @@ chap-devops mounts the current directory in the container at the same path, and 
 container runs as your user. So the paths in the arguments mean the same in
 the container, and the files that chapkit writes are yours. A path outside the
 current directory is mounted too. See [Your files](./chap-cli.md#your-files).
+
+In the container, `localhost` is the container itself. So chap-devops refuses a
+`--url` on `localhost`, and names the URL that works:
+
+```sh
+chap-devops chapkit artifact list --url http://host.docker.internal:5001
+```
 
 ## Migrate an MLproject model
 
@@ -156,7 +165,8 @@ Without `--image`, the train command in `MLproject` selects the image: a
 `r-tidyverse`. A model that needs INLA, or packages that no `-cli` image has,
 needs `--image`. An image of your own must have chapkit 2.4.0 or later, such
 as an image built `FROM` a `-cli` image. chap-devops pulls the image if this docker
-does not have it.
+does not have it. It does not look for a newer `:latest` image: `docker pull IMAGE`
+gets one, and `r-inla` also needs `--platform linux/amd64`.
 
 chap-devops mounts the model directory at `/work` and publishes the service on the
 first free port from 5001 (in a deployment, from its port range). It prints
@@ -181,7 +191,7 @@ changes and raise `version` in `MLproject` first.
 
 The options of `chapkit mlproject run` after `DIR` go to chapkit unchanged,
 such as `--config-format flat` or `--log-level debug`. A relative `--database`
-path is in the model directory. chap-devops sets `--host` and `--port` itself.
+path is in the model directory, and the file belongs to your user. chap-devops sets `--host` and `--port` itself.
 
 In a deployment that runs chap-core, the service joins the deployment network
 and registers with chap-core while it runs, with the registration key from

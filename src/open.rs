@@ -85,6 +85,17 @@ pub fn resolve(component: Component, components: &Components, api_base: &str) ->
             proxied: true,
         };
     }
+    // The same for a chap-core that `chap-devops components enable chap-core
+    // --url` or `init --chap-core-url` recorded.
+    if component == Component::ChapCore
+        && let Some(external) = &components.chap_core_external
+    {
+        return Openable::Url {
+            url: format!("{}{API_DOCS_PATH}", external.url.trim_end_matches('/')),
+            what: CHAP_CORE_PAGE,
+            proxied: true,
+        };
+    }
     if !components.is_enabled(component) {
         return Openable::Off;
     }
@@ -116,7 +127,7 @@ pub fn resolve(component: Component, components: &Components, api_base: &str) ->
         // second copy of it here to open.
         Component::Dhis2 => match components.port_of(Component::Dhis2) {
             Some(port) => Openable::Url {
-                url: format!("http://localhost:{port}"),
+                url: components.host_url(port),
                 what: DHIS2_PAGE,
                 proxied: false,
             },

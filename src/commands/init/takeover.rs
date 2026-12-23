@@ -42,6 +42,23 @@ pub(super) fn start_adoption(
         ));
     }
     let old = resolve_dir(old)?;
+    if crate::ports::real_path(&old) == crate::ports::real_path(dir) {
+        return Err(anyhow::anyhow!(
+            "{old} is the directory of the old deployment, and --adopt does not write there; \
+             run `chap-devops init NEW --adopt {old}` with a new directory for NEW",
+            old = old.display()
+        ));
+    }
+    // The takeover writes the old database password into the new `.env`. A
+    // file that is there already is kept, and has another one.
+    let env = dir.join(crate::project::ENV_FILE);
+    if env.exists() {
+        return Err(anyhow::anyhow!(
+            "{} is there already, and --adopt must write that file with the database password \
+             of the old deployment; move it away, or give a new directory",
+            env.display()
+        ));
+    }
     let mut adoption = adopt::read(&old, registry, &ctx.registry.url)?;
     adopt::check(&mut adoption, &adopt::Docker::real())?;
     Ok(adoption)
@@ -83,6 +100,9 @@ pub(super) fn finish_adoption(
         }
     }
     adopt::copy_model_data(adoption, project, &mut lines);
+    // The old directory uses the same database volume. Without this record,
+    // `cleanup` takes that volume for a leftover when the new one is deleted.
+    crate::known::record_other(&adoption.project, &adoption.dir);
     lines
 }
 

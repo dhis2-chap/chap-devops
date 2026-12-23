@@ -501,6 +501,67 @@ fn ctrl_c_in_the_foreground_stops_the_model_and_keeps_its_data() {
         .stdout(predicates::str::contains("chapkit_ewars_model").not());
 }
 
+/// A command that a line names must reach the group the model ran in: `run`
+/// without `--group` would start the model in the group `default`, with a new
+/// data volume.
+#[test]
+fn the_foreground_names_the_group_in_the_commands_it_gives() {
+    let sandbox = Sandbox::new();
+    let (_temp, bin, _log) = docker_pressing_ctrl_c_at("logs");
+    let run = |bin: &Path, code: i32| {
+        let args = [
+            "run",
+            "chapkit_ewars_model",
+            "--no-wait",
+            "--attach",
+            "--group",
+            "demo",
+        ];
+        chap_with_docker(&sandbox, sandbox.home.path(), bin, &args)
+            .assert()
+            .code(code)
+    };
+    run(&bin, 0).stderr(predicates::str::contains(
+        "`chap-devops run chapkit_ewars_model --group demo` starts it again with it",
+    ));
+
+    // The log command needs the directory of the group.
+    let (_temp, bin) = docker_script("*' logs '*) exit 1;;");
+    let dir = data(&sandbox).join("run").join("demo");
+    run(&bin, 1)
+        .stderr(predicates::str::contains(format!(
+            "`chap-devops -C {} logs chapkit-ewars-model` shows its log",
+            dir.display()
+        )))
+        .stderr(predicates::str::contains(
+            "`chap-devops stop chapkit_ewars_model --group demo` stops it",
+        ));
+}
+
+/// `--json` prints one document and returns, so it cannot follow a log.
+#[test]
+fn attach_and_json_are_refused_together() {
+    let sandbox = Sandbox::new();
+    let (_temp, bin) = docker_running_services(&["chapkit-ewars-model"]);
+    // The global option can stand before the subcommand and after it.
+    for args in [
+        ["--json", "run", "chapkit_ewars_model", "--attach", "--rm"],
+        ["run", "chapkit_ewars_model", "--attach", "--rm", "--json"],
+    ] {
+        let mut run = chap_with_docker(&sandbox, sandbox.home.path(), &bin, &args);
+        let doc = json_of(&mut run);
+        assert_eq!(doc["ok"], false, "{doc}");
+        assert!(
+            doc["error"]
+                .as_str()
+                .is_some_and(|error| error.contains("leave one of them out")),
+            "{doc}"
+        );
+        run.assert().code(2);
+    }
+    assert!(!data(&sandbox).join("run").exists(), "nothing was started");
+}
+
 /// `--rm` cleans up as `chap-devops stop --purge` does: the group the model leaves
 /// empty goes too, with its network and its directory.
 #[test]
@@ -672,7 +733,7 @@ fn a_log_follow_that_fails_leaves_the_model_running() {
         &["run", "chapkit_ewars_model", "--no-wait", "--attach"],
     )
     .assert()
-    .success()
+    .code(1)
     .stderr(predicates::str::contains(
         "following the log of chapkit-ewars-model failed (exit 1)",
     ))
@@ -680,4 +741,24 @@ fn a_log_follow_that_fails_leaves_the_model_running() {
     let calls = std::fs::read_to_string(&log).unwrap();
     assert!(!calls.contains(" stop "), "{calls}");
     assert!(!calls.contains(" down"), "{calls}");
+}
+
+/// `--offline`, which every command of the sandbox has, also holds for docker:
+/// compose does not pull the image.
+#[test]
+fn run_offline_pulls_no_image() {
+    let sandbox = Sandbox::new();
+    let log = sandbox.home.path().join("calls.log");
+    let (_fake, bin) = docker_script(&format!(
+        "*' up '*) echo \"$*\" >>{}; exit 0;;\n\
+         *' ps '*) echo '{{\"Service\":\"chapkit-ewars-model\",\"State\":\"running\"}}'; exit 0;;",
+        log.display()
+    ));
+    let run = ["run", "chapkit_ewars_model", "--no-wait"];
+    run_json(&sandbox, sandbox.home.path(), &bin, &run);
+    assert!(
+        read(&log).contains("--pull never chapkit-ewars-model"),
+        "{}",
+        read(&log)
+    );
 }

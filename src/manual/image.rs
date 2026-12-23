@@ -133,15 +133,16 @@ pub(crate) fn image_data_dir(
 
 /// The `user:` the overlay runs the service as, and where that came from.
 ///
-/// The flag wins. After that comes whatever the image declares, which is only
-/// usable if it can be turned into numbers: the overlay's init container
-/// chowns the data volume from busybox, which resolves no account name of its
-/// own. A name busybox and this CLI both know nothing about is what the
+/// The flag wins. After that comes whatever the image declares: `None` is an
+/// image nobody could read, which gets the chapkit default, and an empty
+/// `User` is an image that runs as root. A name is only usable if it can be
+/// turned into numbers: the overlay's init container chowns the data volume
+/// from busybox, which resolves no account name of its own. A name busybox and this CLI both know nothing about is what the
 /// docker probe is for - `id -u` inside the image itself - and if that cannot
 /// run either, the name is kept and the caller is told to pass `--user`.
 pub fn resolve_user(
     flag: Option<&str>,
-    declared: &str,
+    declared: Option<&str>,
     reference: &str,
     endpoints: &Endpoints,
     notes: &mut Vec<String>,
@@ -161,7 +162,7 @@ pub fn resolve_user(
 /// be tested without a daemon.
 pub fn resolve_user_with(
     flag: Option<&str>,
-    declared: &str,
+    declared: Option<&str>,
     reference: &str,
     endpoints: &Endpoints,
     notes: &mut Vec<String>,
@@ -171,10 +172,11 @@ pub fn resolve_user_with(
     if let Some(user) = flag.map(str::trim).filter(|u| !u.is_empty()) {
         return (user.to_string(), Origin::Flag);
     }
-    let declared = declared.trim();
-    if declared.is_empty() {
-        return (overrides::DEFAULT_USER.to_string(), Origin::Default);
-    }
+    let declared = match declared.map(str::trim) {
+        None => return (overrides::DEFAULT_USER.to_string(), Origin::Default),
+        Some("") => "root",
+        Some(user) => user,
+    };
     // Checked before the probe too: the name goes into its `sh -c`.
     if crate::compose::apply::check_user(declared).is_err() {
         notes.push(format!(
@@ -187,6 +189,9 @@ pub fn resolve_user_with(
     // Numeric already, or one of the account names the chapkit images create:
     // either way the init container can chown to it.
     if overrides::numeric_user(declared).is_some() {
+        return (declared.to_string(), Origin::Image);
+    }
+    if !endpoints.pull {
         return (declared.to_string(), Origin::Image);
     }
     if endpoints.docker_probe {

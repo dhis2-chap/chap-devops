@@ -9,6 +9,14 @@ pub const STARTER_HIDDEN_HINT: &str = "press t to show starters first";
 /// Footer note shown when `p` is pressed on a row that is not enabled.
 pub const PUBLISH_NEEDS_ENABLED_HINT: &str = "enable the model first (space), then press p";
 
+/// Footer note shown when a session without chap-core takes the host port off
+/// a model, as `chap-devops models unexpose` refuses it.
+pub const PORT_IS_THE_ONLY_WAY_IN: &str =
+    "without chap-core, only its host port reaches the model; press p to change it";
+
+/// Footer note shown when `s` is pressed with nothing to save.
+pub const NOTHING_TO_SAVE_HINT: &str = "there is nothing to save";
+
 /// Footer note shown when `u` is pressed with nothing to discard.
 pub const NOTHING_TO_DISCARD_HINT: &str = "there is nothing to discard";
 

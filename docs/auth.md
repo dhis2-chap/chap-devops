@@ -21,7 +21,8 @@ Three paths stay open, because they are not credentials-bearing calls: `/health`
 and `/health/ready`, which the container healthcheck calls with no headers at
 all, and `/system/info`, which is how a client discovers that a token is
 required in the first place. Everything else needs the token, `/v2/services`
-and `/docs` included.
+included. From chap-core v2.4.0, the API reference (`/docs`, `/redoc` and
+`/openapi.json`) is open too, because it describes open-source code.
 
 The token is the one thing a client has to carry. For DHIS2 that is the `chap`
 route rather than the Modeling App: the app calls DHIS2, DHIS2 proxies the
@@ -54,15 +55,10 @@ same file chap-core reads its own copy from. The two ends cannot disagree.
 `chap-devops sync` writes that line when `.chap-devops/project.yaml` says the deployment has
 a key, and comments it out again when it has none.
 
-chap-core needs the same value, and upstream's `compose.ghcr.yml` passes only
-`CHAP_API_TOKEN` into the `chap` service - so the key never reached the
-container and the API answered every registration with
-
-```text
-{"detail": "Missing or invalid API token"}
-```
-
-`compose.chap-devops.yml` is where `chap-devops` puts that right:
+chap-core needs the same value. Up to chap-core v2.8.0, upstream's
+`compose.ghcr.yml` passes only `CHAP_API_TOKEN` into the `chap` service. Without
+the key, the API answers every registration with a 401. So
+`compose.chap-devops.yml` passes the key too:
 
 ```yaml
 services:
@@ -121,7 +117,7 @@ without a space before it (`val#ue`) is part of the value.
 | `chap-devops auth show [--reveal]` | Whether each secret is set, and the token only with `--reveal`; plus whether each OGS data source is set, never its value. |
 | `chap-devops auth enable [--token VALUE]` | Write both secrets, record them, re-render the overlays. |
 | `chap-devops auth disable` | Comment both lines out, keeping their values, and re-render. |
-| `chap-devops auth rotate` | Replace both secrets with new ones. |
+| `chap-devops auth rotate` | Replace both secrets with new ones. When authentication is off, this turns it on. |
 | `chap-devops auth token` | Print the token alone on stdout, for a script; exit 1 when authentication is off. |
 
 `chap-devops auth show` reads both ends: `.chap-devops/project.yaml` for what the
@@ -140,12 +136,16 @@ OGS data sources
   CDSE_S3_SECRET_KEY  unset
 ```
 
-Those five are read and never written: they are accounts with Copernicus and
+Those four are read and never written: they are accounts with Copernicus and
 Earth Data Hub rather than this deployment's own secrets, so `enable`, `disable`
 and `rotate` do not touch them, and their values stay hidden even under `--reveal` -
 there is nothing to paste into a client, only the question of whether a dataset
 will ingest. `--json` carries them under `ogs_data_sources`. See
 [Components](./components.md#data-source-credentials).
+
+Only chap-core reads the two secrets. In a deployment without a chap-core,
+`enable` and `rotate` refuse and name `chap-devops components enable chap-core`:
+the token does not protect OGS or DHIS2.
 
 `enable`, `disable` and `rotate` only ever write those two `.env` lines. The database password, the
 image pins, the comments and the blank lines come out byte for byte as they
@@ -219,7 +219,7 @@ chap-devops status
 ```
 
 ```text
-chap-core   up   http://localhost:8700   v2.3.1   auth: on
+chap-core   up   http://localhost:8700   2.3.1   auth: on
 ```
 
 

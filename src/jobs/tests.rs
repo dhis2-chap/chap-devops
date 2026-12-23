@@ -19,8 +19,7 @@ fn job(id: &str, status: &str, started: i64, ran_for: Option<i64>) -> Job {
         status: status.to_string(),
         start_time: Some(at(started)),
         end_time: ran_for.map(|d| at(started + d)),
-        result: None,
-        prediction_setup_id: None,
+        ..Job::default()
     }
 }
 
@@ -47,7 +46,7 @@ fn the_wire_description_parses_with_its_snake_case_names() {
                 "end_time":null,"result":null,"queue":"celery"}"#,
     )
     .expect("unknown fields are chap-core's to add");
-    assert_eq!(sparse.started_at(), None);
+    assert_eq!(sparse.queued_at(), None);
     assert_eq!(sparse.duration(), None);
 }
 
@@ -70,7 +69,7 @@ fn the_newest_job_is_first_and_a_running_one_leads_its_second() {
         job("bbbbbbbb-2", "STARTED", -60, None),
         job("dddddddd-4", "PENDING", 0, None),
     ];
-    // The queued job has no start time at all.
+    // A job without a time.
     jobs[3].start_time = None;
     let sorted: Vec<&str> = order(&jobs).iter().map(|i| jobs[*i].id.as_str()).collect();
     assert_eq!(
@@ -121,17 +120,23 @@ fn a_row_holds_the_six_columns_in_the_headers_order() {
 }
 
 #[test]
-fn a_running_job_has_no_duration_and_a_queued_one_has_no_start() {
+fn a_job_that_has_not_ended_shows_when_it_was_queued_and_no_duration() {
     let mut running = job("aaaaaaaa-1", "STARTED", -45, None);
     running.name = String::new();
     let mut queued = job("bbbbbbbb-2", "PENDING", 0, None);
-    queued.start_time = None;
-    let rows = rows(&[running, queued], NOW);
+    let mut unknown = queued.clone();
+    unknown.start_time = None;
+    queued.start_time = Some(at(-5));
+    // chap-core sets `start_time` when it queues a job, so no cell can say
+    // that a job started.
+    assert_eq!(HEADERS[4], "QUEUED");
+    let rows = rows(&[running, queued, unknown], NOW);
     assert_eq!(rows[0][2], "-", "an empty name is a dash, not a blank");
     assert_eq!(rows[0][4], "45s ago");
     assert_eq!(rows[0][5], "-");
-    assert_eq!(rows[1][4], "queued");
+    assert_eq!(rows[1][4], "5s ago");
     assert_eq!(rows[1][5], "-");
+    assert_eq!(rows[2][4], "-");
 }
 
 #[test]

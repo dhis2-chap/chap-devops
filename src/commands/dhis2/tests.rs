@@ -456,11 +456,34 @@ fn the_analytics_lines_tell_a_started_run_from_a_finished_one() {
         seconds: 0,
         message: String::new(),
         last_success: String::new(),
+        unrecorded: false,
+        warning: None,
     };
     let text = lines(|l| analytics_lines(&running, l));
     assert!(
         text.contains("started the analytics run (job abc)"),
         "{text}"
+    );
+    // DHIS2 does not always say which job it started.
+    let unnamed = AnalyticsReport {
+        job: String::new(),
+        ..running.clone()
+    };
+    assert_eq!(
+        lines(|l| analytics_lines(&unnamed, l)),
+        "started the analytics run\n"
+    );
+    // A run that ended with no new success did not finish.
+    let ended = AnalyticsReport {
+        unrecorded: true,
+        warning: Some("DHIS2 recorded no new analytics success".to_string()),
+        seconds: 12,
+        ..running.clone()
+    };
+    assert_eq!(
+        lines(|l| analytics_lines(&ended, l)),
+        "the analytics run ended after 12 seconds (job abc)\n\
+         warning: DHIS2 recorded no new analytics success\n"
     );
 
     let adopted = AnalyticsReport {
@@ -591,10 +614,7 @@ fn the_analytics_row_says_what_the_timestamp_is_worth() {
     // The row is on the clock of this machine, whatever its zone is.
     let when = &crate::output::local_date_time(1_781_596_260);
     let inherited = analytics_cell(dhis2::AnalyticsEvidence::Unconfirmed, recorded, &out());
-    assert_eq!(
-        inherited,
-        format!("{when} (unconfirmed on a seeded database)")
-    );
+    assert_eq!(inherited, format!("{when} (unconfirmed)"));
 
     let here = analytics_cell(dhis2::AnalyticsEvidence::RanHere, recorded, &out());
     assert_eq!(here, format!("{when} (a run finished on this deployment)"));
@@ -769,6 +789,18 @@ fn a_loopback_chap_url_is_judged_by_where_dhis2_runs() {
         loopback_note("http://localhost:8080", "http://host.docker.internal:8700"),
         None
     );
+
+    // An IPv6 address has colons of its own.
+    assert!(loopback_note("https://dhis2.example.org", "http://[::1]:8700").is_some());
+    let here = loopback_note("http://[::1]:8080", "http://[::1]:8700").unwrap();
+    assert!(
+        here.contains("`http://host.docker.internal:8700`"),
+        "{here}"
+    );
+    assert_eq!(
+        loopback_note("http://localhost:8080", "http://[2001:db8::1]:8700"),
+        None
+    );
 }
 
 /// Plain http to another machine sends the credentials in the clear, so it is
@@ -795,7 +827,7 @@ fn a_failed_analytics_run_says_the_cause_and_not_the_statement() {
          is out of range for type double precision",
         "9".repeat(2081)
     );
-    let text = failure_message(&reason, "41 seconds");
+    let text = failure_message(&reason, "41 seconds", false);
     assert_eq!(
         text,
         "the analytics run failed after 41 seconds: \"999999999999... (2081 digits)\" is out \
@@ -805,12 +837,46 @@ fn a_failed_analytics_run_says_the_cause_and_not_the_statement() {
     assert!(!text.contains("insert into"), "{text}");
     assert!(!text.contains("4 to 5 GB"), "{text}");
 
-    let memory = failure_message("java.lang.OutOfMemoryError: Java heap space", "3 minutes");
+    let heap = "java.lang.OutOfMemoryError: Java heap space";
+    let memory = failure_message(heap, "3 minutes", false);
     assert!(memory.contains("4 to 5 GB"), "{memory}");
-    let other = failure_message("table is locked by job abc", "2 seconds");
+    assert!(
+        memory.contains("`DHIS2_JAVA_TOOL_OPTIONS` in `.env`"),
+        "{memory}"
+    );
+    let other = failure_message("table is locked by job abc", "2 seconds", false);
     assert!(
         other.ends_with("`chap-devops logs dhis2` has the rest"),
         "{other}"
+    );
+
+    // This deployment has neither the container nor the setting of an
+    // external DHIS2.
+    let memory = failure_message(heap, "3 minutes", true);
+    assert!(memory.contains("the Java heap of that DHIS2"), "{memory}");
+    let other = failure_message("table is locked by job abc", "2 seconds", true);
+    assert!(
+        other.ends_with("the log of that DHIS2 has the rest"),
+        "{other}"
+    );
+    for text in [memory, other] {
+        assert!(!text.contains("logs dhis2"), "{text}");
+        assert!(!text.contains(".env"), "{text}");
+    }
+}
+
+#[test]
+fn skipped_analytics_steps_are_counted_and_the_last_one_is_named() {
+    use super::analytics::skipped_message;
+    assert_eq!(
+        skipped_message(1, "could not create index in_x", false),
+        "DHIS2 skipped 1 step that failed: could not create index in_x; \
+         `chap-devops logs dhis2` has the rest"
+    );
+    let two = skipped_message(2, "SQL [create index ...]; ERROR: no space", true);
+    assert!(
+        two.starts_with("DHIS2 skipped 2 steps that failed, the last: no space; the log of"),
+        "{two}"
     );
 }
 
@@ -971,4 +1037,27 @@ fn a_url_with_a_login_in_it_is_refused() {
     );
     // An `@` in the path is not a login.
     assert!(external_url("https://dhis2.example.org/a@b").is_ok());
+}
+
+/// A DHIS2 elsewhere cannot reach a chap-core that is published for this
+/// machine only, except through a proxy here.
+#[test]
+fn an_address_on_the_network_is_noted_when_chap_core_is_closed() {
+    use super::use_external::closed_note;
+    let bind = |text: &str| Some(text.parse().unwrap());
+    let note = closed_note("https://chap.example.org", bind("127.0.0.1")).unwrap();
+    assert!(
+        note.contains("`CHAP_BIND_ADDRESS=0.0.0.0` in `.env`"),
+        "{note}"
+    );
+    assert_eq!(
+        closed_note("https://chap.example.org", bind("0.0.0.0")),
+        None
+    );
+    assert_eq!(closed_note("https://chap.example.org", None), None);
+    // [`loopback_note`] has the words for this one.
+    assert_eq!(
+        closed_note("http://localhost:8700", bind("127.0.0.1")),
+        None
+    );
 }

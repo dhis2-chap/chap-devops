@@ -51,6 +51,53 @@ pub fn non_empty(body: &str, key: &str) -> Option<String> {
     value(body, key).filter(|value| !value.is_empty())
 }
 
+/// The address of `CHAP_BIND_ADDRESS`, `None` when it is not set or no
+/// address. Compose needs an IPv6 address in brackets.
+pub fn bind_address(body: &str) -> Option<std::net::IpAddr> {
+    non_empty(body, crate::project::BIND_ADDRESS_ENV_VAR)?
+        .trim_matches(['[', ']'])
+        .parse()
+        .ok()
+}
+
+/// An address as a `.env` line, a compose port and a URL write it.
+pub fn address(address: std::net::IpAddr) -> String {
+    match address {
+        std::net::IpAddr::V4(v4) => v4.to_string(),
+        std::net::IpAddr::V6(v6) => format!("[{v6}]"),
+    }
+}
+
+/// The host port `key` sets, or `None` when its value is not one.
+///
+/// Port 0 means "any free port" to the kernel and nothing at all to compose,
+/// so it is not a port here either.
+pub fn port(body: &str, key: &str) -> Option<u16> {
+    non_empty(body, key)?
+        .parse::<u16>()
+        .ok()
+        .filter(|port| *port != 0)
+}
+
+/// Every variable the active lines of a `.env` body set to something, in the
+/// order they first appear.
+pub fn keys(body: &str) -> Vec<String> {
+    let mut keys: Vec<String> = Vec::new();
+    for line in body.lines().map(str::trim) {
+        if line.starts_with('#') {
+            continue;
+        }
+        let Some((key, _)) = strip_export(line).split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        if !key.is_empty() && non_empty(body, key).is_some() && !keys.iter().any(|k| k == key) {
+            keys.push(key.to_string());
+        }
+    }
+    keys
+}
+
 /// The value of the last commented `# key=` line that still carries one.
 ///
 /// [`comment_out`] keeps the value behind the `#`, so this is how
@@ -283,7 +330,10 @@ fn is_commented(line: &str, key: &str) -> bool {
 /// database password, which nothing else records - and the API token, the
 /// registration key and the passwords in it are never readable by other
 /// users of the machine.
-pub fn write(path: &std::path::Path, body: &str) -> crate::error::Result<()> {
+pub fn write(
+    path: &std::path::Path,
+    body: &(impl AsRef<[u8]> + ?Sized),
+) -> crate::error::Result<()> {
     use std::io::Write;
     let name = path
         .file_name()
@@ -299,7 +349,7 @@ pub fn write(path: &std::path::Path, body: &str) -> crate::error::Result<()> {
         options.mode(0o600);
     }
     let written = options.open(&tmp).and_then(|mut file| {
-        file.write_all(body.as_bytes())?;
+        file.write_all(body.as_ref())?;
         file.sync_all()
     });
     if let Err(e) = written {
@@ -310,6 +360,30 @@ pub fn write(path: &std::path::Path, body: &str) -> crate::error::Result<()> {
         let _ = std::fs::remove_file(&tmp);
         anyhow::anyhow!("renaming {} to {}: {e}", tmp.display(), path.display())
     })
+}
+
+/// Keep `body`, the `.env` in `dir` that is about to be replaced, and give back
+/// the name of the copy: `base`, then the same name with `-2`, `-3`, ... at the
+/// end. A copy that is there already is never replaced, because it can be the
+/// only place that still has the first `.env`.
+pub fn keep_copy(dir: &std::path::Path, base: &str, body: &[u8]) -> crate::error::Result<String> {
+    let mut n = 1;
+    loop {
+        let name = match n {
+            1 => base.to_string(),
+            n => format!("{base}-{n}"),
+        };
+        let path = dir.join(&name);
+        match std::fs::symlink_metadata(&path) {
+            Ok(_) if std::fs::read(&path).is_ok_and(|kept| kept == body) => return Ok(name),
+            Ok(_) => n += 1,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                write(&path, body)?;
+                return Ok(name);
+            }
+            Err(e) => return Err(anyhow::anyhow!("reading {}: {e}", path.display())),
+        }
+    }
 }
 
 /// Make an existing `.env` readable by its owner only, as [`write`] creates

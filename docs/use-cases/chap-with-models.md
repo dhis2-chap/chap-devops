@@ -14,7 +14,7 @@ It worked when `chap-devops status` shows chap-core `up` and every model
 registered:
 
 ```text
-chap-core   up   http://localhost:8700   2.4.0   auth: off
+chap-core   up   http://localhost:8700   2.9.0   auth: off
 
 MODEL                           STATE                       REACH          LAST PING
 chapkit-simple-multistep-model  registered, not configured  via chap-core  1s ago
@@ -33,7 +33,7 @@ chapkit-simple-multistep-model    pass    5s   1 training, 1 prediction
 ```
 
 `registered, not configured` is the normal state after a plain `chap-devops up`.
-chap-core v2.4.0 makes no configured model when a model registers, and the
+chap-core v2.4.0 and later makes no configured model when a model registers, and the
 model level of `chap-devops models test` does not need one. A backtest and the
 Modeling App need one. The [backtest](#test-through-chap-core) below creates
 them, and so do `chap-devops models configs sync` and `chap-devops up --wait`. After that,
@@ -45,8 +45,8 @@ register with chap-core over the compose network and publish no host port.
 You reach them through chap-core at
 `http://localhost:8700/v2/services/<service_id>/run/`.
 
-To change the models later, use `chap-devops ui`, or `chap-devops models enable ID` and
-`chap-devops models disable ID`. `disable` stops the model at once. After `enable`,
+To change the models later, use the terminal UI (`chap-devops models`), or
+`chap-devops models enable ID` and `chap-devops models disable ID`. `disable` stops the model at once. After `enable`,
 run `chap-devops up` to start the model.
 
 ## Every model in the marketplace
@@ -68,9 +68,9 @@ chap-devops status                 # again, until every model is registered
 chap-devops models test --all      # make each model train and predict once
 ```
 
-The model images are large: four images of 1 to 7 GB each, all linux/amd64
-only. `chap-devops init` already pulls one of them to read its user, and says
-``asking ghcr.io/chap-models/chapkit_ghr_model:sha-dfb2e3f what uid `app` is (this pulls the image)``.
+The model images are large: seven images of 2 to 5 GB each. `chap-devops init`
+already pulls two of them to read their user, and says
+``asking ghcr.io/chap-models/chapkit_ghr_model:sha-bb661b0 what uid `app` is (this pulls the image)``.
 The first `chap-devops up` pulls the others, which can take many minutes.
 
 `chap-devops up` returns before the models register. Right after it, `chap-devops status`
@@ -82,29 +82,36 @@ auto-arima-chapkit                running, not registered  via chap-core  -
 ...
 chapkit-simple-multistep-model    running, not registered  via chap-core  -
 
-4 of 4 models are not registered.
+7 of 7 models are not registered.
 auto-arima-chapkit: started under two minutes ago and registers once it is ready; run `chap-devops status` again in a minute
 ...
 ```
 
 If you see this, wait a minute and run `chap-devops status` again. On an M2 Max,
-all four models registered in less than a minute. It worked when `chap-devops status`
-ends with `all 4 models registered`, followed by one
+all models registered in less than a minute. It worked when `chap-devops status`
+ends with `all 7 models registered` (more when the marketplace has more models), followed by one
 `chap-core has no configured model for it` line for each model, as in the
 first section. `chap-devops models test --all` then says:
 
 ```text
-testing 4 models (model level; add --backtest to go through chap-core)
-auto-arima-chapkit                  pass   10s   1 training, 1 prediction
-chapkit-ghr-model                   pass   24s   1 training, 1 prediction
-chapkit-rwanda-malaria-bym-model    pass   20s   1 training, 1 prediction
-chapkit-simple-multistep-model      pass    6s   1 training, 1 prediction
+testing 7 models (model level; add --backtest to go through chap-core)
+auto-arima-chapkit                  pass   12s   1 training, 1 prediction
+chap-mstl-arima                     pass    9s   1 training, 1 prediction
+chapkit-ghr-model                   pass   36s   1 training, 1 prediction
+chapkit-rwanda-malaria-bym-model    pass   41s   1 training, 1 prediction
+chapkit-simple-multistep-model      pass    4s   1 training, 1 prediction
+chapkit-timestral-tsfm              pass    8s   1 training, 1 prediction
+deep-auto-regressive                FAIL   29s   predict: ValueError: each location's history must have at least context_length=36 periods, got period counts [30]
+  run `chap-devops models test deep_auto_regressive -vv` for the full output, and `chap-devops logs deep-auto-regressive` for the service's own
 
-4 of 4 models pass
+6 of 7 models pass
 ```
 
-On an Apple Silicon Mac the models run under emulation; the four tests above
-took about 60 seconds on an M2 Max.
+`deep_auto_regressive` 0.1.0 can fail this test, as here, when the test data has
+fewer than 36 periods. That is a known fault of the model, not of the deployment.
+
+On an Apple Silicon Mac, a model with an arm64 image runs natively. The others
+run under emulation. The seven tests above took less than three minutes on an M2 Max.
 
 ## Test through chap-core
 
@@ -119,27 +126,32 @@ API call yourself.
 chap-devops models test --all --backtest
 ```
 
-It worked when every model passes with its scores, and the closing lines name
-the configured models it created:
+It worked when every model passes with its scores. When the command created
+configured models, a line `created configured models in chap-core for ...` names
+them. `chap-devops up --wait` creates them too, so this run has no such line:
 
 ```text
-testing 4 models (through chap-core: a dataset, a backtest and its scores)
-auto-arima-chapkit                  pass      18s   crps 3.4  mae 4.9  rmse 5.8
-  configured model: monthly (id 14)
-chapkit-ghr-model                   pass   1m 33s   crps 14.7  mae 21.8  rmse 23.8
-  configured model: monthly_climate (id 15)
-chapkit-rwanda-malaria-bym-model    pass      38s   crps 16.3  mae 21.5  rmse 26.5
-  configured model: monthly (id 16)
-chapkit-simple-multistep-model      pass      13s   crps 3.9  mae 5.3  rmse 6.8
-  configured model: monthly_climate (id 17)
+testing 7 models (through chap-core: a dataset, a backtest and its scores)
+auto-arima-chapkit                  pass      28s   crps 2.7  mae 3.9  rmse 4.8
+  configured model: monthly (id 18)
+chap-mstl-arima                     pass      18s   crps 3.2  mae 4.1  rmse 4.9
+  configured model: monthly (id 19)
+chapkit-ghr-model                   pass   3m 38s   crps 13.2  mae 19.6  rmse 23.7
+  configured model: monthly_climate (id 22)
+chapkit-rwanda-malaria-bym-model    pass   1m 23s   crps 21.5  mae 29.7  rmse 38.4
+  configured model: monthly (id 23)
+chapkit-simple-multistep-model      pass      18s   crps 6.6  mae 8.6  rmse 10.2
+  configured model: monthly_climate (id 24)
+chapkit-timestral-tsfm              pass      28s   crps 4.4  mae 6.2  rmse 7.7
+  configured model: monthly_climate (id 26)
+deep-auto-regressive                pass      38s   crps 15.1  mae 16.7  rmse 20.6
+  configured model: monthly (id 28)
 
-created configured models in chap-core for auto_arima_chapkit (monthly), chapkit_ghr_model (monthly_climate), chapkit_rwanda_malaria_bym_model (monthly), chapkit_simple_multistep_model (monthly_climate, monthly_selfhistory)
-4 of 4 models pass
+7 of 7 models pass
 ```
 
-The four backtests took about three minutes on an M2 Max. The scores are not
-the same from one run to the next. A second run creates no configured models,
-so it has no `created configured models` line. After the first run,
+The seven backtests took about seven minutes on an M2 Max. The scores are not
+the same from one run to the next. After the first run,
 `chap-devops status` shows each model as `registered`.
 
 Next: [Models and the marketplace](../models.md), [Authentication](../auth.md)

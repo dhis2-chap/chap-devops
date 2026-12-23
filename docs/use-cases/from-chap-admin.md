@@ -13,6 +13,7 @@ read and never written, so you can go back to it.
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` in `.env` | The same values in the new `.env`, so the password matches the database. |
 | `CHAP_API_TOKEN` and `SERVICEKIT_REGISTRATION_KEY` | The same token and key. A token without a key gets a new key. |
 | `CHAP_IMAGE_TAG` | The chap-core tag, unless `--chap-tag` names another. |
+| `CHAP_BIND_ADDRESS` in `.env` | The same address. If the old `.env` does not set it, only this machine can connect; `--host 0.0.0.0` lets other machines connect. See [Who can connect](../ports.md#who-can-connect). |
 | Port 8000, where chap-core's compose files publish the API | Port 8000, unless `--api-port` names another. |
 | Each model in `compose.marketplace.yml` | A model of the new deployment, with its data copied (see below). |
 
@@ -81,12 +82,12 @@ deployment. `chap-devops up --wait` configures the models in chap-core, as
 | --- | --- |
 | `chap-admin install ID` | `chap-devops models enable ID`, then `chap-devops up --wait` |
 | `chap-admin install-all` | `chap-devops init DIR --models all` for a new deployment, or `chap-devops models enable ID ...` with the ids of `chap-devops models list` |
-| `chap-admin install NAME --image IMAGE --accept-risk` | `chap-devops models add IMAGE --id NAME`, then `chap-devops up --wait` |
+| `chap-admin install NAME --image IMAGE --accept-risk` | `chap-devops models add IMAGE --id NAME --yes`, then `chap-devops up --wait` |
 | `chap-admin update ID` | `chap-devops models enable ID --channel stable`, then `chap-devops up --wait` |
 | `chap-admin update-all` | `chap-devops update`, then `chap-devops up --wait` |
-| `chap-admin uninstall ID` | `chap-devops models disable ID --retire`, then `chap-devops up`, which removes its container |
-| `chap-admin uninstall ID --delete-data` | `chap-devops models disable ID --retire --purge`, then `chap-devops up` |
-| `--platform linux/amd64` | Not needed: each model service pins `linux/amd64`. |
+| `chap-admin uninstall ID` | `chap-devops models disable ID --retire` |
+| `chap-admin uninstall ID --delete-data` | `chap-devops models disable ID --retire --purge` |
+| `--platform linux/amd64` | Not needed: chap-devops selects the platform for each model, `linux/amd64` or the platform of the host. |
 | `--url`, `--token` | Not needed: the deployment knows its chap-core and its token. For a chap-core outside the deployment, use `chap-devops init --chap-core-url`. |
 | `--compose-file` | Not needed: the deployment knows its compose files. |
 
@@ -103,8 +104,9 @@ chap-devops makes the same checks as `chap-admin`:
 - When chap-core refuses the new version of an updated model,
   `chap-devops up --wait` starts the previous version again.
 
-One difference stays: `chap-admin install --image` asks for `--accept-risk`,
-and `chap-devops models add` does not ask.
+Both tools ask before they run an image that nobody reviewed. `chap-admin
+install --image` needs `--accept-risk`, and `chap-devops models add` asks
+`Add it? [y/N]`. `--yes` gives the answer in advance.
 
 ## What it refuses
 
@@ -115,7 +117,9 @@ and `chap-devops models add` does not ask.
   `COMPOSE_PROJECT_NAME` in the old `.env` to that name.
 - `--models`, `--interactive`, `--source`, `--chap-core-url`, `--api-token`,
   `--fresh-env` and `--no-env`: the takeover decides those itself.
-- A target directory that is a deployment already.
+- A target directory that is a deployment already, that is the old directory, or
+  that has a `.env` of its own. The takeover writes the old database password
+  into the new `.env`, and does not write over a file that is there.
 
 If docker cannot be asked, `init --adopt` writes the deployment, copies no
 model data, and says so. Stop the old deployment before `chap-devops up`.

@@ -1,5 +1,6 @@
-//! `chap-devops ui` — the browser: marketplace models on one page, the components
-//! this deployment is made of on the other.
+//! `chap-devops models` and `chap-devops components` with no subcommand — the
+//! browser: marketplace models on one page, the components this deployment is
+//! made of on the other. The command picks the page it opens on.
 //!
 //! The browser returns a [`Selection`](crate::compose::Selection); applying
 //! it goes through [`crate::compose::apply()`] outside the terminal, and the
@@ -7,37 +8,42 @@
 //! component the save switches off are stopped in between, while the compose
 //! files that name them are still there.
 
-use crate::cli::UiArgs;
+use crate::cli::{ComponentsListArgs, ModelsListArgs};
 use crate::commands::Ctx;
 use crate::components::Components;
 use crate::compose::ApplyReport;
 use crate::error::Result;
 use crate::output::Report;
-use crate::tui::run_tui;
+use crate::project::Project;
+use crate::tui::{Page, run_tui};
+use std::io::IsTerminal;
 
-/// Open the browser against the current project and catalogue.
+/// Open the browser against the current project and catalogue, or print the
+/// list the browser shows where it cannot open.
 ///
-/// `--json` is rejected before this is reached.
-pub fn run(ctx: &Ctx, _args: &UiArgs) -> Result<()> {
-    // The browser edits a deployment, so there has to be one; the error already
-    // tells the user to run `chap-devops init`.
+/// The browser needs a screen, and it edits a deployment. In a pipe, with
+/// `--json` and outside a deployment the marketplace is still what was asked
+/// for, so the answer is `chap-devops models list`. The components are those of
+/// a deployment, so outside one `chap-devops components list` says that there is
+/// none.
+pub fn run(ctx: &Ctx, page: Page) -> Result<()> {
+    let screen = !ctx.out.json && ctx.out.tty && std::io::stdin().is_terminal();
+    if !screen || Project::find_root(&ctx.project_dir).is_none() {
+        return match page {
+            Page::Models => super::models::list(ctx, &ModelsListArgs::default()),
+            Page::Components => super::components::list(ctx, &ComponentsListArgs {}),
+        };
+    }
     let project = ctx.project()?;
     let registry = super::registry_for(ctx, Some(&project))?;
 
-    let Some(selection) = run_tui(ctx, &project, &registry)? else {
+    let Some(selection) = run_tui(ctx, &project, &registry, page)? else {
         return ctx.out.report(&serde_json::json!({}), |lines| {
             lines
-                .info("left the browser; nothing was written")
-                .hint("`chap-devops ui` opens it again");
+                .info("closed the terminal UI; nothing was saved")
+                .hint(format!("`chap-devops {}` opens it again", page.title()));
         });
     };
-    if selection.is_empty() {
-        return ctx.out.report(&serde_json::json!({}), |lines| {
-            lines
-                .info("no changes to save")
-                .hint("`chap-devops ui` opens the browser again");
-        });
-    }
 
     // The browser may have been open for minutes, and another chap-devops may have
     // changed the deployment meanwhile: the selection is applied to the state
@@ -89,7 +95,7 @@ pub fn run(ctx: &Ctx, _args: &UiArgs) -> Result<()> {
         if let Some(note) = moved {
             lines.warning(note);
         }
-        summary(&report, &stopped, lines);
+        summary(&report, &stopped, &after, lines);
     })
 }
 
@@ -98,7 +104,7 @@ pub fn run(ctx: &Ctx, _args: &UiArgs) -> Result<()> {
 /// `notes` are what stopping the containers of a switched-off component did,
 /// and which data volumes it left behind. They are info, because they say
 /// what happened to the data.
-fn summary(report: &ApplyReport, notes: &[String], lines: &mut Report) {
+fn summary(report: &ApplyReport, notes: &[String], components: &Components, lines: &mut Report) {
     for warning in &report.warnings {
         lines.warning(warning.as_str());
     }
@@ -111,7 +117,7 @@ fn summary(report: &ApplyReport, notes: &[String], lines: &mut Report) {
                 false => format!("v{}", model.version),
             };
             let place = match model.host_port {
-                Some(port) => format!(" on http://localhost:{port}"),
+                Some(port) => format!(" on {}", components.host_url(port)),
                 None => String::new(),
             };
             lines.info(format!("{verb} {id} {version}{place}"));
@@ -122,7 +128,10 @@ fn summary(report: &ApplyReport, notes: &[String], lines: &mut Report) {
     }
     for (name, port) in &report.components_enabled {
         lines.info(match port {
-            Some(port) => format!("enabled the {name} component on http://localhost:{port}"),
+            Some(port) => format!(
+                "enabled the {name} component on {}",
+                components.host_url(*port)
+            ),
             None => format!("enabled the {name} component"),
         });
     }

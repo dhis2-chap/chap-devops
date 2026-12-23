@@ -1,6 +1,7 @@
 //! The port check `chap-devops up` runs before docker is let near the ports.
 
-use super::note;
+use super::{half_built, note};
+use crate::cli::DownArgs;
 use crate::commands::Ctx;
 use crate::docker;
 use crate::error::Result;
@@ -17,6 +18,10 @@ use std::io::{BufRead, IsTerminal, Write};
 /// on a running deployment has to stay a no-op. A running service that the
 /// recreate moves to another port is checked on that port.
 ///
+/// Two services of this deployment on one port can never both start, whatever
+/// runs on the machine, so that is refused first, in the words `init` and
+/// `doctor` have for it.
+///
 /// When every taken port is published by another chap-devops deployment that runs,
 /// that is almost always the one to put away, so `up` offers to: at a terminal
 /// it asks, with `--replace` it does it without asking, and otherwise it
@@ -25,6 +30,13 @@ pub(crate) fn preflight(ctx: &Ctx, project: &Project, replace: bool) -> Result<(
     let claims = ports::claims(project);
     if claims.is_empty() {
         return Ok(());
+    }
+    let shared: Vec<String> = claims
+        .iter()
+        .filter_map(|claim| ports::shared_line(&claims, claim, &ports::is_busy))
+        .collect();
+    if !shared.is_empty() {
+        return Err(anyhow::anyhow!(shared.join("\n")));
     }
     let own = ports::OwnPorts::of_project(project);
     let busy = ports::busy_claims(&claims, &own, &ports::is_busy);
@@ -105,8 +117,22 @@ pub(crate) fn preflight(ctx: &Ctx, project: &Project, replace: bool) -> Result<(
             return Err(anyhow::anyhow!("cancelled; nothing was started or stopped"));
         }
     }
+    // The same as a `down` in each deployment: under its lock, and with a word
+    // when it stops a DHIS2 that builds its database. Every one is asked and
+    // locked before the first one stops, so a refusal stops nothing.
+    let mut ready = Vec::new();
     for held in &holders {
-        let other = Project::load(&held.dir)?;
+        let (other, lock) = Project::find_locked(&held.dir)?;
+        let args = DownArgs {
+            volumes: false,
+            yes: replace,
+            extra: Vec::new(),
+        };
+        let running = docker::running_containers(&other).unwrap_or_default();
+        let interrupted = half_built::before_down(ctx, &other, &args, &running)?;
+        ready.push((held, other, lock, interrupted));
+    }
+    for (held, other, _lock, interrupted) in ready {
         note(
             ctx,
             &format!(
@@ -117,6 +143,9 @@ pub(crate) fn preflight(ctx: &Ctx, project: &Project, replace: bool) -> Result<(
             ),
         );
         docker::run_compose(&other, &["down".to_string()])?;
+        if let Some(warning) = interrupted {
+            crate::output::warn(&format!("{}: {warning}", held.name()));
+        }
     }
     // What stopped them is what is asked again: a port something else took
     // in the meantime is the refusal it always was.

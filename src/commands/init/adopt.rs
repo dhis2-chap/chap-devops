@@ -34,6 +34,7 @@ const CARRIED_KEYS: &[&str] = &[
     "CHAP_API_TOKEN",
     "SERVICEKIT_REGISTRATION_KEY",
     "CHAP_IMAGE_TAG",
+    crate::project::BIND_ADDRESS_ENV_VAR,
     "COMPOSE_PROJECT_NAME",
 ];
 
@@ -71,6 +72,7 @@ pub(super) struct OldEnv {
     pub(super) postgres_db: String,
     pub(super) api_token: Option<String>,
     pub(super) registration_key: Option<String>,
+    pub(super) bind_address: Option<std::net::IpAddr>,
 }
 
 /// One model of the old overlay.
@@ -235,6 +237,7 @@ pub(super) fn plan(
         postgres_db: postgres("POSTGRES_DB", "chap_core"),
         api_token: crate::dotenv::non_empty(env, "CHAP_API_TOKEN"),
         registration_key: crate::dotenv::non_empty(env, "SERVICEKIT_REGISTRATION_KEY"),
+        bind_address: crate::dotenv::bind_address(env),
     };
     // The new `.env` quotes them, but some characters it cannot hold at all.
     for (key, value) in [
@@ -257,7 +260,7 @@ pub(super) fn plan(
                 .to_string(),
         );
     }
-    let left_out: Vec<String> = active_keys(env)
+    let left_out: Vec<String> = crate::dotenv::keys(env)
         .into_iter()
         .filter(|key| !CARRIED_KEYS.contains(&key.as_str()))
         .collect();
@@ -343,7 +346,7 @@ fn adopt_models(
             {
                 match model.version(version) {
                     Some(found) if found.status != crate::registry::VersionStatus::Yanked => {
-                        if model.channels.stable == version {
+                        if model.channels.stable.as_deref() == Some(version) {
                             How::Marketplace(VersionSelector::Channel(Channel::Stable))
                         } else {
                             notes.push(format!(
@@ -401,25 +404,6 @@ pub(super) fn compose_default_name(dir_name: &str) -> String {
         .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '_' || *c == '-')
         .collect();
     kept.trim_start_matches(['_', '-']).to_string()
-}
-
-/// The keys the active lines of a `.env` body set to something.
-fn active_keys(body: &str) -> Vec<String> {
-    let mut keys = Vec::new();
-    for line in body.lines().map(str::trim) {
-        if line.starts_with('#') {
-            continue;
-        }
-        let Some((key, _)) = line.split_once('=') else {
-            continue;
-        };
-        let key = key.trim().trim_start_matches("export ").trim().to_string();
-        if !key.is_empty() && crate::dotenv::non_empty(body, &key).is_some() && !keys.contains(&key)
-        {
-            keys.push(key);
-        }
-    }
-    keys
 }
 
 /// What docker says about the old deployment, asked before anything is

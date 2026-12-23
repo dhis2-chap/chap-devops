@@ -145,7 +145,7 @@ fn tag_table(out: &Out, list: &TagList) -> String {
 /// `chap-devops update --list-tags`: where this deployment can move chap-core to.
 ///
 /// It writes nothing and pulls nothing, so it is also the command to run
-/// before `--chap-tag`, and it works offline: the three moving tags and this
+/// before `--chap-tag`, and it works offline: the moving tags and this
 /// deployment's own pin need nothing from the network.
 pub(super) fn list_tags(ctx: &Ctx, project: &Project) -> Result<()> {
     let pin = project.state.chap_image_tag.clone();
@@ -173,8 +173,8 @@ pub(super) fn list_tags(ctx: &Ctx, project: &Project) -> Result<()> {
     };
 
     // What each moving tag was last built from, where it is one request away:
-    // `dev` and `master` from their branches, and `latest` from the release
-    // that publishes it. A branch that will not answer costs its own cell.
+    // `master` from its branch, and `latest` from the release that publishes
+    // it. A branch that will not answer costs its own cell.
     let mut published = BTreeMap::new();
     if !offline {
         for tag in chapcore::MOVING_TAGS {
@@ -205,7 +205,7 @@ pub(super) fn list_tags(ctx: &Ctx, project: &Project) -> Result<()> {
         pin,
     };
     if !ctx.out.json {
-        println!("{}", tag_table(&ctx.out, &list));
+        crate::output::print_line(&tag_table(&ctx.out, &list));
     }
     ctx.out.report(&list, |lines| {
         tag_closing(&list, lines);

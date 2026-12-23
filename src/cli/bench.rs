@@ -5,6 +5,10 @@ use crate::synthetic::{Format, PeriodType, Spec};
 use clap::{Args, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
+/// The longest wait for jobs, one week. A time near `u64::MAX` seconds cannot
+/// be added to the clock.
+const MAX_SECONDS: u64 = 7 * 24 * 3600;
+
 /// Time the Modeling App's pages, or run backtests under load
 #[derive(Debug, Clone, Args)]
 #[command(args_conflicts_with_subcommands = true, disable_help_subcommand = true)]
@@ -93,7 +97,7 @@ pub struct BenchArgs {
     pub dataset: Option<i64>,
 
     /// Seconds to wait for the jobs to finish
-    #[arg(long, value_name = "SECONDS", default_value_t = 3600, value_parser = clap::value_parser!(u64).range(1..), help_heading = "Write options")]
+    #[arg(long, value_name = "SECONDS", default_value_t = 3600, value_parser = clap::value_parser!(u64).range(1..=MAX_SECONDS), help_heading = "Write options")]
     pub wait: u64,
 
     /// Also make a prediction from the first backtest that passed
@@ -268,7 +272,7 @@ pub struct DatasetArgs {
     pub url: Option<String>,
 
     /// Seconds to wait for chap-core to store the dataset
-    #[arg(long, value_name = "SECONDS", default_value_t = 600, value_parser = clap::value_parser!(u64).range(1..))]
+    #[arg(long, value_name = "SECONDS", default_value_t = 600, value_parser = clap::value_parser!(u64).range(1..=MAX_SECONDS))]
     pub timeout: u64,
 
     #[command(flatten)]

@@ -99,17 +99,18 @@ fn an_answer_says_whether_it_came_packed_only_when_it_is_large_enough() {
 }
 
 #[test]
-fn a_job_runs_from_its_start_to_its_end_to_the_millisecond() {
-    use super::super::runs::job_times;
+fn a_job_takes_from_the_queue_to_its_end_to_the_millisecond() {
     let job = crate::jobs::Job {
         start_time: Some("2026-11-13T11:00:00.250000".to_string()),
         end_time: Some("2026-11-13T11:00:02.750000+00:00".to_string()),
         ..crate::jobs::Job::default()
     };
-    let (start, end) = job_times(&job);
-    assert_eq!(end.zip(start).map(|(e, s)| e - s), Some(2.5));
-    let queued = crate::jobs::Job::default();
-    assert_eq!(job_times(&queued), (None, None));
+    assert_eq!(job.seconds(), Some(2.5));
+    let running = crate::jobs::Job {
+        end_time: None,
+        ..job
+    };
+    assert_eq!(running.seconds(), None);
 }
 
 #[test]
@@ -316,4 +317,15 @@ fn the_second_user_sees_each_phase_from_the_requests_that_started_in_it() {
         line(&seen[0]),
         "second user, import: 3 requests of configured-models, p50 20 ms, p95 4.00 s, max 4.00 s, 1 failed"
     );
+
+    // The second user starts before the run marks its first phase, so a
+    // request from before that mark is the first phase's, not nobody's.
+    let early = vec![request(0.0001, 10.0, true)];
+    let phases = vec![
+        ("import".to_string(), 0.001),
+        ("backtests".to_string(), 0.02),
+    ];
+    let seen = summarize(&early, &phases);
+    assert_eq!(seen[0].requests, 1);
+    assert_eq!(seen[1].requests, 0);
 }

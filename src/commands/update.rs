@@ -5,14 +5,15 @@
 //! `chap-devops models enable`; exact pins (`--version`) never move. chap-core's own
 //! pin moves too when it is a release tag and a newer release exists, which
 //! also re-fetches the `compose.ghcr.yml` that release publishes. A moving
-//! chap-core tag (`latest`, `master`, `dev`) is only refreshed by the pull,
-//! unless `--pin-chap-core` turns it into a release pin.
+//! chap-core tag (`latest`, `master`) is only refreshed by the pull,
+//! unless `--pin-chap-core` turns it into a release pin. Its compose
+//! file comes with it when that file is not the one the deployment has.
 //!
 //! `--chap-tag` is the other direction: not forward, but somewhere else
 //! entirely. It is the same run with chap-core's destination decided by the
 //! operator rather than by the release feed, and the one move that can cost
 //! data - a release older than the one running, or a release after a moving
-//! tag, since `dev` and `master` are ahead of every release - is named and
+//! tag, since `master` is ahead of every release - is named and
 //! confirmed before anything is fetched, written or pulled. `--list-tags`
 //! answers where a deployment can go, and writes nothing at all.
 //!
@@ -35,6 +36,7 @@ mod models;
 mod registry;
 mod report;
 mod restart;
+pub(crate) mod setups;
 mod tags;
 
 use crate::cli::UpdateArgs;
@@ -49,9 +51,10 @@ use crate::project::{ComposeSource, Project};
 use crate::registry::Provenance;
 use chap_core::{
     ChapCoreUpdate, apply_chap_core, backwards_warning, check_chap_images, check_chap_tag,
-    confirm_backwards, exact_pin_warning, lookup_latest, plan_chap_core, pull_failed_after_switch,
+    confirm_backwards, exact_pin_warning, leave_out_same_file, lookup_latest, plan_chap_core,
+    pull_failed_after_switch,
 };
-use components::{ComponentUpdate, dhis2_pull_note, plan_components};
+use components::{ComponentUpdate, dhis2_pull_note, ogs_pull_note, plan_components};
 use models::{ModelUpdate, newest_published, plan, resolve_users};
 use report::{closing, dry_run, plan_text, registry_hint, updated};
 use restart::{pulled_new, restart_needed, service_checks};
@@ -122,15 +125,17 @@ pub fn run(ctx: &Ctx, args: &UpdateArgs) -> Result<()> {
 /// The run in a deployment, with the warnings it collects on the way.
 fn update(ctx: &Ctx, args: &UpdateArgs, warnings: &mut Vec<String>) -> Result<()> {
     let (mut project, _lock) = ctx.project_mut()?;
-    // A listing writes nothing and asks the marketplace nothing, so it is
-    // answered before the refresh that the rest of the command needs.
-    if args.list_tags {
-        return list_tags(ctx, &project);
-    }
+    // The options that are about chap-core's pin, which needs one to be there.
+    let pin_option = match (&args.chap_tag, args.pin_chap_core, args.list_tags) {
+        (Some(_), ..) => Some("--chap-tag moves"),
+        (_, true, _) => Some("--pin-chap-core moves"),
+        (_, _, true) => Some("--list-tags lists the tags for"),
+        _ => None,
+    };
     // A chap-core built from a checkout has no pin either: the checkout is
     // the version, and `chap-devops up` builds it as it is.
     if let ComposeSource::Checkout { path } = &project.state.chap_compose_source
-        && (args.chap_tag.is_some() || args.pin_chap_core)
+        && pin_option.is_some()
     {
         return Err(anyhow::anyhow!(
             "this deployment builds chap-core from the checkout at {path}; check out the \
@@ -146,16 +151,16 @@ fn update(ctx: &Ctx, args: &UpdateArgs, warnings: &mut Vec<String>) -> Result<()
             project.state.chap_compose_source,
             ComposeSource::Checkout { .. }
         );
-    if !own_chap_core && (args.chap_tag.is_some() || args.pin_chap_core) {
+    if let Some(option) = pin_option.filter(|_| !own_chap_core) {
         return Err(anyhow::anyhow!(
-            "{} moves chap-core's pin, and this deployment has no chap-core; \
-             `chap-devops components enable chap-core` adds it",
-            if args.chap_tag.is_some() {
-                "--chap-tag"
-            } else {
-                "--pin-chap-core"
-            }
+            "{option} chap-core's pin, and this deployment has no chap-core; \
+             `chap-devops components enable chap-core` adds it"
         ));
+    }
+    // A listing writes nothing and asks the marketplace nothing, so it is
+    // answered before the refresh that the rest of the command needs.
+    if args.list_tags {
+        return list_tags(ctx, &project);
     }
     // A run in a deployment refreshes the registry, which needs the network;
     // the listing above is the one part that works without it.
@@ -190,25 +195,28 @@ fn update(ctx: &Ctx, args: &UpdateArgs, warnings: &mut Vec<String>) -> Result<()
 
     // The manual entries are resolved against their own repositories, which
     // is the one lookup the registry refresh above cannot make.
-    let endpoints = manual::Endpoints::from_env(ctx.registry.offline);
+    let endpoints = manual::Endpoints {
+        pull: !args.dry_run,
+        ..manual::Endpoints::from_env(ctx.registry.offline)
+    };
     let manual_warnings = std::cell::RefCell::new(Vec::new());
-    let models = plan(&project, &registry, &|id, entry| {
+    let follow = |id: &str, entry: &crate::project::ManualModel| {
         newest_published(id, entry, &endpoints, &mut manual_warnings.borrow_mut())
-    })?;
-    warnings.extend(manual_warnings.into_inner());
+    };
+    let mut models = plan(&project, &registry, &follow, warnings);
+    warnings.extend(manual_warnings.take());
     // A new tag is a new image, and an image can change what it runs as
     // between two builds - which is the difference between a model that works
     // and one whose own binaries it may not execute. Only the rows that move
     // are asked, and only about the user: moving the data directory here
     // would point the service at an empty path next to a volume holding its
     // database.
-    let mut models = models;
     resolve_users(&project, &mut models, &endpoints, warnings);
     // Without chap-core there is no pin for the newest release to move.
     let latest = has_chap_core
         .then(|| {
             lookup_latest(
-                &project.state.chap_image_tag,
+                &project,
                 args.pin_chap_core,
                 requested,
                 args.dry_run,
@@ -231,6 +239,13 @@ fn update(ctx: &Ctx, args: &UpdateArgs, warnings: &mut Vec<String>) -> Result<()
              from `chap-devops update --list-tags`"
         ));
     }
+    let mut file_unknown = None;
+    let chap_core = has_chap_core.then(|| {
+        let mut core = plan_chap_core(&project, latest, args.pin_chap_core, requested);
+        file_unknown = leave_out_same_file(&project, &mut core, ctx.registry.timeout);
+        core
+    });
+    warnings.extend(file_unknown);
     // Nothing here starts or stops a container, so this answer holds for the
     // whole run and the dry run answers the same question.
     let running = docker::running_containers(&project);
@@ -240,8 +255,7 @@ fn update(ctx: &Ctx, args: &UpdateArgs, warnings: &mut Vec<String>) -> Result<()
             provenance: registry.provenance.clone(),
         },
         models,
-        chap_core: has_chap_core
-            .then(|| plan_chap_core(&project, latest, args.pin_chap_core, requested)),
+        chap_core,
         components: plan_components(&project),
         pulled: false,
         pulled_new: Vec::new(),
@@ -265,11 +279,27 @@ fn update(ctx: &Ctx, args: &UpdateArgs, warnings: &mut Vec<String>) -> Result<()
             false => output::warn(&warning),
         }
     }
+    // A setup belongs to one version of its model, so a model that moves can
+    // stop it. The new version starts only at the next restart, so the end of
+    // this run is early enough to say it.
+    let mut setups_hint = None;
+    if own_chap_core {
+        let api = super::configs::api_of(&project);
+        match setups::check(&project, &api, &report.models) {
+            setups::Setups::Checked(found) => warnings.extend(found),
+            // A stopped chap-core is no fault, so only a running one warns.
+            setups::Setups::Unknown(text) if report.stack_running == Some(true) => {
+                warnings.push(text)
+            }
+            setups::Setups::Unknown(text) => setups_hint = Some(text),
+        }
+    }
     // DHIS2 needs no move to be at risk: the pull alone can bring an image
     // that migrates `dhis2_db` on the next `chap-devops up`, and nothing in the plan
     // above would show it. In the dry run too, where it is the only thing this
     // run has to say about that.
     warnings.extend(dhis2_pull_note(&project, &report.components));
+    warnings.extend(ogs_pull_note(&project, &report.components));
     // A tag nothing will move again is named once the pin moves to it.
     let exact_pin = report
         .chap_core
@@ -284,6 +314,9 @@ fn update(ctx: &Ctx, args: &UpdateArgs, warnings: &mut Vec<String>) -> Result<()
             dry_run(lines, updated(&report).as_deref());
             registry_hint(&report, lines);
             modeling_app::modeling_app_lines(report.modeling_app.as_ref(), lines);
+            if let Some(hint) = &setups_hint {
+                lines.hint(hint.as_str());
+            }
             for warning in &warnings {
                 lines.warning(warning.as_str());
             }
@@ -296,7 +329,11 @@ fn update(ctx: &Ctx, args: &UpdateArgs, warnings: &mut Vec<String>) -> Result<()
         confirm_backwards(ctx, core)?;
     }
 
-    if let Some(core) = report.chap_core.as_mut().filter(|c| c.changed) {
+    if let Some(core) = report
+        .chap_core
+        .as_mut()
+        .filter(|c| c.changed || c.brings_only_the_file())
+    {
         apply_chap_core(&mut project, core, ctx.registry.timeout, warnings)?;
     }
     warnings.extend(exact_pin.map(|tag| exact_pin_warning(&tag, false)));
@@ -304,19 +341,20 @@ fn update(ctx: &Ctx, args: &UpdateArgs, warnings: &mut Vec<String>) -> Result<()
         // A manual entry's definition carries the pin as well: the recorded
         // model says what runs, and `models-manual.yaml` says what the next
         // `models enable` would bring back.
-        if let Some(manual) = project.state.manual.get_mut(&change.id) {
+        if change.manual
+            && let Some(manual) = project.state.manual.get_mut(&change.id)
+        {
             manual.tag = change.new_tag.clone();
             if let Some(commit) = &change.new_commit {
                 manual.commit = Some(commit.clone());
             }
         }
-        let manual = project.state.manual.contains_key(&change.id);
         let entry = project
             .state
             .models
             .get_mut(&change.id)
             .expect("plan only lists enabled models");
-        record_previous(entry, &change.new_pin(), manual);
+        record_previous(entry, &change.new_pin(), change.manual);
         entry.version = change.new_version.clone();
         entry.image_tag = change.new_tag.clone();
         entry.image_digest = change.new_digest.clone();
@@ -327,7 +365,15 @@ fn update(ctx: &Ctx, args: &UpdateArgs, warnings: &mut Vec<String>) -> Result<()
         refresh_env_pin(&project.dir, &tag_env_var(&change.id), &change.new_pin())?;
     }
     let synced = sync(&mut project, &registry, false)?;
-    warnings.extend(synced.warnings.iter().cloned());
+    // The plan has its own warning for a model it could not move, so the one
+    // of the sync about the same model is left out.
+    let planned: Vec<String> = report
+        .models
+        .iter()
+        .filter(|m| !m.checked)
+        .map(|m| crate::compose::sync::unlisted_warning(&m.id))
+        .collect();
+    warnings.extend(synced.warnings.into_iter().filter(|w| !planned.contains(w)));
 
     // After the sync, so these are the images the files pin now, and before
     // the pull, so the difference the pull makes can be seen at all.
@@ -371,6 +417,9 @@ fn update(ctx: &Ctx, args: &UpdateArgs, warnings: &mut Vec<String>) -> Result<()
         );
         registry_hint(&report, lines);
         modeling_app::modeling_app_lines(report.modeling_app.as_ref(), lines);
+        if let Some(hint) = &setups_hint {
+            lines.hint(hint.as_str());
+        }
         for warning in &warnings {
             lines.warning(warning.as_str());
         }
@@ -403,7 +452,7 @@ fn record_previous(entry: &mut crate::project::EnabledModel, new_pin: &str, manu
 /// mixed into it.
 fn say(ctx: &Ctx, text: &str) {
     if !ctx.out.json && !text.is_empty() {
-        print!("{text}");
+        let _ = crate::output::print_text(text);
     }
 }
 

@@ -23,6 +23,7 @@ pub fn run_compose_plain(project: &Project, extra: &[String]) -> Result<i32> {
     let mut child = Command::new("docker")
         .args(&args)
         .current_dir(&project.dir)
+        .envs(super::name_env(project))
         .stdin(Stdio::inherit())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())

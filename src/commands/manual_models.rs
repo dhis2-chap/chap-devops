@@ -58,8 +58,6 @@ pub(crate) struct AddReport {
     runtime_amd64: bool,
     /// What the resolution had to guess at.
     notes: Vec<String>,
-    /// What may stop the model from working, printed as warnings.
-    warnings: Vec<String>,
     #[serde(flatten)]
     apply: ApplyReport,
 }
@@ -103,9 +101,6 @@ pub fn add(ctx: &Ctx, args: &ModelsAddArgs) -> Result<()> {
             ctx.out.report_ok(&changed, |lines| {
                 added_block(&resolved, lines);
                 super::enable::summary(&report.apply, &notes, &project, lines);
-                for warning in &report.warnings {
-                    lines.warning(warning.as_str());
-                }
             })
         }
     }
@@ -261,7 +256,7 @@ pub(crate) fn add_in(ctx: &Ctx, project: &mut Project, args: &ModelsAddArgs) -> 
         }],
         ..Selection::default()
     };
-    let applied = apply(project, &registry, &selection, &endpoints)?;
+    let mut applied = apply(project, &registry, &selection, &endpoints)?;
 
     let mut notes = resolved.notes.clone();
     // A second copy of a marketplace model registers under the id its image
@@ -276,12 +271,11 @@ pub(crate) fn add_in(ctx: &Ctx, project: &mut Project, args: &ModelsAddArgs) -> 
         })
         .filter(|model| model.service_id != resolved.service_id)
         .map(|model| (model.id.clone(), model.service_id.clone()));
-    let mut warnings = Vec::new();
     // Only a deployment with a chap-core has anything to register with.
     if let Some((twin_id, twin_service)) =
         twin.filter(|_| project.state.components.has_chap_core_api())
     {
-        warnings.push(format!(
+        applied.warnings.push(format!(
             "this is the image of the marketplace model {twin_id}, which registers with \
              chap-core as `{twin_service}`, so `{}` may never register; to run {twin_id}, \
              run `chap-devops models remove {}`, then `chap-devops models enable {twin_id}`",
@@ -309,7 +303,6 @@ pub(crate) fn add_in(ctx: &Ctx, project: &mut Project, args: &ModelsAddArgs) -> 
         user: resolved.user.clone(),
         runtime_amd64: resolved.runtime_amd64,
         notes: notes.clone(),
-        warnings,
         apply: applied,
     };
     Ok(Added::Manual(Box::new(report), Box::new(resolved)))
@@ -337,8 +330,11 @@ pub fn remove(ctx: &Ctx, args: &ModelsRemoveArgs) -> Result<()> {
     };
 
     let entry = project.state.manual[&id].clone();
-    let was_enabled = project.state.models.contains_key(&id);
-    let pending = match args.keep_in_chap {
+    let was_enabled = project.state.manual_definition(&id).is_some();
+    // The marketplace lists the id too, and the model runs from there: only
+    // the definition goes, and the model, its volume and its template stay.
+    let runs_from_marketplace = !was_enabled && project.state.models.contains_key(&id);
+    let pending = match args.keep_in_chap || runs_from_marketplace {
         true => None,
         false => super::enable::retire::prepare(
             &project,
@@ -355,7 +351,7 @@ pub fn remove(ctx: &Ctx, args: &ModelsRemoveArgs) -> Result<()> {
         applied = report.apply;
         purged = report.purged;
         notes = disable_notes;
-    } else if args.purge {
+    } else if args.purge && !runs_from_marketplace {
         match project.prefixed_volume(&crate::compose::volume_name(&id)) {
             Some(name) => {
                 let (removed, line) = super::docker::purge_volume(&name);
@@ -381,6 +377,13 @@ pub fn remove(ctx: &Ctx, args: &ModelsRemoveArgs) -> Result<()> {
         retired,
     };
     ctx.out.report_ok(&report, |lines| {
+        if runs_from_marketplace {
+            lines.info(format!(
+                "removed the local definition of {id}; the model runs from the marketplace, so it \
+                 did not change"
+            ));
+            return;
+        }
         lines.info(format!("removed {id}")).hint(format!(
             "{id} is gone from `{}`",
             crate::project::MANUAL_MODELS_FILE
@@ -388,9 +391,7 @@ pub fn remove(ctx: &Ctx, args: &ModelsRemoveArgs) -> Result<()> {
         if was_enabled {
             super::enable::summary(&report.apply, &notes, &project, lines);
         } else {
-            for note in &notes {
-                lines.hint(note.as_str());
-            }
+            super::docker::removal_notes(&notes, lines);
             lines.hint("it was not enabled, so the compose files did not change");
         }
         if let Some(retired) = &report.retired {

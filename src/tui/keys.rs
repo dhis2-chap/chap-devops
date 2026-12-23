@@ -24,7 +24,7 @@ pub fn action_for(mode: Mode, key: &KeyEvent) -> Action {
     match mode {
         Mode::Browse => browse(key, ctrl),
         Mode::Filter => filter(key, ctrl),
-        Mode::ConfirmQuit => confirm(key),
+        Mode::ConfirmQuit => confirm_quit(key),
         Mode::Help => help(key),
         Mode::Info => info(key, ctrl),
         Mode::Palette => palette(key, ctrl),
@@ -34,6 +34,75 @@ pub fn action_for(mode: Mode, key: &KeyEvent) -> Action {
         Mode::ConfigForm => form(key, ctrl),
         Mode::ConfigConfirm => confirm(key),
     }
+}
+
+/// One move of a cursor or of a scrolled text, from the keys that mean the
+/// same on every screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Up,
+    Down,
+    PageUp,
+    PageDown,
+    Top,
+    Bottom,
+}
+
+impl From<Step> for Action {
+    fn from(step: Step) -> Action {
+        match step {
+            Step::Up => Action::Up,
+            Step::Down => Action::Down,
+            Step::PageUp => Action::PageUp,
+            Step::PageDown => Action::PageDown,
+            Step::Top => Action::Top,
+            Step::Bottom => Action::Bottom,
+        }
+    }
+}
+
+/// The move a key asks for, or `None` for a key that moves nothing.
+pub fn step_for(key: &KeyEvent) -> Option<Step> {
+    if key.modifiers.contains(KeyModifiers::CONTROL) {
+        return match key.code {
+            KeyCode::Char('d') => Some(Step::PageDown),
+            KeyCode::Char('u') => Some(Step::PageUp),
+            KeyCode::Char('n') => Some(Step::Down),
+            _ => None,
+        };
+    }
+    // Alt is how a Norwegian layout reaches the bracket characters; never let
+    // it trigger a plain binding by accident.
+    if key.modifiers.contains(KeyModifiers::ALT) {
+        return None;
+    }
+    match key.code {
+        KeyCode::Char('j') | KeyCode::Down => Some(Step::Down),
+        KeyCode::Char('k') | KeyCode::Up => Some(Step::Up),
+        KeyCode::Char('g') | KeyCode::Home => Some(Step::Top),
+        KeyCode::Char('G') | KeyCode::End => Some(Step::Bottom),
+        KeyCode::PageDown => Some(Step::PageDown),
+        KeyCode::PageUp => Some(Step::PageUp),
+        _ => None,
+    }
+}
+
+/// The answer a key gives to a yes or no question, or `None` for a key that
+/// is not an answer.
+pub fn answer_for(key: &KeyEvent) -> Option<bool> {
+    match key.code {
+        KeyCode::Char('y') | KeyCode::Char('Y') => Some(true),
+        KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => Some(false),
+        _ => None,
+    }
+}
+
+/// Whether a key closes the key help.
+pub fn closes_help(key: &KeyEvent) -> bool {
+    matches!(
+        key.code,
+        KeyCode::Char('?' | 'q' | ' ') | KeyCode::Esc | KeyCode::Enter
+    )
 }
 
 /// The configured models of one model: move, add, archive, ask again, back.
@@ -114,11 +183,11 @@ fn opens_palette(code: KeyCode) -> bool {
 }
 
 fn browse(key: &KeyEvent, ctrl: bool) -> Action {
+    if let Some(step) = step_for(key) {
+        return step.into();
+    }
     if ctrl {
         return match key.code {
-            KeyCode::Char('d') => Action::PageDown,
-            KeyCode::Char('u') => Action::PageUp,
-            KeyCode::Char('n') => Action::Down,
             code if opens_palette(code) => Action::Palette,
             _ => Action::None,
         };
@@ -129,12 +198,6 @@ fn browse(key: &KeyEvent, ctrl: bool) -> Action {
         return Action::None;
     }
     match key.code {
-        KeyCode::Char('j') | KeyCode::Down => Action::Down,
-        KeyCode::Char('k') | KeyCode::Up => Action::Up,
-        KeyCode::Char('g') | KeyCode::Home => Action::Top,
-        KeyCode::Char('G') | KeyCode::End => Action::Bottom,
-        KeyCode::PageDown => Action::PageDown,
-        KeyCode::PageUp => Action::PageUp,
         // Tab walks the pages, shift-Tab walks them the other way; with two
         // pages either one is "the other list".
         KeyCode::Tab => Action::NextPage,
@@ -168,21 +231,13 @@ fn browse(key: &KeyEvent, ctrl: bool) -> Action {
 /// The details overlay: the movement keys scroll it, and the keys its own
 /// footer names act on the model it describes.
 fn info(key: &KeyEvent, ctrl: bool) -> Action {
+    if let Some(step) = step_for(key) {
+        return step.into();
+    }
     if ctrl {
-        return match key.code {
-            KeyCode::Char('d') => Action::PageDown,
-            KeyCode::Char('u') => Action::PageUp,
-            KeyCode::Char('n') => Action::Down,
-            _ => Action::None,
-        };
+        return Action::None;
     }
     match key.code {
-        KeyCode::Char('j') | KeyCode::Down => Action::Down,
-        KeyCode::Char('k') | KeyCode::Up => Action::Up,
-        KeyCode::PageDown => Action::PageDown,
-        KeyCode::PageUp => Action::PageUp,
-        KeyCode::Char('g') | KeyCode::Home => Action::Top,
-        KeyCode::Char('G') | KeyCode::End => Action::Bottom,
         KeyCode::Char('o') => Action::Open,
         KeyCode::Char('c') => Action::ImageRef,
         KeyCode::Char('i') | KeyCode::Char('q') | KeyCode::Esc | KeyCode::Enter => Action::Info,
@@ -216,7 +271,7 @@ fn filter(key: &KeyEvent, ctrl: bool) -> Action {
         return match key.code {
             // Ctrl-U is "clear the line" everywhere else, so keep the filter
             // but empty it rather than leaving the mode.
-            KeyCode::Char('u') => Action::FilterCancel,
+            KeyCode::Char('u') => Action::FilterClear,
             _ => Action::None,
         };
     }
@@ -233,22 +288,27 @@ fn filter(key: &KeyEvent, ctrl: bool) -> Action {
     }
 }
 
-fn confirm(key: &KeyEvent) -> Action {
+/// The quit question, which `s` answers too: the changes that raised it are
+/// what somebody who quits by habit most often wanted to keep.
+fn confirm_quit(key: &KeyEvent) -> Action {
     match key.code {
-        KeyCode::Char('y') | KeyCode::Char('Y') => Action::ConfirmYes,
-        KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => Action::ConfirmNo,
-        _ => Action::None,
+        KeyCode::Char('s') | KeyCode::Char('S') => Action::Save,
+        _ => confirm(key),
+    }
+}
+
+fn confirm(key: &KeyEvent) -> Action {
+    match answer_for(key) {
+        Some(true) => Action::ConfirmYes,
+        Some(false) => Action::ConfirmNo,
+        None => Action::None,
     }
 }
 
 fn help(key: &KeyEvent) -> Action {
-    match key.code {
-        KeyCode::Char('?')
-        | KeyCode::Char('q')
-        | KeyCode::Char(' ')
-        | KeyCode::Esc
-        | KeyCode::Enter => Action::Help,
-        _ => Action::None,
+    match closes_help(key) {
+        true => Action::Help,
+        false => Action::None,
     }
 }
 
@@ -267,7 +327,7 @@ pub fn help_entries() -> &'static [(&'static str, &'static str)] {
         ("v", "pick the channel; on the dhis2 component, its version"),
         ("t", "show or hide starters"),
         ("/", "filter; Enter keeps it, Esc clears it"),
-        ("s", "save the changes; `chap-devops up` applies them"),
+        ("s", "save and close; `chap-devops up` applies the changes"),
         ("u", "discard the pending changes"),
         ("o", "open the repository, or the web interface"),
         ("c", "show the model's image reference"),
@@ -291,7 +351,8 @@ pub struct Hint {
     pub rank: u8,
 }
 
-fn hint(key: &'static str, what: &str, rank: u8) -> Hint {
+/// A plain entry of a key bar.
+pub fn hint(key: &'static str, what: &str, rank: u8) -> Hint {
     Hint {
         key,
         what: what.to_string(),
@@ -305,6 +366,8 @@ fn hint(key: &'static str, what: &str, rank: u8) -> Hint {
 /// `pending` and `filtering` are what the browser is in the middle of: with
 /// changes to save the bar grows a save chip and a way to throw them away,
 /// and with a filter on it offers to clear it rather than to hide starters.
+/// With nothing to save it does not offer to, which leaves the room to the
+/// keys that do something.
 pub fn keybar(page: Page, mode: Mode, pending: usize, filtering: bool) -> Vec<Hint> {
     match mode {
         Mode::Browse => {
@@ -345,8 +408,6 @@ pub fn keybar(page: Page, mode: Mode, pending: usize, filtering: bool) -> Vec<Hi
                     rank: 11,
                 });
                 hints.push(hint("u", "discard", 7));
-            } else {
-                hints.push(hint("s", "save", 11));
             }
             hints.push(hint("ctrl+k", "commands", 4));
             hints.push(hint("?", "help", 6));
@@ -358,10 +419,7 @@ pub fn keybar(page: Page, mode: Mode, pending: usize, filtering: bool) -> Vec<Hi
             hint("enter", "keep", 9),
             hint("esc", "clear", 9),
         ],
-        Mode::ConfirmQuit => vec![
-            hint("y", "discard the changes and quit", 9),
-            hint("n", "keep editing", 9),
-        ],
+        Mode::ConfirmQuit => vec![hint("esc", "keep editing", 9)],
         Mode::Help => vec![hint("? or esc", "closes this help", 9)],
         // A component has no image reference to copy, and what `o` opens for it
         // is its web interface rather than a repository.
@@ -412,6 +470,15 @@ pub fn port_dialog_keys(page: Page) -> Vec<Hint> {
     }
     hints.push(hint("none", "no host port", 5));
     hints
+}
+
+/// The key line inside the quit question.
+pub fn quit_dialog_keys() -> Vec<Hint> {
+    vec![
+        hint("s", "save and close", 9),
+        hint("y", "quit without saving", 9),
+        hint("n", "keep editing", 9),
+    ]
 }
 
 /// The key line inside the DHIS2 version dialog.

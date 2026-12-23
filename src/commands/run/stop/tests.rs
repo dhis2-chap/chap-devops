@@ -1,5 +1,5 @@
 use super::*;
-use crate::commands::enable::DisableReport;
+use crate::output::{Level, Message};
 
 fn disable(purged: &[&str]) -> DisableReport {
     DisableReport {
@@ -109,4 +109,44 @@ fn nothing_to_stop_says_so() {
         said(&report),
         "nothing was running to stop\nhint: `chap-devops ps` lists what runs\n"
     );
+}
+
+fn stop_said(stopped: Option<&str>, notes: &[&str]) -> Message {
+    let report = DisableReport {
+        stopped: stopped.map(str::to_string),
+        ..disable(&[])
+    };
+    let notes = notes.iter().map(|n| n.to_string()).collect();
+    stop_line("m", Path::new("/srv/chap"), &Ok((report, notes)))
+}
+
+/// The stop key of `top` says "stopped" only for a container that stopped.
+#[test]
+fn the_stop_line_of_top_says_what_docker_refused() {
+    let done = "stopped and removed the m container";
+    let line = stop_said(Some(done), &[done, "kept volume v"]);
+    assert_eq!((line.level, line.text.as_str()), (Level::Info, "stopped m"));
+
+    let refused = "the m container could not be stopped; `chap-devops up` removes it as an orphan";
+    let line = stop_said(Some(refused), &[refused, "kept volume v"]);
+    assert_eq!(line.level, Level::Warning);
+    assert_eq!(
+        line.text,
+        "m is out of the deployment, but the m container could not be stopped; \
+         `chap-devops -C /srv/chap up` removes it as an orphan"
+    );
+
+    let line = stop_said(None, &[]);
+    assert_eq!(
+        (line.level, line.text.as_str()),
+        (Level::Info, "took m out of the deployment")
+    );
+
+    let failed = stop_line(
+        "m",
+        Path::new("/srv/chap"),
+        &Err(anyhow::anyhow!("no lock")),
+    );
+    assert_eq!(failed.level, Level::Warning);
+    assert_eq!(failed.text, "could not stop m: no lock");
 }

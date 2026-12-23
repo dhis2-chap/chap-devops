@@ -70,12 +70,17 @@ fn the_settings_round_trip_with_their_defaults() {
             image: "dhis2/core-dev".into(),
             seed: Dhis2Seed::From("dumps/laos.sql.gz".into()),
             seed_password: true,
+            database: Some(Dhis2Database {
+                seeded: true,
+                seed_password: true,
+            }),
             modeling_app: ModelingApp::Unstable,
             modeling_app_build: None,
             connected_at: None,
         },
         dhis2_external: None,
         chap_core_external: None,
+        published_on: None,
     };
     let text = yaml_serde::to_string(&components).unwrap();
     assert!(text.contains("chap-core:\n"), "{text}");
@@ -246,13 +251,18 @@ fn the_seed_dump_comes_from_the_table_and_an_unlisted_minor_has_none() {
     assert_eq!(dhis2_minor("2.42.1.1"), "2.42");
     assert_eq!(dhis2_minor(" 2.41.7 "), "2.41");
     assert_eq!(dhis2_minor("latest"), "latest", "a tag with no dots at all");
+    // DHIS2 publishes the same version without the `2.` too.
+    assert_eq!(dhis2_minor("42"), "2.42");
+    assert_eq!(dhis2_minor("42.7.1-20261211T150435Z"), "2.42");
 
     assert_eq!(
         dhis2_seed_dump(DHIS2_DEFAULT_TAG),
         Some(crate::compose::render::DHIS2_DEFAULT_SEED_URL),
         "the minor chap-devops pins by default has a dump"
     );
-    assert_eq!(dhis2_seed_dump("2.42.3"), dhis2_seed_dump("2.42"));
+    for tag in ["2.42.3", "42", "42.7"] {
+        assert_eq!(dhis2_seed_dump(tag), dhis2_seed_dump("2.42"), "{tag}");
+    }
     // The 2.41 dump is no longer published, so 2.41 starts empty.
     assert_eq!(dhis2_seed_dump("2.41"), None);
     // Nothing is guessed for a line the table does not list.
@@ -538,6 +548,7 @@ fn the_dhis2_notes_say_what_the_first_start_does_and_where_to_change_it() {
         "the minor line, not the tag: {unknown}"
     );
     assert!(!unknown.contains("2.40.1"), "{unknown}");
+    assert!(dhis2_unknown_seed("43.1").contains("no DHIS2 demo dump for 2.43,"));
     assert!(
         unknown.contains("`chap-devops components enable dhis2 --seed URL`"),
         "{unknown}"
@@ -593,6 +604,9 @@ fn the_dhis2_notes_say_what_the_first_start_does_and_where_to_change_it() {
     assert!(!forward.contains('\n'), "{forward}");
     // A tag that is not a version is not judged a move forward.
     assert!(dhis2_tag_change_note("2.42", "master").contains("older image"));
+    // A tag without the `2.` is the same version, in both directions.
+    assert!(dhis2_tag_change_note("2.42", "41").contains("older image"));
+    assert!(dhis2_tag_change_note("2.42", "43").contains("cannot be undone"));
 
     let moved = dhis2_tag_change_note("2.42", "2.41");
     assert!(moved.contains("from 2.42 to 2.41"), "{moved}");
@@ -701,6 +715,7 @@ fn a_loopback_chap_core_has_a_port_to_look_for_a_container_on() {
     assert_eq!(port("https://localhost/api"), Some(443));
     assert_eq!(port("http://chap.example.org:8000"), None);
     assert_eq!(port("http://localhostile:8000"), None);
+    assert_eq!(port("http://[::1]:8002"), Some(8002));
 }
 
 /// Option 10 of the AI page: chap-core from its checkout with
@@ -773,8 +788,11 @@ fn the_tag_follows_the_dump_and_never_goes_below_it() {
     assert_eq!(tag_for_dump("2.42", None).unwrap(), "2.42");
     assert_eq!(tag_for_dump("2.42", Some("2.43.1")).unwrap(), "2.43.1");
     assert_eq!(tag_for_dump("2.42", Some("master")).unwrap(), "master");
-    let older = tag_for_dump("2.42", Some("2.41")).unwrap_err().to_string();
-    assert!(older.contains("use `--dhis2-tag 2.42` or newer"), "{older}");
+    assert_eq!(tag_for_dump("2.42", Some("42")).unwrap(), "42");
+    for tag in ["2.41", "41", "41.11"] {
+        let older = tag_for_dump("2.42", Some(tag)).unwrap_err().to_string();
+        assert!(older.contains("use `--dhis2-tag 2.42` or newer"), "{older}");
+    }
     let old_dump = tag_for_dump("2.40", None).unwrap_err().to_string();
     assert!(
         old_dump.contains("supports DHIS2 2.41 and newer"),
@@ -792,8 +810,13 @@ fn a_dhis2_tag_older_than_the_oldest_supported_is_refused() {
         "{refused}"
     );
     assert!(refused.contains("`--tag 2.41` or newer"), "{refused}");
-    assert!(dhis2_tag_arg("2.39.1", "--dhis2-tag").is_err());
-    for tag in ["2.41", "2.41.3", "2.42", "2.43.1", "master", "latest"] {
+    for tag in ["2.39.1", "40", "40.12", "39.1"] {
+        assert!(dhis2_tag_arg(tag, "--dhis2-tag").is_err(), "{tag}");
+    }
+    // A commit and a date start with digits and are not versions.
+    for tag in [
+        "2.41", "2.41.3", "2.42", "2.43.1", "41", "42.7", "master", "latest", "7f3a9c2", "20261211",
+    ] {
         assert_eq!(dhis2_tag_arg(tag, "--tag").unwrap(), tag);
     }
 }
@@ -846,4 +869,36 @@ fn the_modeling_app_follows_the_dhis2_in_use() {
         components.modeling_app_build().unwrap().short_commit(),
         "0c30f8d"
     );
+}
+
+#[test]
+fn a_host_url_is_localhost_unless_the_ports_are_on_one_other_address() {
+    let url = |address: Option<&str>| {
+        Components {
+            published_on: address.map(|a| a.parse().unwrap()),
+            ..Components::default()
+        }
+        .host_url(8790)
+    };
+    for address in [None, Some("127.0.0.1"), Some("0.0.0.0"), Some("::")] {
+        assert_eq!(url(address), "http://localhost:8790", "{address:?}");
+    }
+    assert_eq!(url(Some("10.0.0.7")), "http://10.0.0.7:8790");
+    assert_eq!(url(Some("::1")), "http://[::1]:8790");
+}
+
+#[test]
+fn only_a_chap_core_off_this_machine_calls_over_the_network() {
+    let calls = |host: &str, linux| {
+        let mut external = external_chap_core("http://localhost:8000").unwrap();
+        external.models_host = host.to_string();
+        external.calls_over_network(linux)
+    };
+    assert!(!calls("localhost", true));
+    assert!(calls(HOST_GATEWAY, true));
+    assert!(
+        !calls(HOST_GATEWAY, false),
+        "Docker Desktop reaches loopback"
+    );
+    assert!(calls("models.example.org", false));
 }

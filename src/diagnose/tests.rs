@@ -75,6 +75,15 @@ fn a_refused_database_maps_to_the_database() {
         entry.hint.as_deref(),
         Some("the database or valkey did not come up; run `chap-devops logs postgres`")
     );
+    // DHIS2 has a database of its own.
+    let dhis2 = Unhealthy::of(
+        "dhis2",
+        "ERROR HikariPool-1 - Connection to dhis2-db:5432 refused: could not connect\n",
+    );
+    assert_eq!(
+        dhis2.hint.as_deref(),
+        Some("the DHIS2 database did not come up; run `chap-devops logs dhis2-db`")
+    );
 }
 
 #[test]
@@ -99,7 +108,7 @@ fn a_log_with_nothing_wrong_in_it_says_nothing() {
     let entry = Unhealthy::of("chap", logs);
     assert!(entry.is_empty());
     assert!(why_lines("").is_empty());
-    assert!(hint_for(&[]).is_none());
+    assert!(hint_for("chap", &[]).is_none());
     assert!(block(&[entry], &Out::default()).is_empty());
 }
 
@@ -179,6 +188,27 @@ fn the_failed_up_names_the_service_behind_the_container() {
     );
 }
 
+/// The same failure as compose draws it with `--progress tty`, cursor moves
+/// and colours included, as `up` keeps it once the escapes are removed.
+#[test]
+fn a_failed_up_drawn_in_place_names_the_same_service() {
+    let drawn = concat!(
+        "\x1b[?25l\x1b[2K[+] up 2/2\n",
+        "\x1b[2K \x1b[33m\u{2834}\x1b[0m Container trap-a-1ab2c3-chap-1  Waiting  \x1b[34m1.6s\x1b[0m\n",
+        "\x1b[?25h\x1b[?25l\x1b[2A\x1b[0G\x1b[2K[+] up 2/2\n",
+        "\x1b[2K \x1b[32m\u{2714}\x1b[0m Container trap-a-1ab2c3-postgres-1  \x1b[32mHealthy\x1b[0m\n",
+        "\x1b[2K \x1b[31m\x1b[1m\u{2718}\x1b[0m Container trap-a-1ab2c3-chap-1  ",
+        "\x1b[31m\x1b[1mError\x1b[0m dependency chap failed to start  \x1b[34m1.6s\x1b[0m\n",
+        "\x1b[?25hdependency failed to start: container trap-a-1ab2c3-chap-1 is unhealthy\n",
+    );
+    let kept = String::from_utf8_lossy(&crate::docker::strip_ansi(drawn.as_bytes())).into_owned();
+    assert!(is_health_failure(&kept));
+    assert_eq!(
+        blamed_services(&kept, &[], Some("trap-a-1ab2c3")),
+        vec!["chap".to_string()]
+    );
+}
+
 #[test]
 fn stderr_that_is_not_a_health_failure_is_left_alone() {
     for text in [
@@ -232,26 +262,19 @@ fn the_block_names_the_service_and_indents_what_it_said() {
     // The headline is the line that names the cause, not just the newest
     // one: what a `doctor` check has room for is the reason.
     assert!(
-        headline(std::slice::from_ref(&entry))
+        headline(&entry)
             .unwrap()
             .contains("password authentication failed"),
         "{entry:#?}"
     );
     assert!(
-        headline(std::slice::from_ref(&entry))
-            .unwrap()
-            .chars()
-            .count()
-            <= HEADLINE_WIDTH,
+        headline(&entry).unwrap().chars().count() <= HEADLINE_WIDTH,
         "a headline fits the one line a doctor check gives it"
     );
     // With nothing recognisable in them, the newest line is the headline.
     let plain = Unhealthy::of("chap", "ERROR: it broke\nERROR: it broke again\n");
-    assert_eq!(
-        headline(std::slice::from_ref(&plain)).as_deref(),
-        Some("ERROR: it broke again")
-    );
-    assert_eq!(headline(&[]), None);
+    assert_eq!(headline(&plain).as_deref(), Some("ERROR: it broke again"));
+    assert_eq!(headline(&Unhealthy::of("chap", "")), None);
 
     // A container whose healthcheck has not failed - because docker keeps
     // resetting it while the container crash-loops - says the other thing.

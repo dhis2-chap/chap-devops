@@ -2,6 +2,7 @@
 //! their list, the default for a train command, and the pull.
 
 use crate::commands::Ctx;
+use crate::commands::chap::refuse_offline;
 use crate::docker;
 use crate::error::{ChapError, Result};
 use crate::output;
@@ -98,13 +99,10 @@ pub(in crate::commands::chapkit) fn list(ctx: &Ctx) -> Result<()> {
                 ]
             })
             .collect();
-        print!(
-            "{}",
-            ctx.out.table(
-                &["NAME", "IMAGE", "PLATFORMS", "LOCAL", "WHAT IT HAS"],
-                &rows
-            )
-        );
+        crate::output::print_text(&ctx.out.table(
+            &["NAME", "IMAGE", "PLATFORMS", "LOCAL", "WHAT IT HAS"],
+            &rows,
+        ))?;
     }
     let list = ImageList { images };
     ctx.out.report(&list, |r| {
@@ -151,20 +149,18 @@ pub(super) fn amd64_only(image: &str) -> bool {
     image.contains("chapkit-r-inla")
 }
 
-/// Pull the image when this docker does not have it.
-pub(super) fn ensure_image(image: &str) -> Result<()> {
+/// Pull the image when this docker does not have it, and `--offline` allows
+/// that.
+pub(super) fn ensure_image(ctx: &Ctx, image: &str) -> Result<()> {
+    refuse_offline(ctx, image)?;
     if docker::image_is_local(image) {
         return Ok(());
     }
     output::notice(&format!("pulling {image}, which this docker does not have"));
-    let mut args: Vec<String> = vec!["pull".to_string()];
-    if amd64_only(image) {
-        args.extend(["--platform", crate::compose::AMD64_PLATFORM].map(str::to_string));
-    }
-    args.push(image.to_string());
-    match docker::run_plain(&args)? {
-        0 => Ok(()),
-        _ => Err(ChapError::Usage(format!(
+    let platform = amd64_only(image).then_some(crate::compose::AMD64_PLATFORM);
+    match docker::pull_image_for(image, platform) {
+        true => Ok(()),
+        false => Err(ChapError::Usage(format!(
             "this docker does not have {image}, and could not pull it; check the name, or build \
              it first with `docker build -t {image} .`"
         ))

@@ -67,10 +67,11 @@ pub const OGS_AUTH_KEY: &str = "authentication";
 /// folder, or a bucket of the `s3` component.
 pub const OGS_STORAGE_KEY: &str = "storage";
 
-/// Image OGS is deployed from. No release tags are published yet, so the
-/// default pin is the moving `main` tag.
+/// Image OGS is deployed from.
 pub const OGS_IMAGE: &str = "ghcr.io/dhis2/open-geo-service";
-/// Tag `ogs` follows unless `.env` pins another.
+/// Tag `ogs` follows unless `.env` pins another: the newest build. The
+/// newest release, 0.2.0, has no authentication and no S3 storage, so it cannot
+/// be the default yet.
 pub const OGS_DEFAULT_TAG: &str = "main";
 /// Container port OGS listens on, and the port chap-core reaches it at.
 pub const OGS_CONTAINER_PORT: u16 = 9000;
@@ -219,9 +220,27 @@ pub struct Components {
         skip_serializing_if = "Option::is_none"
     )]
     pub chap_core_external: Option<ExternalChapCore>,
+    /// The address the host ports are published on, from `.env` and never
+    /// from this file. `None` is every address.
+    #[serde(skip)]
+    pub published_on: Option<std::net::IpAddr>,
 }
 
 impl Components {
+    /// Where this machine reaches a published host port: `localhost`, unless
+    /// the ports are on one other address, because `localhost` does not answer
+    /// then.
+    pub fn host_url(&self, port: u16) -> String {
+        match self.published_on {
+            Some(address)
+                if !address.is_unspecified() && address != std::net::Ipv4Addr::LOCALHOST =>
+            {
+                format!("http://{}:{port}", crate::dotenv::address(address))
+            }
+            _ => format!("http://localhost:{port}"),
+        }
+    }
+
     /// Whether one component is on.
     pub fn is_enabled(&self, component: Component) -> bool {
         match component {
@@ -348,8 +367,7 @@ impl Components {
     /// as [`Components::port_of`]: a recorded port belongs to an instance that
     /// is switched off until something turns it on.
     pub fn ogs_url(&self) -> Option<String> {
-        self.port_of(Component::Ogs)
-            .map(|port| format!("http://localhost:{port}"))
+        self.port_of(Component::Ogs).map(|port| self.host_url(port))
     }
 
     /// The one cell that says how OGS is reached: its own host port, or the
@@ -375,7 +393,7 @@ impl Components {
     /// second copy of it to print here.
     pub fn dhis2_reach(&self) -> String {
         match self.port_of(Component::Dhis2) {
-            Some(port) => format!("http://localhost:{port}"),
+            Some(port) => self.host_url(port),
             None => "internal".to_string(),
         }
     }
@@ -392,6 +410,25 @@ impl Components {
             Dhis2Seed::Default => dhis2_seed_dump(&self.dhis2.image_tag),
             Dhis2Seed::None => None,
             Dhis2Seed::From(source) => Some(source.as_str()),
+        }
+    }
+
+    /// The record of a `dhis2_db` that is created now.
+    pub fn new_dhis2_database(&self) -> Dhis2Database {
+        let seeded = self.dhis2_seed_source().is_some();
+        Dhis2Database {
+            seeded,
+            seed_password: seeded && self.dhis2.seed_password,
+        }
+    }
+
+    /// Whether the users of the DHIS2 database have the seed password. Without
+    /// a record of the database, the setting is what there is to go by, and
+    /// not the tag, which can have moved since.
+    pub fn dhis2_has_seed_password(&self) -> bool {
+        match &self.dhis2.database {
+            Some(database) => database.seed_password,
+            None => self.dhis2.seed != Dhis2Seed::None && self.dhis2.seed_password,
         }
     }
 

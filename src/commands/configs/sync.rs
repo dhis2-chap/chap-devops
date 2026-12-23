@@ -170,13 +170,11 @@ pub(super) fn targets(ctx: &Ctx, project: &Project, ids: &[String]) -> Result<Ve
         let model = registry
             .get(given)
             .ok_or_else(|| ChapError::UnknownModel(given.clone()))?;
-        let enabled = project.state.models.get(&model.id).ok_or_else(|| {
-            anyhow::anyhow!(
-                "{} is not enabled in this deployment; enable it with `chap-devops models enable {}`",
-                model.id,
-                model.id
-            )
-        })?;
+        let enabled = project
+            .state
+            .models
+            .get(&model.id)
+            .ok_or_else(|| crate::commands::enable::not_enabled(&registry, given))?;
         if picked.iter().any(|target| target.id == model.id) {
             continue;
         }

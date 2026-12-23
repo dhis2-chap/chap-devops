@@ -255,14 +255,14 @@ After a change:
 
 ## In the Modeling App
 
-With DHIS2 in the deployment, the served model is in **Select model**, by
-the `name` in `MLproject`, with the commit that chap-devops gave chapkit.
+With DHIS2 in the deployment, the served model is in **Select modeling
+packages**, by the `name` in `MLproject`, with the commit that chap-devops gave chapkit.
 
 - An evaluation runs as for any other model.
-- `rain-model` has no covariates, so map only **Disease cases**.
-- Tested: Modeling App 7.3.0, DHIS2 2.42.6, chap-core v2.5.0.
-- 18 provinces of Laos, 2019 to 2024, 7 splits: 19 seconds.
-- chap-core also ran its three baselines on the same data.
+- `rain-model` has no covariates, so its dataset needs only `disease_cases`.
+- In a test with chap-core v2.5.0, 18 provinces of Laos, 2019 to 2024, with 7
+  splits took 19 seconds.
+- chap-core also ran its baselines on the same data.
 
 ---
 
@@ -321,8 +321,8 @@ chapkit finished; it wrote MLproject
 
 ## What was tested
 
-On chap-core `master` before v2.5.0 (chapkit 2.4.0), macOS arm64. Each model was served
-with `mlproject run` and evaluated with `chap-devops chap eval`:
+On chapkit 2.4.0 and macOS arm64. Each model was served with `mlproject run` and
+evaluated with `chap-devops chap eval`:
 
 | Image | The models that pass |
 | --- | --- |

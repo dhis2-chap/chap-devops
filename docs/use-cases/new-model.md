@@ -1,9 +1,13 @@
 # A new model of your own
 
 For starting a new forecasting model: `chap-devops models new` makes the project,
-Docker builds its image, and a chap-devops deployment trains it, predicts with it
-and scores it through chap-core. Python, uv, R and the chapkit CLI are not
-necessary on the machine.
+and a chap-devops deployment trains it, predicts with it and scores it through
+chap-core. There are two ways to run it:
+
+- **With no image**, from its folder. You need uv, and R for an R model. A change
+  is live in seconds, so this is the fast way while you write the model.
+- **As an image** that Docker builds. Python, uv and R are not necessary on the
+  machine, and the image is what you publish in the end.
 
 ## Make the project
 
@@ -13,7 +17,7 @@ chap-devops models new dengue-lags
 
 ```text
 created dengue-lags in dengue-lags (fn-py template, service id dengue-lags)
-next: build the image as `dengue-lags/README.md` says, then run `chap-devops run dengue-lags:dev`
+next: commit it, then run `chap-devops models dev dengue-lags` from a deployment to use it with no build, or build the image as `dengue-lags/README.md` says
 ```
 
 The default type, `fn-py`, is a chapkit service with the model in Python, in
@@ -25,9 +29,36 @@ The example model predicts, for each location, the mean of `disease_cases` in
 the last `window` periods. Replace it with your model. `README.md` in the
 project lists the files to change.
 
+## Run it with no image
+
+This is for a chapkit service (`fn-py` and the `shell-*` types). For an
+MLproject type, use `chap-devops chapkit mlproject run DIR` in place of `models
+dev`.
+
+```sh
+cd dengue-lags
+git init && git add . && git commit -m "feat: first version"
+cd ..
+chap-devops init lab --models none
+cd lab
+chap-devops up --wait
+chap-devops models dev ../dengue-lags --reload
+```
+
+It worked when a line says `dengue-lags 0.1.0 is ready in chap-core`. In another
+terminal, in `lab`:
+
+```sh
+chap-devops models test dengue-lags --backtest --seed 7
+```
+
+[Your model from its checkout, with Chap](./model-on-host.md) explains each step,
+and what to do after a change. When the model is good, build its image.
+
 ## Build the image
 
-In the project:
+If you did the section above, press Ctrl-C to stop `models dev`, run
+`cd ../dengue-lags`, and leave out the first two lines. In the project:
 
 ```sh
 cd dengue-lags
@@ -40,7 +71,10 @@ chap-core stores a model only if the image has a git revision, so build from
 a commit with `GIT_REVISION`. The first build pulls the base image,
 `ghcr.io/dhis2-chap/chapkit-py`. A rebuild takes some seconds.
 
-## Run it with chap-core
+## Run the image with chap-core
+
+Stop `models dev` first, if it runs. If you made `lab` above, leave the first
+line out.
 
 ```sh
 chap-devops init lab --models none
@@ -54,7 +88,7 @@ chap-devops status
 configured model `default`. `chap-devops status` then shows:
 
 ```text
-chap-core   up   http://localhost:8700   2.4.0   auth: off
+chap-core   up   http://localhost:8700   2.9.0   auth: off
 
 MODEL        STATE       REACH          LAST PING
 dengue-lags  registered  via chap-core  3s ago
@@ -99,7 +133,7 @@ dengue-lags    pass      13s   crps 41.4  mae 41.4  rmse 43.2
 1 of 1 model passes
 ```
 
-The Modeling App shows `long` as a model to pick, next to `default`. See
+The Modeling App shows `long` under **Model configuration**, next to `default`. See
 [Configured models](../models.md#configured-models).
 
 ## After a change
@@ -116,7 +150,7 @@ an MLproject type), for example to `0.1.1`. Then commit, and build with the
 same `docker build` line. In `lab`:
 
 ```sh
-chap-devops restart
+chap-devops up --wait
 chap-devops models test dengue_lags --backtest --seed 7
 ```
 
@@ -124,12 +158,11 @@ chap-devops models test dengue_lags --backtest --seed 7
 dengue-lags    pass      13s   crps 39.5  mae 39.5  rmse 42.3
   configured model: default (id 16)
 
-created configured models in chap-core for dengue_lags (default)
 1 of 1 model passes
 ```
 
 In this run, the change was `window: int = 4` in `main.py`, so the score is
-different. The backtest created the configured model `default` of version 0.1.1. A configured
+different. `chap-devops up` created the configured model `default` of version 0.1.1. A configured
 model belongs to one version, so `long` is not there for 0.1.1: add it again
 with `chap-devops models configs add`.
 
@@ -139,8 +172,7 @@ workflow in `.github/workflows/publish.yml` builds it and publishes it to GHCR.
 Then `chap-devops models add` takes the repository URL, as in
 [Models outside the marketplace](../models.md#models-outside-the-marketplace).
 
-These lines come from chap-devops 0.101.0 with this change, chap-core 2.4.0 and
-chapkit 2.3.1 on macOS (arm64, the image under amd64 emulation), on
+These lines come from chap-devops 0.101.0, chap-core 2.4.0 and chapkit 2.3.1 on macOS (arm64, the image under amd64 emulation), on
 2026-10-08.
 
 More: [A new model project](../models.md#a-new-model-project).

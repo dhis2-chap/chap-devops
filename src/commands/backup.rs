@@ -29,6 +29,7 @@ use crate::output;
 use crate::project::Project;
 use capture::{capture_components, capture_models, dump_database};
 use quiesce::Running;
+pub(crate) use quiesce::wait_after_resume;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -48,18 +49,30 @@ pub struct BackupReport {
 /// Ctrl-C stops the run at the next step: the service held still is let go,
 /// no archive is written and the stage is removed. A second Ctrl-C exits at
 /// once, and `chap-devops up` then resumes what is still paused.
+///
+/// The state lock is held to the end: a `models disable` or an `update` in
+/// the middle would give an archive whose state files, compose files and
+/// volumes do not agree. It is held until the paused services are healthy
+/// again, so an `up` that waits for it does not find them unhealthy. Commands
+/// that only read, such as `status`, do not wait for it.
 pub fn run(ctx: &Ctx, args: &BackupCreateArgs) -> Result<()> {
-    let project = ctx.project()?;
+    let (project, lock) = ctx.project_mut()?;
+    lock.name_holder("`chap-devops backup create`");
     let out = destination(&project, args.out.as_deref())?;
     crate::interrupt::install();
+    crate::interrupt::set_left_behind(Some(
+        "a service can still be paused or stopped for the backup; run `chap-devops up` to start it \
+         again"
+            .to_string(),
+    ));
     let mut running = Running::new(&project);
     let result = create(ctx, &project, &out, &mut running, args);
-    match result {
-        Err(_) if crate::interrupt::requested() => {
-            Err(interrupted(&running.resumed, &running.stuck))
-        }
-        result => result,
+    crate::interrupt::set_left_behind(None);
+    if result.is_err() && crate::interrupt::requested() {
+        return Err(interrupted(&running.resumed, &running.stuck));
     }
+    running.wait_until_healthy();
+    finish(ctx, result?, &running)
 }
 
 /// The error of a run that Ctrl-C stopped: what it leaves behind. `resumed`
@@ -70,11 +83,11 @@ fn interrupted(resumed: &[String], stuck: &[String]) -> anyhow::Error {
     match resumed.len() {
         0 => {}
         1 => said.push(format!(
-            "{} was paused for the backup and runs again",
+            "{} was held for the backup and runs again",
             resumed.join(", ")
         )),
         _ => said.push(format!(
-            "{} were paused for the backup and run again",
+            "{} were held for the backup and run again",
             resumed.join(", ")
         )),
     }
@@ -88,21 +101,21 @@ fn interrupted(resumed: &[String], stuck: &[String]) -> anyhow::Error {
     crate::error::ChapError::Interrupted(said.join("; ")).into()
 }
 
-/// [`run`] up to the report, with the stage that is removed when it returns.
+/// [`run`] up to the archive, with the stage that is removed when it returns.
 fn create(
     ctx: &Ctx,
     project: &Project,
     out: &Path,
     running: &mut Running,
     args: &BackupCreateArgs,
-) -> Result<()> {
+) -> Result<BackupReport> {
     let out = out.to_path_buf();
     let stage = Stage::new(&project.chap_devops_dir(), "backup")?;
     let mut members = vec![MANIFEST_MEMBER.to_string()];
 
     // Files. Always: without them the archive says nothing about what it is a
     // backup of, and they are the cheapest part by orders of magnitude.
-    let files = backup::project_files(&project.dir);
+    let files = backup::project_files(&project.dir)?;
     for rel in &files {
         let dst = stage.path(&format!("{FILES_MEMBER}/{rel}"))?;
         std::fs::copy(backup::join_relative(&project.dir, rel), &dst)
@@ -162,48 +175,68 @@ fn create(
             .map_err(|e| anyhow::anyhow!("creating {}: {e}", parent.display()))?;
     }
     write_archive(&out, &stage.dir, &members)?;
-
-    // A volume that could not be read is a backup that is not whole: the
-    // archive stays, for what it does hold, and the run fails so a cron job
-    // or a script hears about it.
-    let failed = failed_reads(&manifest);
-    if !failed.is_empty() {
-        for (name, why) in skip_reasons(&manifest) {
-            output::warn(&format!("{name}: {why}"));
-        }
-        return Err(anyhow::anyhow!(
-            "{} was written without the data of {} (see the warnings above); fix what stopped \
-             the read, then `chap-devops backup create` again",
-            out.display(),
-            failed.join(", ")
-        ));
-    }
-
-    let report = BackupReport {
+    Ok(BackupReport {
         size_bytes: backup::file_size(&out),
         path: out,
         manifest,
         no_chap_core,
-    };
-    ctx.out.report(&report, |lines| say(&report, lines))
+    })
 }
 
-/// The models and volumes whose read failed, as opposed to data there was no
-/// reason to read: a model never started has nothing to lose.
-fn failed_reads(manifest: &backup::Manifest) -> Vec<&str> {
-    manifest
-        .models
-        .iter()
-        .filter(|m| m.failed)
-        .map(|m| m.service_id.as_str())
-        .chain(
-            manifest
-                .components
-                .iter()
-                .filter(|c| c.failed)
-                .map(|c| c.volume.as_str()),
-        )
+/// Report the archive, or fail when it does not hold everything it had to.
+fn finish(ctx: &Ctx, report: BackupReport, running: &Running) -> Result<()> {
+    // A volume that could not be read is a backup that is not whole: the
+    // archive stays, for what it does hold, and the run fails so a cron job
+    // or a script hears about it.
+    if let Some(err) = partial(&report.manifest, &report.path) {
+        return Err(err);
+    }
+    ctx.out.report(&report, |lines| {
+        // A person has read these already, while the run went on.
+        if ctx.out.json {
+            for warning in &running.warned {
+                lines.warning(warning.as_str());
+            }
+        }
+        say(&report, lines)
+    })
+}
+
+/// The models and volumes whose read failed, each with why, as opposed to
+/// data there was no reason to read: a model never started has nothing to
+/// lose.
+fn failed_reads(manifest: &Manifest) -> Vec<(&str, &str)> {
+    let models = manifest.models.iter().filter(|m| m.failed);
+    let components = manifest.components.iter().filter(|c| c.failed);
+    models
+        .map(|m| (m.service_id.as_str(), m.skipped.as_deref()))
+        .chain(components.map(|c| (c.volume.as_str(), c.skipped.as_deref())))
+        .map(|(name, why)| (name, why.unwrap_or("the read failed")))
         .collect()
+}
+
+/// The error of a run that wrote an archive without data it had to read, or
+/// `None` when nothing failed. Each reason is a cause of the error, so
+/// `--json` carries it too.
+fn partial(manifest: &Manifest, out: &Path) -> Option<anyhow::Error> {
+    let failed = failed_reads(manifest);
+    let names: Vec<&str> = failed.iter().map(|(name, _)| *name).collect();
+    let summary = format!(
+        "{} was written without the data of {}; fix what stopped the read, then run \
+         `chap-devops backup create` again",
+        out.display(),
+        names.join(", ")
+    );
+    let mut reasons = failed
+        .iter()
+        .rev()
+        .map(|(name, why)| format!("{name}: {why}"));
+    let last = anyhow::anyhow!(reasons.next()?);
+    Some(
+        reasons
+            .fold(last, |err, reason| err.context(reason))
+            .context(summary),
+    )
 }
 
 /// Pack the stage into a temporary sibling of `out` and rename it into place.

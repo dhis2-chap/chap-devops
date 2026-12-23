@@ -11,6 +11,14 @@ pub fn standalone_closing_lines(
     models: &[ModelStatus],
     components: &[ComponentStatus],
 ) -> Vec<String> {
+    // Without an answer from docker there is nothing to count.
+    if models.iter().any(|m| m.state == ModelState::Unknown)
+        || components
+            .iter()
+            .any(|c| c.state == ComponentState::Unknown)
+    {
+        return vec![UNKNOWN.to_string()];
+    }
     let mut lines = Vec::new();
     if !models.is_empty() {
         let total = models.len();
@@ -27,6 +35,11 @@ pub fn standalone_closing_lines(
             .iter()
             .filter(|m| m.state == ModelState::Paused)
             .count();
+        let broken: Vec<&str> = models
+            .iter()
+            .filter(|m| m.state == ModelState::Unhealthy)
+            .map(|m| m.id.as_str())
+            .collect();
         lines.push(if stopped == total {
             NOTHING_RUNNING.to_string()
         } else if stopped > 0 {
@@ -36,6 +49,8 @@ pub fn standalone_closing_lines(
             )
         } else if paused > 0 {
             paused_closing(paused, total, noun)
+        } else if let Some(line) = broken_closing(&broken, total, noun) {
+            line
         } else if let Some(first) = models
             .iter()
             .find(|m| m.state == ModelState::RunningNotAnswering)
@@ -70,6 +85,10 @@ pub fn standalone_closing_lines(
 /// line names the deployment rather than a product it does not contain.
 pub const NOTHING_RUNNING: &str =
     "nothing in this deployment is running; start it with `chap-devops up`";
+
+/// The same line when docker could not be asked. The warning before it says why.
+pub const UNKNOWN: &str = "chap-devops does not know what runs in this deployment; `chap-devops doctor` \
+     checks docker";
 
 /// The one line the component rows add up to, for a deployment chap-core is not
 /// a component of.
@@ -113,17 +132,8 @@ pub fn components_closing_line(rows: &[ComponentStatus]) -> String {
     if paused > 0 {
         return paused_closing(paused, total, noun);
     }
-    let broken: Vec<&str> = rows
-        .iter()
-        .filter(|row| row.state == ComponentState::Unhealthy)
-        .map(|row| row.name.as_str())
-        .collect();
-    if let Some(first) = broken.first() {
-        let verb = if broken.len() == 1 { "is" } else { "are" };
-        return format!(
-            "{} of {total} {noun} {verb} unhealthy; `chap-devops logs {first}` says why",
-            broken.len()
-        );
+    if let Some(line) = broken_components(rows) {
+        return line;
     }
     let starting = rows
         .iter()
@@ -141,6 +151,31 @@ pub fn components_closing_line(rows: &[ComponentStatus]) -> String {
         [_, _] => "both components are up".to_string(),
         _ => format!("all {total} {noun} are up"),
     }
+}
+
+/// The line for the components that are broken, or `None` when none is.
+pub fn broken_components(rows: &[ComponentStatus]) -> Option<String> {
+    let broken: Vec<&str> = rows
+        .iter()
+        .filter(|row| row.state == ComponentState::Unhealthy)
+        .map(|row| row.broken.as_deref().unwrap_or(&row.name))
+        .collect();
+    let noun = match rows.len() {
+        1 => "component",
+        _ => "components",
+    };
+    broken_closing(&broken, rows.len(), noun)
+}
+
+/// The closing line for broken rows: `1 of 2 components is unhealthy;
+/// `chap-devops logs ogs` says why`. `broken` holds the services to read.
+fn broken_closing(broken: &[&str], total: usize, noun: &str) -> Option<String> {
+    let first = broken.first()?;
+    let verb = if broken.len() == 1 { "is" } else { "are" };
+    Some(format!(
+        "{} of {total} {noun} {verb} unhealthy; `chap-devops logs {first}` says why",
+        broken.len()
+    ))
 }
 
 /// The closing line for rows whose container is paused: `1 of 2 components
@@ -396,6 +431,10 @@ pub fn hints(
                 "{}: read `chap-devops logs {}`; a model still starting answers in a moment",
                 row.id, row.id
             )),
+            ModelState::Unhealthy => Some(format!(
+                "{}: its container does not stay up; `chap-devops logs {}` says why",
+                row.id, row.id
+            )),
             ModelState::Unreachable => Some(unreachable_hint(row, elsewhere)),
             ModelState::NotConfigured
                 if revisions.iter().any(|w| {
@@ -412,7 +451,10 @@ pub fn hints(
             )),
             // The warning above the closing lines names `chap-devops up` for it.
             ModelState::Paused => None,
-            ModelState::Registered | ModelState::Unmanaged | ModelState::Up => None,
+            ModelState::Registered
+            | ModelState::Unmanaged
+            | ModelState::Up
+            | ModelState::Unknown => None,
         })
         .collect()
 }

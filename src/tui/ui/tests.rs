@@ -102,9 +102,15 @@ fn a_normal_terminal_shows_the_title_the_table_and_the_summary() {
     assert!(screen.contains("i for details"), "{screen}");
     assert!(screen.contains("requires population"), "{screen}");
     assert!(
-        !screen.contains("Bayesian hierarchical"),
-        "the summary text is behind `i`, not on the strip:\n{screen}"
+        screen.contains("Bayesian hierarchical"),
+        "the empty rows say what the model is:\n{screen}"
     );
+    assert!(screen.contains("Marketplace · 2 starters hidden, t shows"));
+
+    // A list that needs its rows keeps them.
+    let short = render(&app, 120, 12);
+    assert!(short.contains("i for details"), "{short}");
+    assert!(!short.contains("Bayesian hierarchical"), "{short}");
 }
 
 /// The headings mean nothing if they sit over the wrong columns.
@@ -143,16 +149,17 @@ fn state_with_ewars(registry: &Registry, host_port: Option<u16>) -> ProjectState
             service_id: model.service_id.clone(),
             image: model.source.image.clone(),
             image_tag: model
-                .version(&model.channels.stable)
+                .version(model.channels.stable.as_deref().unwrap())
                 .expect("stable resolves")
                 .image_tag
                 .clone(),
             image_digest: None,
-            version: model.channels.stable.clone(),
+            version: model.channels.stable.clone().unwrap(),
             channel: Some(Channel::Stable),
             host_port,
             bind: None,
             data_dir: "/app/data".into(),
+            data_dir_given: false,
             user: "chapkit:chapkit".into(),
             user_from: Default::default(),
             platform: Some("linux/amd64".into()),
@@ -230,9 +237,10 @@ fn a_pending_change_is_marked_before_it_is_saved() {
     let line = row_line(&app, row, &columns, true, &theme());
     assert_eq!(line.spans[1].content, "✓ ");
     assert!(
-        line_text(&line).contains("via chap-core"),
-        "a row toggled off and on again comes back without its port"
+        line_text(&line).contains("5001"),
+        "a row toggled off and on again comes back with its port"
     );
+    assert!(!app.has_changes());
 
     // A row the project never had reads as an addition.
     let mut fresh = App::new(&registry, &ProjectState::default());
@@ -356,8 +364,13 @@ fn a_changed_port_is_listed_as_an_update() {
     let screen = render(&app, 120, 40);
     assert!(screen.contains("1 pending change "), "{screen}");
     let line = line_with(&screen, "publish port 5010");
-    assert!(line.contains("+ CHAP-EWARS"), "{line}");
-    assert!(screen.contains("5010"), "the column shows it too");
+    assert!(line.contains("~ CHAP-EWARS"), "{line}");
+    // The row carries the same mark, so a change is seen in the table too.
+    let row = line_with(&screen, EWARS);
+    assert!(
+        row.contains("~ CHAP-EWARS") && row.contains("5010"),
+        "{row}"
+    );
 }
 
 /// The port dialog: what is being typed, what the row has now, and - when
@@ -457,7 +470,7 @@ fn a_pinned_row_shows_its_pin_and_the_dialog_ticks_no_channel() {
     let older = model
         .versions
         .iter()
-        .find(|v| v.version != model.channels.stable)
+        .find(|v| model.channels.stable.as_deref() != Some(v.version.as_str()))
         .expect("ewars has an older version");
     let entry = state.models.get_mut(EWARS).unwrap();
     entry.channel = None;
@@ -467,7 +480,10 @@ fn a_pinned_row_shows_its_pin_and_the_dialog_ticks_no_channel() {
     let screen = render(&app, 120, 40);
     let row = line_with(&screen, "CHAP-EWARS");
     assert!(row.contains(&older.version), "{row}");
-    assert!(!row.contains(&model.channels.stable), "{row}");
+    assert!(
+        !row.contains(model.channels.stable.as_deref().unwrap()),
+        "{row}"
+    );
 
     app.reduce(Action::ChannelPrompt);
     let screen = render(&app, 120, 40);
@@ -682,10 +698,9 @@ fn the_palette_filters_and_runs_a_command() {
         screen.contains(&format!("{0} of {0} commands", app.commands().len())),
         "{screen}"
     );
-    assert!(
-        screen.contains("Refresh registry"),
-        "the strip lists them all"
-    );
+    for command in app.commands() {
+        assert!(screen.contains(&command.label), "{}", command.label);
+    }
 
     for c in "po".chars() {
         app.reduce(Action::PaletteChar(c));
@@ -748,7 +763,6 @@ fn the_footer_follows_what_is_pending_and_what_is_filtered() {
         "[v] channel",
         "[t] starters",
         "[/] filter",
-        "[s] save",
         "[ctrl+k] commands",
         "[?] help",
         "[q] quit",
@@ -768,7 +782,7 @@ fn the_footer_follows_what_is_pending_and_what_is_filtered() {
     assert!(plain.contains("[j/k] move"), "{plain}");
     assert!(plain.contains("[p] port"), "{plain}");
     assert!(plain.contains("[ctrl+k] commands"), "{plain}");
-    assert!(plain.contains("[s] save"), "{plain}");
+    assert!(!plain.contains("[s] save"), "nothing to save: {plain}");
     assert!(!plain.contains("[u] discard"), "{plain}");
     assert!(!plain.contains("[t] starters"), "{plain}");
 
@@ -933,8 +947,11 @@ fn the_overlays_render_on_top_in_rounded_boxes() {
     app.reduce(Action::Quit);
     let screen = render(&app, 100, 30);
     assert!(screen.contains("Quit"));
-    assert!(screen.contains("unsaved changes"));
-    assert!(screen.contains("Quit anyway?"));
+    assert!(screen.contains("1 unsaved change "), "{screen}");
+    assert!(
+        screen.contains("[s] save and close  [y] quit without saving  [n] keep editing"),
+        "{screen}"
+    );
 }
 
 #[test]
@@ -1081,6 +1098,7 @@ fn narrow_tables_drop_columns_instead_of_wrapping() {
     assert_eq!(wide.status, STATUS_W);
     assert_eq!(wide.port, PORT_W);
     assert_eq!(wide.kind, 0);
+    assert_eq!(wide.review, REVIEW_W);
 
     assert_eq!(columns(160, true).kind, KIND_W);
 
@@ -1091,6 +1109,10 @@ fn narrow_tables_drop_columns_instead_of_wrapping() {
     assert!(eighty.id < ID_MAX);
     assert_eq!(eighty.status, STATUS_W, "the assessment keeps its words");
     assert_eq!(eighty.port, PORT_MIN);
+    assert_eq!(
+        eighty.review, 0,
+        "the id keeps the room the review would take"
+    );
 
     // Sixty: the id goes first, then the enabled column narrows.
     let sixty = columns(58, false);
@@ -1107,15 +1129,67 @@ fn narrow_tables_drop_columns_instead_of_wrapping() {
     for inner in 0..200usize {
         let c = columns(inner, inner % 2 == 0);
         let used = MARKER_W
-            + [c.model, c.kind, c.id, c.status, c.version, c.port]
-                .iter()
-                .map(|w| if *w > 0 { w + 1 } else { 0 })
-                .sum::<usize>();
+            + [
+                c.model, c.kind, c.id, c.status, c.review, c.version, c.port, c.summary,
+            ]
+            .iter()
+            .map(|w| if *w > 0 { w + 1 } else { 0 })
+            .sum::<usize>();
         assert!(
             used <= inner.max(MARKER_W) + 1,
             "{inner}: {c:?} needs {used}"
         );
     }
+}
+
+/// A wide terminal says what each model is; one of the usual width has no room
+/// for it, and gives nothing else up to make some.
+#[test]
+fn a_wide_terminal_says_what_each_model_is() {
+    let registry = registry();
+    let app = App::new(&registry, &ProjectState::default());
+    let summary: String = app
+        .model(&app.rows[0])
+        .summary
+        .chars()
+        .take(SUMMARY_MIN)
+        .collect();
+    let wide = render(&app, 180, 30);
+    assert!(line_with(&wide, "MODEL").contains("WHAT IT IS"), "{wide}");
+    assert!(wide.contains(&summary), "{wide}");
+    assert!(!render(&app, 120, 30).contains("WHAT IT IS"));
+}
+
+/// A terminal too short for every command scrolls the palette, so the one
+/// Enter would run is always on the screen.
+#[test]
+fn a_short_palette_scrolls_with_its_cursor() {
+    let registry = registry();
+    let mut app = App::new(&registry, &ProjectState::default());
+    app.reduce(Action::Palette);
+    let commands = app.commands();
+    for command in &commands {
+        let screen = render(&app, 100, 14);
+        let row = line_with(&screen, &command.label);
+        assert!(row.contains("▸"), "{}:\n{screen}", command.label);
+        app.reduce(Action::Down);
+    }
+}
+
+/// The warning before a DHIS2 version change ends on what to run first, so it
+/// wraps on the footer instead of losing its end.
+#[test]
+fn a_long_footer_note_wraps_and_keeps_its_end() {
+    let registry = registry();
+    let mut app = App::new(&registry, &ProjectState::default());
+    app.message = Some(crate::components::dhis2_tag_change_note("2.42", "2.43"));
+    let screen = render(&app, 120, 30);
+    assert!(screen.contains("chap-devops backup create"), "{screen}");
+    assert!(screen.contains("cannot be undone"), "{screen}");
+    // A short terminal keeps its list, and marks the cut.
+    let short = render(&app, 80, 9);
+    assert!(short.lines().last().expect("a footer").contains('~'));
+    assert!(short.contains("Marketplace"), "{short}");
 }
 
 #[test]
@@ -1176,45 +1250,6 @@ fn the_box_gives_up_its_rules_before_its_rows() {
             assert_eq!(split_body(h, want).iter().sum::<u16>(), h, "{h}/{want}");
         }
     }
-}
-
-#[test]
-fn zz_dump_buffers() {
-    let registry = registry();
-    let mut app = App::new(&registry, &ProjectState::default());
-    eprintln!("=== IDLE 120 (default cursor) ===");
-    eprintln!("{}", render(&app, 120, 40));
-    while app.selected().map(|r| app.model(r).display_name.clone())
-        != Some("Rwanda Malaria BYM".to_string())
-    {
-        app.reduce(Action::Down);
-    }
-    eprintln!("=== IDLE 120 (Rwanda) ===");
-    eprintln!("{}", render(&app, 120, 40));
-    eprintln!("=== OVERLAY 120x40 (Rwanda) ===");
-    app.reduce(Action::Info);
-    eprintln!("{}", render(&app, 120, 40));
-    app.reduce(Action::Info);
-    eprintln!("=== IDLE 80x24 ===");
-    let plain = App::new(&registry, &ProjectState::default());
-    eprintln!("{}", render(&plain, 80, 24));
-    let mut app = App::new(&registry, &ProjectState::default());
-    app.reduce(Action::Toggle);
-    app.reduce(Action::Down);
-    app.reduce(Action::Toggle);
-    eprintln!("=== PENDING 120 ===");
-    eprintln!("{}", render(&app, 120, 40));
-
-    let app = App::new(&registry, &state_with_ewars(&registry, None));
-    let mut terminal = Terminal::new(TestBackend::new(120, 11)).expect("test backend starts");
-    terminal
-        .draw(|frame| draw(frame, &app, &theme()))
-        .expect("draw");
-    eprintln!("=== SVG ===");
-    eprintln!(
-        "{}",
-        crate::tui::screenshot::svg(terminal.backend().buffer(), &theme())
-    );
 }
 
 #[test]

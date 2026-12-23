@@ -1,7 +1,9 @@
 //! What the images on this machine are: the build a container runs, the
 //! digest it was pulled at, and how an image says it runs.
 
-use super::{Container, RunFn, docker_capture, docker_run, trace_command, verbose_exit};
+use super::{
+    Container, RunFn, docker_capture, docker_query, docker_run_capture, trace_command, verbose_exit,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::{Command, Stdio};
 
@@ -187,7 +189,7 @@ const IMAGE_CONFIG_FORMAT: &str = "{{.Config.User}}\t{{.Config.WorkingDir}}\t\
 
 /// What one image on this machine says about how it runs: `(user, working
 /// directory)`, or `None` when this machine's image store cannot answer for
-/// it as `linux/amd64`.
+/// it as `linux/amd64`. [`image_config_on`] asks for another platform.
 ///
 /// The same two fields the registry's config blob carries, which is what
 /// makes this the fallback for `chap-devops models add` when ghcr cannot be
@@ -195,24 +197,29 @@ const IMAGE_CONFIG_FORMAT: &str = "{{.Config.User}}\t{{.Config.WorkingDir}}\t\
 /// an empty field.
 ///
 /// The platform is pinned to [`crate::compose::AMD64_PLATFORM`], the one
-/// every overlay runs the model images as. Without it, a daemon on the
+/// that every model image has. Without it, a daemon on the
 /// containerd image store answers for the host's own architecture, and an
 /// arm64 host that has pulled only the amd64 variant is handed an empty
 /// config - which used to read as "runs as root". A docker that will not take
 /// the flag at all is asked again without it, because that answer is still
 /// better than none: [`is_flag_unsupported`].
 pub fn image_config(reference: &str) -> Option<(String, String)> {
-    image_config_with(reference, &docker_run)
+    image_config_on(reference, crate::compose::AMD64_PLATFORM)
 }
 
-/// [`image_config`] with the docker run injected, so the platform pin and its
+/// [`image_config`] for `platform`: the one that the overlay of a model runs.
+pub fn image_config_on(reference: &str, platform: &str) -> Option<(String, String)> {
+    image_config_with(reference, platform, &docker_query)
+}
+
+/// [`image_config_on`] with the docker run injected, so the platform pin and its
 /// fallback can be tested without a daemon.
-pub fn image_config_with(reference: &str, run: RunFn) -> Option<(String, String)> {
+pub fn image_config_with(reference: &str, platform: &str, run: RunFn) -> Option<(String, String)> {
     let mut args = vec![
         "image".to_string(),
         "inspect".to_string(),
         "--platform".to_string(),
-        crate::compose::AMD64_PLATFORM.to_string(),
+        platform.to_string(),
         "--format".to_string(),
         IMAGE_CONFIG_FORMAT.to_string(),
         reference.to_string(),
@@ -273,7 +280,7 @@ fn is_flag_unsupported(stderr: &str) -> bool {
         || lower.contains("requires api version")
 }
 
-/// Pull one image, showing docker's own progress, and say whether it worked.
+/// Pull one image, showing the progress, and say whether it worked.
 ///
 /// The progress goes to stderr, stdout included: it is narration, and stdout
 /// belongs to the command's answer, which under `--json` has to parse.
@@ -282,20 +289,56 @@ fn is_flag_unsupported(stderr: &str) -> bool {
 /// the model images are published for amd64 only, and an Apple Silicon host
 /// asked for its own architecture is told there is no matching manifest.
 pub fn pull_image(reference: &str) -> bool {
-    let args = [
-        "pull".to_string(),
-        "--platform".to_string(),
-        crate::compose::AMD64_PLATFORM.to_string(),
-        reference.to_string(),
-    ];
+    pull_image_for(reference, Some(crate::compose::AMD64_PLATFORM))
+}
+
+/// [`pull_image`] for `platform`, or for the platform of this machine.
+///
+/// The pull goes through `docker compose pull` with a file of one service on
+/// stdin, so it draws the same progress as `chap-devops up`: in colour and in
+/// place on a terminal. `docker pull` draws a list of layers with no colour.
+pub fn pull_image_for(reference: &str, platform: Option<&str>) -> bool {
+    use std::io::Write;
+
+    let args = pull_args();
     trace_command(&args);
-    Command::new("docker")
+    let child = Command::new("docker")
         .args(&args)
-        .stdin(Stdio::null())
+        .env("DOCKER_CLI_HINTS", "false")
+        .stdin(Stdio::piped())
         .stdout(std::io::stderr())
-        .status()
-        .map(|status| status.success())
-        .unwrap_or(false)
+        .spawn();
+    let Ok(mut child) = child else {
+        return false;
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        let file = pull_file(reference, platform);
+        if stdin.write_all(file.as_bytes()).is_err() {
+            let _ = child.kill();
+        }
+    }
+    child.wait().map(|status| status.success()).unwrap_or(false)
+}
+
+/// The compose project a pull runs under. A pull makes no container, network
+/// or volume, so the name is only what compose needs to have one.
+const PULL_PROJECT: &str = "chap-devops-pull";
+
+/// The arguments after `docker` for a pull of the file on stdin.
+pub(crate) fn pull_args() -> Vec<String> {
+    ["compose", "-p", PULL_PROJECT, "-f", "-", "pull"]
+        .map(str::to_string)
+        .to_vec()
+}
+
+/// The compose file of one service with `reference` as its image. JSON is
+/// YAML, and serde quotes the values.
+pub(crate) fn pull_file(reference: &str, platform: Option<&str>) -> String {
+    let mut service = serde_json::json!({ "image": reference });
+    if let Some(platform) = platform {
+        service["platform"] = serde_json::json!(platform);
+    }
+    serde_json::json!({ "services": { "pull": service } }).to_string()
 }
 
 /// `config.Entrypoint` then `config.Cmd` of a local image, for the
@@ -347,7 +390,7 @@ pub fn uid_gid_in_image(reference: &str, name: &str) -> Option<(u32, u32)> {
         "-c".to_string(),
         format!("id -u {name}; id -g {name}"),
     ];
-    let text = docker_capture(&args)?;
+    let text = docker_run_capture(&args)?;
     parse_uid_gid(&text)
 }
 

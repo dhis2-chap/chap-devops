@@ -1,15 +1,16 @@
-//! `chap-devops models`, `chap-devops ui` and `chap-devops registry`: the marketplace and what
+//! `chap-devops models` and `chap-devops registry`: the marketplace and what
 //! this deployment runs from it.
 
 use super::PortArg;
 use crate::registry::Channel;
 use clap::{Args, Subcommand};
 
-/// Browse and manage marketplace models
+/// Browse and manage models, in a terminal UI or by command
 #[derive(Debug, Args)]
 pub struct ModelsArgs {
+    /// The bare command opens the terminal UI.
     #[command(subcommand)]
-    pub command: ModelsCmd,
+    pub command: Option<ModelsCmd>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -33,6 +34,9 @@ pub enum ModelsCmd {
     /// Create a model project from a template
     New(ModelsNewArgs),
 
+    /// Run a model from its checkout with uv, registered with chap-core
+    Dev(ModelsDevArgs),
+
     /// Add a model the marketplace does not list
     Add(ModelsAddArgs),
 
@@ -53,7 +57,7 @@ pub enum ModelsCmd {
 }
 
 /// List marketplace models
-#[derive(Debug, Clone, Args)]
+#[derive(Debug, Clone, Default, Args)]
 pub struct ModelsListArgs {
     /// Include every entry, starters as well as models
     #[arg(long)]
@@ -328,6 +332,26 @@ pub struct ModelsNewArgs {
     pub with_validation: bool,
 }
 
+/// Run a model from its checkout with uv, registered with chap-core
+#[derive(Debug, Clone, Args)]
+pub struct ModelsDevArgs {
+    /// Checkout of a chapkit model
+    #[arg(value_name = "DIR", default_value = ".")]
+    pub dir: std::path::PathBuf,
+
+    /// Port for the model on this machine [default: a free one]
+    #[arg(long, value_name = "PORT", value_parser = clap::value_parser!(u16).range(1..))]
+    pub port: Option<u16>,
+
+    /// The app to serve, such as main:app [default: found in main.py]
+    #[arg(long, value_name = "MODULE:APP")]
+    pub app: Option<String>,
+
+    /// Start the model again when its Python code changes
+    #[arg(long)]
+    pub reload: bool,
+}
+
 /// Remove a model that was added with models add
 #[derive(Debug, Clone, Args)]
 pub struct ModelsRemoveArgs {
@@ -419,10 +443,6 @@ pub struct ModelsUnexposeArgs {
     #[arg(value_name = "ID")]
     pub id: String,
 }
-
-/// Open the browser: marketplace models and components
-#[derive(Debug, Clone, Args)]
-pub struct UiArgs {}
 
 /// Inspect and refresh the marketplace registry
 #[derive(Debug, Args)]

@@ -29,10 +29,12 @@ line.
 
 The first `chap-devops up` pulls the base images and builds both images,
 which took two to five minutes on an Apple Silicon Mac. It prints the full
-docker build log, and ends with the services it started:
+docker build log, and ends with the services it started, a link and the next step:
 
 ```text
 started chap, chapkit-simple-multistep-model, postgres, redis, worker
+  chap-core  http://localhost:8700/docs
+when the models are registered, run `chap-devops models configs sync` to give chap-core configured models; `chap-devops up --wait` does this itself
 ```
 
 ```text
@@ -98,10 +100,11 @@ before a file is written (see
 
    ```text
    created a deployment in /home/me/mychap
-   moved CHAP_IMAGE_TAG in the kept .env from checkout to v2.4.0
+   moved CHAP_IMAGE_TAG in the kept .env from checkout to v2.9.0
    components: chap-core
-   chap-core: v2.4.0, API on http://localhost:8700
-   enabled chapkit_simple_multistep_model v0.1.2 at http://localhost:8700/v2/services/chapkit-simple-multistep-model/run/
+   chap-core: v2.9.0, API on http://localhost:8700
+   enabled chapkit_simple_multistep_model v0.1.5 at http://localhost:8700/v2/services/chapkit-simple-multistep-model/run/
+   network: only this machine can connect; for other machines, set `CHAP_BIND_ADDRESS=0.0.0.0` in `.env`, then run `chap-devops up`
    run `cd /home/me/mychap && chap-devops up` to start the deployment
    ```
 
@@ -111,7 +114,7 @@ before a file is written (see
    chap-devops up
    ```
 
-It worked when `chap-devops status` shows the released version, such as `2.4.0`.
+It worked when `chap-devops status` shows the released version, such as `2.9.0`.
 Some seconds after `chap-devops up`, `chap-devops status` can show the model as
 `running, not registered` and exit with 1. If it does, run `chap-devops status` again
 in a minute. If the checkout added a database migration, the released chap-core

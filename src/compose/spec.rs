@@ -129,6 +129,9 @@ pub struct EnvSpec {
     /// even at the default, so the one port the stack publishes is visible
     /// where an operator would look for it.
     pub api_port: u16,
+    /// Host address every port is published on, an active line for the same
+    /// reason.
+    pub bind_address: std::net::IpAddr,
     /// API token to write as an active `CHAP_API_TOKEN` line; `None` leaves
     /// the commented placeholder, which is chap-core's "no authentication".
     pub api_token: Option<String>,
@@ -276,7 +279,7 @@ impl Dhis2Spec {
             seed_password: components.dhis2_seed_source().is_some()
                 && components.dhis2.seed_password,
             seed_bytes: None,
-            host_gateway: components.chap_core_external.is_some(),
+            host_gateway: true,
             group: None,
         }
     }
@@ -391,6 +394,14 @@ pub fn host_platform() -> &'static str {
     }
 }
 
+/// The platform the overlay of an enabled model names, if it names one.
+pub fn overlay_platform(e: &EnabledModel) -> Option<&str> {
+    match e.multi_arch {
+        true => Some(host_platform()),
+        false => e.platform.as_deref(),
+    }
+}
+
 impl OverlaySpec {
     /// Build a spec for a freshly enabled model.
     ///
@@ -467,10 +478,7 @@ impl OverlaySpec {
             tag_env_var: tag_env_var(id),
             host_port: e.host_port,
             bind: e.bind,
-            platform: match e.multi_arch {
-                true => Some(host_platform().to_string()),
-                false => e.platform.clone(),
-            },
+            platform: overlay_platform(e).map(str::to_string),
             data_dir: e.data_dir.clone(),
             user: e.user.clone(),
             volume_name: volume_name(id),

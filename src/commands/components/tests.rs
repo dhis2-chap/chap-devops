@@ -120,8 +120,8 @@ fn a_component_owns_its_own_services_and_their_one_shot_companions() {
     assert!(!ogs("ogsx") && !s3("s3x"));
     assert!(core("ogsx") && core("s3x"));
 
-    // A model service is chap-core's on the same rule, which is the answer
-    // it has always given; `disable chap-core` refuses while one is enabled.
+    // A model service is chap-core's on the same rule, so `disable chap-core`
+    // stops the models as well.
     assert!(core("chapkit-ewars-model") && core("chapkit-ewars-model-init"));
 
     // And the point of asking the other components rather than listing the

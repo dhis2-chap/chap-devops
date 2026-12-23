@@ -101,6 +101,7 @@ fn from_enabled_replays_the_recorded_state() {
         host_port: Some(5007),
         bind: None,
         data_dir: "/srv/data".into(),
+        data_dir_given: false,
         user: "1000:1000".into(),
         user_from: Default::default(),
         platform: None,

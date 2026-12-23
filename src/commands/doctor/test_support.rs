@@ -31,6 +31,8 @@ pub(super) fn facts(config: Option<&str>) -> OgsFacts<'_> {
         datasets: None,
         data_bytes: None,
         old_plugin_folder: None,
+        old_release: false,
+        ignored: None,
     }
 }
 

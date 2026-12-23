@@ -10,11 +10,23 @@
 use crate::api::Api;
 use crate::commands::Ctx;
 use crate::error::{ChapError, Result};
-use crate::project::{API_WORKERS_ENV_VAR, BASE_COMPOSE, ENV_FILE, Project};
+use crate::project::{
+    API_WORKERS_ENV_VAR, BASE_COMPOSE, ComposeSource, ENV_FILE, Project, StateLock,
+};
 use std::time::{Duration, Instant};
 
 /// How long `chap` may take to answer again after it was recreated.
 const READY_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// What [`set_workers`] did, and how many API workers run then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Set {
+    pub running: usize,
+    /// `CHAP_API_WORKERS` in `.env` got another value.
+    pub wrote: bool,
+    /// `chap` was recreated.
+    pub recreated: bool,
+}
 
 /// `chap-devops restart --api-workers N`.
 pub fn run(ctx: &Ctx, count: u32) -> Result<()> {
@@ -23,20 +35,51 @@ pub fn run(ctx: &Ctx, count: u32) -> Result<()> {
         &project.state.components,
         "`chap-devops restart --api-workers`",
     )?;
-    let running = set_workers(ctx, &project, count)?;
-    let value = serde_json::json!({"api_workers": count, "running": running});
+    check(&project, count)?;
+    require_running(&project)?;
+    let set = set_workers(ctx, &project, count)?;
+    let value = serde_json::json!({
+        "api_workers": count,
+        "running": set.running,
+        "recreated": set.recreated,
+    });
     ctx.out.report(&value, |lines| {
-        lines.info(format!(
-            "chap-core runs {running} API worker{}; set {API_WORKERS_ENV_VAR}={count} in `{ENV_FILE}` \
-             and recreated only `chap`",
-            plural(running)
-        ));
-        if running != count as usize {
+        lines.info(set_line(&set, count));
+        if set.running != count as usize {
             lines.warning(format!(
-                "chap-core runs {running} API workers, not {count}; `chap-devops logs chap` shows why"
+                "chap-core runs {} API workers, not {count}; `chap-devops logs chap` shows why",
+                set.running
             ));
         }
     })
+}
+
+/// The line for what [`set_workers`] did.
+fn set_line(set: &Set, count: u32) -> String {
+    let runs = format!("{} API worker{}", set.running, plural(set.running));
+    match (set.recreated, set.wrote) {
+        (false, _) => format!("chap-core already runs {runs}; nothing changed"),
+        (true, false) => format!("chap-core runs {runs}; recreated only `chap`"),
+        (true, true) => format!(
+            "chap-core runs {runs}; set {API_WORKERS_ENV_VAR}={count} in `{ENV_FILE}` and \
+             recreated only `chap`"
+        ),
+    }
+}
+
+/// Refuse when `chap` does not run: `--no-deps` would start it without its
+/// database. A docker that cannot answer refuses in its own words later.
+pub fn require_running(project: &Project) -> Result<()> {
+    let service = crate::compose::API_SERVICE;
+    match crate::docker::running_containers(project) {
+        Some(containers) if !containers.iter().any(|c| c.service == service) => {
+            Err(anyhow::anyhow!(
+                "`{service}` is not running, so its API workers cannot change; start it with \
+                 `chap-devops up`"
+            ))
+        }
+        _ => Ok(()),
+    }
 }
 
 pub fn plural(n: usize) -> &'static str {
@@ -62,20 +105,38 @@ pub fn running(project: &Project) -> Option<usize> {
     }
 }
 
-/// Whether this chap-core can run `count` API workers. More than one needs
-/// a chap-core that maps `WEB_CONCURRENCY` in its own compose file (newer
-/// than v2.7.0), as `chap-devops doctor` checks.
+/// The last chap-core release that cannot run more than one API worker.
+const LAST_WITH_ONE: &str = "v2.7.0";
+
+/// Whether this chap-core can run more than one API worker, which needs one
+/// newer than [`LAST_WITH_ONE`].
+///
+/// That release is the last one whose own compose file does not map
+/// `WEB_CONCURRENCY` (CLIM-1809), so the file answers without the network, for
+/// a moving tag too. The file built into this binary says nothing about the
+/// tag that runs, so there the tag answers, and a moving tag is a newer one.
+pub fn supported(project: &Project) -> bool {
+    if project.state.chap_compose_source == ComposeSource::Embedded {
+        let tag = &project.state.chap_image_tag;
+        return crate::chapcore::release_version(tag).is_none()
+            || crate::chapcore::is_newer(tag, LAST_WITH_ONE);
+    }
+    std::fs::read_to_string(project.dir.join(BASE_COMPOSE))
+        .map_or(true, |text| text.contains("WEB_CONCURRENCY"))
+}
+
+/// Refuse a `count` that this chap-core cannot run, as `chap-devops doctor`
+/// checks.
 pub fn check(project: &Project, count: u32) -> Result<()> {
     if count == 0 {
         return Err(ChapError::Usage("give `--api-workers` a number of 1 or more".into()).into());
     }
-    let base = std::fs::read_to_string(project.dir.join(BASE_COMPOSE)).ok();
     let line = format!("{API_WORKERS_ENV_VAR}={count}\n");
     let (status, _, next) =
-        crate::commands::doctor::api_workers_verdict(Some(&line), base.as_deref());
+        crate::commands::doctor::api_workers_verdict(Some(&line), supported(project));
     if status != crate::commands::doctor::Status::Ok {
         return Err(anyhow::anyhow!(
-            "this chap-core is v2.7.0 or older, and {count} API workers would share database \
+            "this chap-core is {LAST_WITH_ONE} or older, and {count} API workers would share database \
              connections; {}",
             next.unwrap_or_default()
         ));
@@ -83,17 +144,41 @@ pub fn check(project: &Project, count: u32) -> Result<()> {
     Ok(())
 }
 
-/// Set the API workers to `count`, recreate `chap`, wait until it answers,
-/// and give the worker processes that run then.
-pub fn set_workers(ctx: &Ctx, project: &Project, count: u32) -> Result<usize> {
+/// Set the API workers to `count`, recreate `chap` and wait until it answers.
+/// Does nothing when chap-core already runs `count` of them.
+pub fn set_workers(ctx: &Ctx, project: &Project, count: u32) -> Result<Set> {
     check(project, count)?;
-    // Nothing to change: chap-core already runs what was asked for.
     if configured(project) == count
-        && let Some(n) = running(project)
-        && n == count as usize
+        && let Some(running) = running(project)
+        && running == count as usize
     {
-        return Ok(n);
+        return Ok(Set {
+            running,
+            wrote: false,
+            recreated: false,
+        });
     }
+    let wrote = write_count(project, count)?;
+
+    crate::output::notice(&format!(
+        "recreating `chap` with {count} API worker{}",
+        plural(count as usize)
+    ));
+    recreate(ctx, project)?;
+    let running = running(project).ok_or_else(|| {
+        anyhow::anyhow!("chap-core answers, but docker did not say how many API workers run; run `chap-devops doctor`")
+    })?;
+    Ok(Set {
+        running,
+        wrote,
+        recreated: true,
+    })
+}
+
+/// Set `CHAP_API_WORKERS` in `.env`, under the lock of the deployment, and
+/// say whether that changed the file.
+fn write_count(project: &Project, count: u32) -> Result<bool> {
+    let _lock = StateLock::acquire(&project.dir)?;
     let path = project.dir.join(ENV_FILE);
     let body = std::fs::read_to_string(&path).map_err(|e| {
         anyhow::anyhow!(
@@ -107,12 +192,16 @@ pub fn set_workers(ctx: &Ctx, project: &Project, count: u32) -> Result<usize> {
     {
         lines.push(format!("{API_WORKERS_ENV_VAR}={count}"));
     }
-    crate::dotenv::write(&path, &crate::dotenv::join(&lines))?;
+    let new = crate::dotenv::join(&lines);
+    if new == body {
+        return Ok(false);
+    }
+    crate::dotenv::write(&path, &new)?;
+    Ok(true)
+}
 
-    crate::output::notice(&format!(
-        "recreating `chap` with {count} API worker{}",
-        plural(count as usize)
-    ));
+/// Recreate `chap` alone, and wait until it answers.
+fn recreate(ctx: &Ctx, project: &Project) -> Result<()> {
     let args = ["up", "-d", "--no-deps", "--force-recreate", "chap"].map(str::to_string);
     match crate::docker::compose_output(project, &args) {
         Ok((0, _, _)) => {}
@@ -135,7 +224,7 @@ pub fn set_workers(ctx: &Ctx, project: &Project, count: u32) -> Result<usize> {
         .verbose(&format!("waiting for chap-core at {}", api.base()));
     loop {
         if matches!(api.send("GET", "/health", None), Ok(a) if a.is_success()) {
-            break;
+            return Ok(());
         }
         if started.elapsed() >= READY_TIMEOUT {
             return Err(anyhow::anyhow!(
@@ -145,7 +234,4 @@ pub fn set_workers(ctx: &Ctx, project: &Project, count: u32) -> Result<usize> {
         }
         std::thread::sleep(Duration::from_secs(1));
     }
-    running(project).ok_or_else(|| {
-        anyhow::anyhow!("chap-core answers, but docker did not say how many API workers run; run `chap-devops doctor`")
-    })
 }

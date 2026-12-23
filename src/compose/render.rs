@@ -5,7 +5,7 @@
 //! usual `{{ }}` delimiters and a serde round trip would drop the comments.
 
 mod dhis2;
-mod labels;
+pub(crate) mod labels;
 mod ogs;
 mod overlay;
 
@@ -28,7 +28,7 @@ pub(crate) use dhis2::{
 
 use crate::auth::{API_TOKEN_ENV_VAR, REGISTRATION_KEY_ENV_VAR};
 use crate::compose::spec::{BaseSpec, ChapDevopsOverlaySpec, EnvSpec};
-use crate::project::{API_PORT_ENV_VAR, API_WORKERS_ENV_VAR};
+use crate::project::{API_PORT_ENV_VAR, API_WORKERS_ENV_VAR, BIND_ADDRESS_ENV_VAR};
 use labels::{ROLE_CHAP_CORE, labels_block};
 use std::sync::LazyLock;
 
@@ -45,7 +45,8 @@ pub(crate) fn normalize_newlines(text: &str) -> String {
     text.replace("\r\n", "\n")
 }
 
-/// chap-core's `compose.ghcr.yml`, verbatim but for the header comment.
+/// chap-core's `compose.ghcr.yml` of v2.9.0, verbatim but for the header
+/// comment.
 static BASE_TEMPLATE: LazyLock<String> =
     LazyLock::new(|| normalize_newlines(include_str!("templates/compose.base.yml")));
 
@@ -88,6 +89,16 @@ pub fn render_base(spec: &BaseSpec) -> String {
     out
 }
 
+/// A path of this machine as a YAML string that compose reads back unchanged:
+/// a ` #` in it starts no comment, and a `$` in it names no variable.
+fn quoted_path(path: &str) -> String {
+    let escaped = path
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('$', "$$");
+    format!("\"{escaped}\"")
+}
+
 /// Render `compose.chap-devops.yml`: the chap-devops-owned settings that sit on top of
 /// the fetched `compose.yml`.
 ///
@@ -100,7 +111,9 @@ pub fn render_base(spec: &BaseSpec) -> String {
 ///
 /// The API port is rendered as the `${CHAP_API_PORT:-...}` default, so the file
 /// stands on its own while `.env` stays the way to change the port without
-/// touching `.chap-devops/`.
+/// touching `.chap-devops/`. `CHAP_BIND_ADDRESS` in `.env` goes in front of it
+/// when it is set, as in upstream's file; without it the API is published on
+/// every address.
 ///
 /// The project name is the top-level `name:`, which is what keeps this
 /// deployment's containers and volumes to itself; see [`project_name_block`].
@@ -146,7 +159,8 @@ pub fn render_chap_devops_overlay(spec: &ChapDevopsOverlaySpec) -> String {
     let labels = labels_block(ROLE_CHAP_CORE, None, spec.group.as_deref());
     let has = |name: &str| spec.services.iter().any(|s| s == name);
     let (chap_image, worker_image) = checkout_images(project_name);
-    let chap_build = match &spec.checkout {
+    let checkout = spec.checkout.as_deref().map(quoted_path);
+    let chap_build = match &checkout {
         Some(path) => {
             let platform = spec
                 .checkout_platform
@@ -170,7 +184,7 @@ pub fn render_chap_devops_overlay(spec: &ChapDevopsOverlaySpec) -> String {
         None => String::new(),
     };
     let mut worker = String::new();
-    if let Some(path) = &spec.checkout {
+    if let Some(path) = &checkout {
         worker.push_str(&format!(
             "\x20 worker:\n\
              {labels}\
@@ -199,15 +213,22 @@ pub fn render_chap_devops_overlay(spec: &ChapDevopsOverlaySpec) -> String {
          {labels}\
          {chap_build}\
          \x20   ports: !override\n\
-         \x20     - \"${{{API_PORT_ENV_VAR}:-{}}}:8000\"\n\
+         \x20     - \"{}${{{API_PORT_ENV_VAR}:-{}}}:8000\"\n\
          \x20   environment:\n\
          \x20     {REGISTRATION_KEY_ENV_VAR}: ${{{REGISTRATION_KEY_ENV_VAR}:-}}\n\
          \x20     XDG_RUNTIME_DIR: /tmp\n\
          \x20     WEB_CONCURRENCY: ${{{API_WORKERS_ENV_VAR}:-1}}\n\
          {worker}{rest}",
         project_name_block(project_name),
+        bind_prefix(),
         spec.api_port,
     )
+}
+
+/// What goes in front of a published host port: the address `.env` sets, and
+/// nothing when it sets none, which compose publishes on every address.
+pub(crate) fn bind_prefix() -> String {
+    format!("${{{BIND_ADDRESS_ENV_VAR}:+${{{BIND_ADDRESS_ENV_VAR}}}:}}")
 }
 
 /// The image a chap-core checkout's API is built into, for a deployment
@@ -282,6 +303,7 @@ pub fn render_env(spec: &EnvSpec) -> String {
             ("POSTGRES_DB", &db),
             ("CHAP_IMAGE_TAG_LINE", &chap_image_tag_line),
             ("API_PORT", &spec.api_port.to_string()),
+            ("BIND_ADDRESS", &crate::dotenv::address(spec.bind_address)),
             (
                 "CHAP_API_TOKEN_LINE",
                 &secret_line(API_TOKEN_ENV_VAR, spec.api_token.as_deref()),
