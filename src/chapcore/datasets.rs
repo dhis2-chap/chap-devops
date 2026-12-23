@@ -2,6 +2,10 @@
 
 use crate::project::{ENV_FILE, Project};
 
+/// A backup asks while chap-core is paused. A lock that it holds then stays,
+/// so a wait without a limit would never end, and chap-core would stay paused.
+const LOCK_TIMEOUT: &str = "PGOPTIONS=-c lock_timeout=20s";
+
 /// The folder name of each dataset that is stored as files. Empty for a
 /// chap-core that keeps its datasets in the database, which has no such
 /// column, and for one that never started, which has no such table.
@@ -11,6 +15,8 @@ pub fn stored_folders(project: &Project) -> Result<Vec<String>, String> {
     let args = [
         "exec",
         "-T",
+        "-e",
+        LOCK_TIMEOUT,
         "postgres",
         "psql",
         "-U",

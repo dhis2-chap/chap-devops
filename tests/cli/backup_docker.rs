@@ -624,6 +624,14 @@ fn the_datasets_are_in_the_backup_and_the_restore_of_the_database() {
         assert!(at("run --rm --name ") < resumed, "{calls}");
     }
 
+    // chap-core can hold a lock while it is paused, so no question waits for
+    // one without a limit.
+    assert!(calls.contains("--lock-wait-timeout=20s"), "{calls}");
+    assert!(
+        calls.contains("-e PGOPTIONS=-c lock_timeout=20s"),
+        "{calls}"
+    );
+
     let archive = only_archive(&out);
     let restore = |archive: &Path| {
         let args = [
